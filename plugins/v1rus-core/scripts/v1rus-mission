@@ -70,7 +70,9 @@ RESET_MARGIN = 120
 RATE_RX = re.compile(r"usage limit|session limit|weekly limit|rate.?limit|limit reached|hit your .{0,20}limit", re.I)
 NET_RX = re.compile(
     r"unable to connect|no response from api|socket|timed? ?out|timeout|econn|enotfound|eai_again|"
-    r"network|overloaded|stream idle|stalled|server_error|\b5\d\d\b|connection (?:reset|refused|error)", re.I)
+    r"network|overloaded|stream idle|stalled|server_error|api error:? *5\d\d|status(?: code)?:? *5\d\d|"
+    r"\b5\d\d (?:internal|bad gateway|service unavailable|gateway timeout)|connection (?:reset|refused|error)", re.I)
+TRANSIENT_CAP = 5                 # consecutive "network" endings while the network is up -> a normal failed attempt
 AUTH_RX = re.compile(r"authenticat|oauth|not logged in|log ?in again|account_on_hold|invalid api key|\b401\b|\b403\b", re.I)
 BILLING_RX = re.compile(r"billing|credit balance|out of credits|payment", re.I)
 RESET_RX = re.compile(
@@ -497,8 +499,8 @@ def commit_bookkeeping(m, message):
     if not files:
         return
     git(m.project, "add", "--", *files)
-    if git(m.project, "diff", "--cached", "--quiet").returncode:
-        git(m.project, "commit", "-q", "-m", message)
+    if git(m.project, "diff", "--cached", "--quiet", "--", *files).returncode:
+        git(m.project, "commit", "-q", "-m", message, "--", *files)   # never what a session left staged
 
 
 # --------------------------------------------------------------------------- processes (per platform)
@@ -697,6 +699,10 @@ def session_model(m, data, st, session_step, log):
 
 def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
     """Run one claude -p session; returns (exit_code, parsed_result_or_None, raw_text)."""
+    try:                                            # a resumed run reuses n: the last run's failure is not this one's
+        os.remove(m.r("failures", "%d.json" % n))
+    except OSError:
+        pass
     prompt = "/v1rus-core:mission-step %s" % m.slug
     cmd = claude_cmd() + ["-p"]
     session_id = resume_id or str(uuid.uuid4())
@@ -966,6 +972,7 @@ def next_session(m, data, st, b, clock, log):
             commit_bookkeeping(m, "[%s] mission: %s check red" % (m.slug, mid))
             return queue_replan(m, st, b, mid, log, "milestone check red")
         mst["checked"] = True
+        mst["check_fails"] = 0
         m.save_state(st)
     if len(data["milestones"]) > 1 and not mst["closed"]:
         lines = diff_lines(m, cur.get("start"))
@@ -1063,6 +1070,9 @@ def run(m, clock):
 
     st = m.state()
     prev = st.get("status")
+    if prev == "stopped" and st.get("stopped_from"):
+        prev = st["stopped_from"]
+    st.pop("stopped_from", None)
     base = load_baseline(m)                       # a planning session was cut off: judge the plan it started from
     try:
         disk = m.load()
@@ -1075,6 +1085,9 @@ def run(m, clock):
         for k in PERSON_KEYS:                     # the person may have raised the cap or changed pauses meanwhile
             if k in disk:
                 base["data"][k] = disk[k]
+        # What the person committed or changed meanwhile is theirs: the rerun planning session is judged from
+        # here and a reject resets to here. The plan itself is still compared with the plan before.
+        base.update({"sha": head(m.project), "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md"))})
         write_json(m.r("plan_before.json"), base)
     data = base["data"] if base else disk
     errs = validate(data, ac_ids(m), st.get("removed", []))
@@ -1086,6 +1099,9 @@ def run(m, clock):
     for k, v in (("sessions", 0), ("no_progress", {}), ("ms", {}), ("removed", []), ("cost_usd", 0.0)):
         st.setdefault(k, v)
     st.setdefault("initial_milestones", len(data["milestones"]))
+    for mst in st["ms"].values():                 # state from an older runner may lack newer counters
+        for k, v in new_ms().items():
+            mst.setdefault(k, v)
     if base:
         st["pending"] = base["session"]
     if st.get("pause"):                           # also after a stop during the pause
@@ -1097,6 +1113,7 @@ def run(m, clock):
         log("resumed after the session budget ran out")
     if prev == "blocked":                         # the person resolved it: failed attempts count afresh
         st["no_progress"] = {}
+        st.pop("final_fails", None)
         for mst in st["ms"].values():
             mst["check_fails"] = mst["close_fails"] = 0
         log("resumed after a block")
@@ -1119,8 +1136,17 @@ def run(m, clock):
             commit_bookkeeping(m, "[%s] mission: blocked on preflight" % m.slug)
             return finish(m, st, "blocked", log, "preflight build is red; see blocker.md")
     resume_id = resume_step = None
+    replay = None
     stale = st.pop("child_session", None)
-    if stale and stale.get("id") and read_outcome(m, stale.get("n")) is None:
+    orphan = st.pop("child_pid", None)
+    if stale and orphan and pid_alive(orphan):    # the runner died, its session did not: let it finish first
+        log("session %s of the previous runner is still running; waiting for it" % stale.get("n"))
+        while pid_alive(orphan):
+            clock.sleep(30)
+    if stale and stale.get("n") and read_outcome(m, stale.get("n")) is not None:
+        replay = stale                            # it recorded an outcome the previous runner never applied
+        log("session %s (%s) recorded an outcome before the runner stopped; applying it" % (stale["n"], stale.get("step")))
+    elif stale and stale.get("id"):
         sid = stale.get("step", "")
         kind, ref = kind_of(sid)
         if kind == "final":
@@ -1160,7 +1186,9 @@ def run(m, clock):
             return unreadable(m, st, str(e), clock, log)
         kind, ref = kind_of(session_step)
         mid = ref if kind in KINDS else ((step_by_id(data, ref) or {}).get("milestone") if kind == "step" else None)
-        if mid:
+        replaying = replay is not None and replay.get("step") == session_step
+        replay = None
+        if mid and not replaying:
             mst = st["ms"].setdefault(mid, new_ms())
             cap = b["session_factor"] * len(countable(data, mid)) + 3
             if mst["sessions"] >= cap:
@@ -1169,8 +1197,11 @@ def run(m, clock):
             mst["sessions"] += 1
         if kind in ("plan", "replan"):
             save_baseline(m, session_step)
-        st["sessions"] += 1
-        n = st["sessions"]
+        if replaying:
+            n = int(stale["n"])                   # already counted when it was launched
+        else:
+            st["sessions"] += 1
+            n = st["sessions"]
         st["current"] = session_step
         started = st.get("session_start") or {}  # a resumed session is judged from where it first started
         before = started["sha"] if started.get("step") == session_step else head(m.project)
@@ -1184,23 +1215,33 @@ def run(m, clock):
         if resume_step and resume_step != session_step:
             resume_id = None
         model, mcp = session_model(m, data, st, session_step, log)
-        code, res, raw = run_session(m, n, session_step, resume_id, model, mcp, b, clock, log)
+        if replaying:
+            code, res, raw = 0, None, ""
+        else:
+            code, res, raw = run_session(m, n, session_step, resume_id, model, mcp, b, clock, log)
         disk = m.state()                          # run_session recorded the child; keep it in this copy
         for key in ("child_session", "child_pid"):
             if key in disk:
                 st[key] = disk[key]
             else:
                 st.pop(key, None)
-        st["cost_usd"] = round(st["cost_usd"] + float((res or {}).get("total_cost_usd") or 0), 4)
-        resume_id = resume_step = None
         session_id = (res or {}).get("session_id")
+        reported = float((res or {}).get("total_cost_usd") or 0)
+        last = st.get("last_cost") or {}
+        # A resumed conversation reports its cumulative cost: count only what this run added.
+        already = last.get("usd", 0.0) if resume_id and last.get("id") == resume_id else 0.0
+        st["cost_usd"] = round(st["cost_usd"] + max(0.0, reported - already), 4)
+        if session_id:
+            st["last_cost"] = {"id": session_id, "usd": max(reported, already)}
+        resume_id = resume_step = None
         outcome = read_outcome(m, n)
         if outcome is None and os.path.exists(m.r("stop.request")):
             log("session %d interrupted by a stop request; resume continues it" % n)
             return finish(m, st, "stopped", log, None)
         failure = read_failure(m, n)
         text = " ".join(filter(None, [str((res or {}).get("result", "")), (failure or {}).get("details", ""),
-                                      (failure or {}).get("last_assistant_message", ""), raw[-2000:]]))
+                                      (failure or {}).get("last_assistant_message", ""),
+                                      raw[-2000:] if res is None else ""]))
         is_error = code != 0 or bool((res or {}).get("is_error")) or failure is not None
 
         if outcome is None and is_error:
@@ -1211,6 +1252,12 @@ def run(m, clock):
                        "`v1rus-mission resume %s`.\n\n```\n%s\n```\n" % (stamp(clock), session_step, kind_err, m.slug, text[-800:]))
                 commit_bookkeeping(m, "[%s] mission: blocked on %s" % (m.slug, kind_err))
                 return finish(m, st, "blocked", log, "%s error needs you" % kind_err)
+            if kind_err == "network" and network_up():
+                st["transient"] = st.get("transient", 0) + 1
+                if st["transient"] > TRANSIENT_CAP:
+                    log("session %d: %d network-like endings with the network up; counting it as a failed attempt"
+                        % (n, st["transient"]))
+                    kind_err = "other"
             if kind_err in ("rate_limit", "network"):
                 if wait_started is None:
                     wait_started = clock.now()
@@ -1242,6 +1289,7 @@ def run(m, clock):
                 resume_id, resume_step = session_id, session_step   # continue the interrupted session when we know it
                 continue
         wait_started, notified_long_wait = None, False
+        st.pop("transient", None)
 
         progressed = head(m.project) != before   # before the runner's own restore commit
         if snap is not None:
@@ -1468,7 +1516,6 @@ def finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock,
     st["removed"] = sorted(set(st["removed"]) | ({s["id"] for s in base["data"]["steps"]} - {s["id"] for s in after["steps"]}))
     mst = st["ms"].setdefault(mid, new_ms())
     mst["checked"] = mst["closed"] = False
-    mst["check_fails"] = 0
     st["no_progress"].pop(session_step, None)
     st.pop("pending", None)
     drop_baseline(m)
@@ -1527,7 +1574,8 @@ def finish_final(m, st, b, verdict, note, progressed, n, log):
         commit_bookkeeping(m, "[%s] mission: final verification blocked" % m.slug)
         return finish(m, st, "blocked", log, note or "final verification blocked")
     log("final session %d did not complete (%s)" % (n, verdict or "no outcome"))
-    if count_no_progress(st, "final", progressed) >= b["attempts_per_step"]:
+    st["final_fails"] = st.get("final_fails", 0) + 1   # fixes it committed do not reset this: it must finish
+    if st["final_fails"] >= b["attempts_per_step"]:
         return finish(m, st, "blocked", log, "final verification failed %d times" % b["attempts_per_step"])
     m.save_state(st)
     return None
@@ -1656,38 +1704,46 @@ def cmd_status(args):
         print("no missions under %s" % root)
         return 0
     for slug in slugs:
-        m = Mission(args.project, slug)
-        data, st = m.load(), m.state()
-        state = st.get("status", "planned")
-        if state == "running" and not pid_alive(st.get("pid")):
-            state = "interrupted (runner not running; resume continues it)"
-        elif state == "running":
-            state = "running (runner pid %s)" % st.get("pid")
-        elif state == "paused":
-            state = "paused (%s; resume continues it)" % (st.get("pause") or {}).get("reason", "?")
-        print("%s: %s — %s, %d sessions, cost $%.2f, branch %s" % (
-            slug, state, mission_line(data, st), st.get("sessions", 0), st.get("cost_usd", 0), data.get("branch")))
-        mark = lambda s: {"done": "x", "blocked": "!", "split": "~"}.get(s.get("status"), " ")
-        for x in data.get("milestones", []):
-            steps = milestone_steps(data, x["id"])
-            print("  %s [%s] %s%s" % (x["id"], x.get("status", "todo"), x["title"], "" if steps else " (not planned yet)"))
-            for s in steps:
-                print("    %s[%s] %s %s" % ("  " if s.get("parent") else "", mark(s), s["id"], s["title"]))
-        if "milestones" not in data:
-            for s in data.get("steps", []):
-                print("  [%s] %s %s" % (mark(s), s["id"], s["title"]))
-        opened = [f for f in data.get("found", []) if f.get("status", "open") == "open"]
-        if opened:
-            print("  found, not planned yet: %s" % ", ".join(f["id"] for f in opened))
-        if os.path.exists(m.p("blocker.md")) and st.get("status") == "blocked":
-            print("  blocker: %s" % m.p("blocker.md"))
-        log = m.r("runner.log")
-        if os.path.exists(log):
-            with open(log, encoding="utf-8") as f:
-                tail = f.read().strip().splitlines()[-3:]
-            for line in tail:
-                print("  " + line)
+        try:
+            show_status(Mission(args.project, slug))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print("%s: mission.json unreadable or malformed (%s: %s); fix it, then `validate %s`" % (
+                slug, type(e).__name__, e, slug))
     return 0
+
+
+def show_status(m):
+    slug = m.slug
+    data, st = m.load(), m.state()
+    state = st.get("status", "planned")
+    if state == "running" and not pid_alive(st.get("pid")):
+        state = "interrupted (runner not running; resume continues it)"
+    elif state == "running":
+        state = "running (runner pid %s)" % st.get("pid")
+    elif state == "paused":
+        state = "paused (%s; resume continues it)" % (st.get("pause") or {}).get("reason", "?")
+    print("%s: %s — %s, %d sessions, cost $%.2f, branch %s" % (
+        slug, state, mission_line(data, st), st.get("sessions", 0), st.get("cost_usd", 0), data.get("branch")))
+    mark = lambda s: {"done": "x", "blocked": "!", "split": "~"}.get(s.get("status"), " ")
+    for x in data.get("milestones", []):
+        steps = milestone_steps(data, x["id"])
+        print("  %s [%s] %s%s" % (x["id"], x.get("status", "todo"), x["title"], "" if steps else " (not planned yet)"))
+        for s in steps:
+            print("    %s[%s] %s %s" % ("  " if s.get("parent") else "", mark(s), s["id"], s["title"]))
+    if "milestones" not in data:
+        for s in data.get("steps", []):
+            print("  [%s] %s %s" % (mark(s), s["id"], s["title"]))
+    opened = [f for f in data.get("found", []) if f.get("status", "open") == "open"]
+    if opened:
+        print("  found, not planned yet: %s" % ", ".join(f["id"] for f in opened))
+    if os.path.exists(m.p("blocker.md")) and st.get("status") == "blocked":
+        print("  blocker: %s" % m.p("blocker.md"))
+    log = m.r("runner.log")
+    if os.path.exists(log):
+        with open(log, encoding="utf-8") as f:
+            tail = f.read().strip().splitlines()[-3:]
+        for line in tail:
+            print("  " + line)
 
 
 def cmd_stop(args):
@@ -1697,6 +1753,7 @@ def cmd_stop(args):
         f.write("stop\n")
     st = m.state()
     if st.get("status") in ("running", "blocked", "budget", "paused") and not pid_alive(st.get("pid")):
+        st["stopped_from"] = st.get("status")    # resume treats it as the state the person stopped
         st["status"] = "stopped"                  # no runner to pick up the request: record it now
         st.pop("child_pid", None)
         m.save_state(st)
@@ -1747,7 +1804,12 @@ def watch_owner(m):
 
 
 def watch_summary(m):
-    data, st = m.load(), m.state()
+    st = m.state()
+    try:
+        data = m.load()
+        line = mission_line(data, st)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        line = "mission.json unreadable or malformed (%s)" % type(e).__name__
     denials = 0
     sdir = m.r("sessions")
     for name in os.listdir(sdir) if os.path.isdir(sdir) else []:
@@ -1758,7 +1820,7 @@ def watch_summary(m):
         except (OSError, AttributeError):
             pass
     return "%s, %d sessions, status %s, current %s, cost $%.2f, permission denials %d" % (
-        mission_line(data, st), st.get("sessions", 0), st.get("status", "planned"), st.get("current", "-"),
+        line, st.get("sessions", 0), st.get("status", "planned"), st.get("current", "-"),
         st.get("cost_usd", 0), denials)
 
 

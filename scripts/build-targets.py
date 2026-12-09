@@ -370,7 +370,7 @@ def codex_hooks(charter_cmd=True):
             {"matcher": "Read|Write|Edit|MultiEdit|NotebookEdit|apply_patch|Bash",
              "hooks": [{"type": "command", "command": cmd("secrets-guard.py"), "timeout": 10}]},
             {"matcher": "Bash", "hooks": [{"type": "command", "command": cmd("git-guard.py"), "timeout": 15}]},
-            {"matcher": "apply_patch|Write|Edit|MultiEdit",
+            {"matcher": "apply_patch|Write|Edit|MultiEdit|Bash",
              "hooks": [{"type": "command", "command": cmd("path-rules.py"), "timeout": 10}]},
         ],
         "PreCompact": [{"hooks": [{"type": "command", "command": cmd("path-rules.py"), "timeout": 10}]}],

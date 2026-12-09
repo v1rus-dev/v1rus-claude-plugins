@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-kotlin",
   "displayName": "v1rus Kotlin & Gradle",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "Kotlin, JVM and Gradle layer shared by every v1rus Kotlin project: visibility and collection-operator discipline, coroutine/Flow rules a model gets wrong by default, serialization, Gradle api-vs-implementation, build-logic and version-catalog conventions, JVM dependency vetting, Ktor bearer auth.",
   "author": {
     "name": "v1rus"

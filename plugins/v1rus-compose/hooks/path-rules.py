@@ -125,7 +125,9 @@ def shell_paths(command: str) -> list[str]:
     for word in PATH_WORD.findall(command):
         word = expand(word)
         if "." in word or "/" in word or word[:1].isupper():
-            paths.append(word.lstrip("./") if word.startswith("./") else word)
+            while word.startswith("./"):
+                word = word[2:]                 # "./.github/x" -> ".github/x": keep a dot-directory's dot
+            paths.append(word)
     return paths
 
 

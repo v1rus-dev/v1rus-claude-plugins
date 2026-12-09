@@ -163,6 +163,8 @@ FAKE_CLAUDE = textwrap.dedent('''\
         sys.exit(130)
     if action == "done_nocommit":
         subprocess.run(mark + ["done"], check=True); ok()
+    if action == "commit_silent":              # commits work, never records an outcome
+        commit(); ok()
     if action == "retry":
         subprocess.run(mark + ["retry", "--note", "tried X, failed with Y"], check=True); ok()
     if action == "blocked":
@@ -176,6 +178,26 @@ FAKE_CLAUDE = textwrap.dedent('''\
         sys.exit(1)
     if action == "auth":
         print(json.dumps({"session_id": "sess-" + n, "is_error": True, "result": "authentication_failed: please log in again"}))
+        sys.exit(1)
+    if action == "limit_hook":                 # the StopFailure hook recorded a rate limit for this session number
+        os.makedirs(os.path.join(mdir, "runtime", "failures"), exist_ok=True)
+        with open(os.path.join(mdir, "runtime", "failures", n + ".json"), "w") as f:
+            json.dump({"error": "rate_limit", "details": "You've hit your session limit"}, f)
+        print(json.dumps({"session_id": "sess-" + n, "is_error": True, "result": "You've hit your session limit"}))
+        sys.exit(1)
+    if action == "noop_plan":                  # a replan that changes nothing
+        with open(os.path.join(mdir, "decisions.md"), "a") as f:
+            f.write("PLAN: nothing to change\\n")
+        subprocess.run(["git", "add", mdir], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "plan"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "stage_retry":                # red work staged, then a retry
+        with open("half.txt", "w") as f:
+            f.write("red work\\n")
+        subprocess.run(["git", "add", "half.txt"], check=True)
+        subprocess.run(mark + ["retry", "--note", "tests red"], check=True); ok()
+    if action == "test_output_error":          # an errored session whose text mentions a 5xx-looking number
+        print(json.dumps({"session_id": "sess-" + n, "is_error": True, "result": "Ran 512 tests, 3 failed"}))
         sys.exit(1)
     ok()  # silent: ends without an outcome
 ''')
@@ -412,6 +434,89 @@ class TestRunner(MissionCase):
         self.assertEqual(self.data()["budget"], {"cost_usd": 99})
         self.assertNotIn("restored", self.log())
 
+    def test_a_stale_failure_record_does_not_loop_a_resumed_session(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["limit_hook", "silent", "silent", "silent", "silent", "done", "done"])
+        self.assertIn(r.returncode, (0, 3), r.stdout + r.stderr)
+        self.assertEqual(self.log().count("usage limit: waiting"), 1)
+
+    def test_test_output_numbers_are_not_a_network_error(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["test_output_error"] * 3)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertNotIn("network", self.log())
+
+    def test_a_red_milestone_check_blocks_after_its_attempts(self):
+        self.mission([step("S1")], milestones=[milestone("M1", check="false")], budget={"max_replans": 10})
+        r = self.run_mission(["done"] + ["noop_plan"] * 10)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("check stays red", self.log())
+
+    def test_a_person_commit_while_blocked_survives_a_rejected_plan(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "auth"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        (self.proj / "fix.txt").write_text("person fix\n")
+        subprocess.run(["git", "-C", str(self.proj), "add", "fix.txt"], check=True)
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-qm", "person: fix env"], check=True)
+        self.run_mission(["replan_ok", "done", "done", "done"])
+        self.assertTrue((self.proj / "fix.txt").exists())
+        self.assertNotIn("rejected", self.log())
+
+    def test_bookkeeping_does_not_commit_what_a_session_staged(self):
+        self.mission([step("S1")])
+        self.run_mission(["stage_retry", "done", "done"])
+        shown = subprocess.run(["git", "-C", str(self.proj), "log", "--format=%s", "--name-only", "--grep=mission: S1"],
+                               capture_output=True, text=True).stdout
+        self.assertNotIn("half.txt", shown)
+
+    def test_stopping_a_blocked_mission_still_resets_its_attempts(self):
+        self.mission([step("S1")])
+        self.assertEqual(self.run_mission(["done_nocommit"] * 3).returncode, 3)
+        subprocess.run([sys.executable, str(RUNNER), "stop", "demo", "--project", str(self.proj)],
+                       check=True, capture_output=True)
+        d = self.data()
+        d["steps"][0]["status"] = "todo"
+        (self.proj / ".claude/tasks/demo/mission.json").write_text(json.dumps(d))
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-qam", "unblock S1"], check=True)
+        n0 = len(self.calls())
+        r = self.run_mission(["done_nocommit", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.calls()) - n0, 3)
+
+    def test_final_attempts_are_capped_even_with_commits(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["done"] + ["commit_silent"] * 10)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()].count("final"), 3)
+
+    def test_an_outcome_recorded_before_the_runner_died_is_applied(self):
+        d = self.mission([step("S1")])
+        rt = d / "runtime"
+        (rt / "outcomes").mkdir(parents=True)
+        (rt / "outcomes" / "1.json").write_text(json.dumps({"step": "S1", "verdict": "done", "note": ""}))
+        (d.parent.parent.parent / "work.txt").write_text("done\n")
+        subprocess.run(["git", "-C", str(self.proj), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-qm", "S1 work"], check=True)
+        head = subprocess.run(["git", "-C", str(self.proj), "rev-parse", "HEAD~1"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": 999999, "sessions": 1,
+            "ms": {"M1": {"planned": True, "sessions": 1}},
+            "child_session": {"id": "sess-1", "step": "S1", "n": 1},
+            "session_start": {"step": "S1", "sha": head}}))
+        r = self.run_mission(["done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["final"])
+        self.assertIn("recorded an outcome before the runner stopped", self.log())
+
+    def test_status_survives_a_broken_mission_json(self):
+        d = self.mission([step("S1")])
+        (d / "mission.json").write_text("{ not json")
+        r = subprocess.run([sys.executable, str(RUNNER), "status", "demo", "--project", str(self.proj)],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("unreadable", r.stdout)
+
     def test_one_milestone_has_no_close_session(self):
         self.mission([step("S1")])
         self.run_mission(["done", "done"])
@@ -493,9 +598,11 @@ class TestRunner(MissionCase):
         self.assertEqual(len(self.calls()), 2)
 
     def test_cost_of_an_interrupted_session_is_kept(self):
+        # A resumed conversation reports its cumulative cost: 0.5 before the limit, 1.5 in all after the
+        # resume (so 1.0 added), then 1.5 for the final session.
         self.mission([step("S1")])
         self.run_mission(["limit", "done", "done"])
-        self.assertEqual(self.state()["cost_usd"], 3.5)
+        self.assertEqual(self.state()["cost_usd"], 3.0)
         sessions = sorted(os.listdir(self.proj / ".claude/tasks/demo/runtime/sessions"))
         self.assertEqual(sessions, ["1.2.out", "1.out", "2.out"])
 

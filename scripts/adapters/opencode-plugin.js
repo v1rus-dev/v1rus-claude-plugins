@@ -97,7 +97,7 @@ function createCore({ directory, warn }) {
       if (mapped.tool_name === "Bash") {
         const git = join(CORE, "git-guard.py")
         if (existsSync(git)) guard(git, core, payload)
-        return []
+        // fall through: path-rules.py also answers shell commands that write files
       }
       if (mapped.tool_name === "Read") return []
       const chunks = []

@@ -36,6 +36,7 @@ class ShellPathsTest(unittest.TestCase):
             "python3 - <<'EOF'\np = 'core/src/B.kt'\nEOF": "core/src/B.kt",
             "cp /tmp/x ./app/AndroidManifest.xml": "app/AndroidManifest.xml",
             "echo x >> Makefile": "Makefile",
+            "cp /tmp/ci.yml ./.github/workflows/ci.yml": ".github/workflows/ci.yml",
         }
         for cmd, path in cases.items():
             self.assertIn(path, rules.shell_paths(cmd), cmd)

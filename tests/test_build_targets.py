@@ -215,6 +215,19 @@ class CodexAdapterTest(unittest.TestCase):
         call({"hook_event_name": "PreCompact", "session_id": "adapter-test"})
         self.assertIn("additionalContext", call(event).stdout)  # back after compaction
 
+    def test_codex_runs_path_rules_on_shell_writes(self):
+        matchers = [b["matcher"] for b in json.loads((self.hooks / "hooks.json").read_text())["hooks"]["PreToolUse"]
+                    if "path-rules.py" in b["hooks"][0]["command"]]
+        self.assertEqual(matchers, ["apply_patch|Write|Edit|MultiEdit|Bash"])
+        import os
+        env = dict(os.environ, CLAUDE_PLUGIN_DATA=str(self.build / "data-sh"))
+        event = {"tool_name": "Bash", "session_id": "adapter-sh", "hook_event_name": "PreToolUse",
+                 "tool_input": {"command": "cat > src/Foo.kt <<'EOF'\nclass Foo\nEOF"}}
+        r = subprocess.run([sys.executable, str(self.hooks / "codex-adapter.py"), "path-rules.py"],
+                           input=json.dumps(event), capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("additionalContext", r.stdout)
+
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class OpenCodePluginTest(unittest.TestCase):
