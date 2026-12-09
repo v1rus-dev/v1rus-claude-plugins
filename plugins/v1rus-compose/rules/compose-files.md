@@ -1,11 +1,6 @@
 ---
 paths:
-  - "**/feature/**/*.kt"
-  - "**/features/**/*.kt"
-  - "**/designsystem/**/*.kt"
-  - "**/design_system/**/*.kt"
-  - "**/presentation/**/*.kt"
-  - "**/ui/**/*.kt"
+  - "**/*.kt"
 ---
 
 # Compose File Organisation

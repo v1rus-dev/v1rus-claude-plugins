@@ -29,5 +29,12 @@ Rules:
 - `README.md` and any file without a `paths:` list is ignored by the hook, so notes like this one
   are safe to keep here.
 
+Project overrides: a project file `.claude/rules/<name>.md` with the same name as a plugin rule
+replaces it, so the project also controls its `paths:`. The hook skips the plugin copy; Claude Code
+loads the project one on Read/Write/Edit, and the hook itself injects it for a shell write and on
+Codex / OpenCode. A project rule with another name adds to the plugin rules. The project is
+`CLAUDE_PROJECT_DIR` (or cwd) up to its git root; the session reports each replacement at start.
+See "Project overrides" in the plugin README.
+
 `v1rus-core` itself intentionally ships no path rules: its content is process and policy, which is
 not file-type scoped. The Kotlin and KMP layers are where path rules earn their cost.

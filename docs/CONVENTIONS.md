@@ -16,7 +16,7 @@ plugins/v1rus-<name>/
   scripts/v1rus-mission        v1rus-core only: the mission runner (stdlib Python)
 ```
 
-`hooks/path-rules.py` is the same file in every plugin (each layer installs alone, so it cannot be shared by path); change it in all plugins at once. `v1rus-core` additionally ships `inject-charter.py`, `git-guard.py`, `secrets-guard.py` and `mission-hooks.py`. Plugin-specific hooks go in the plugin's own `hooks/hooks.json`.
+`hooks/path-rules.py` is the same file in every plugin (each layer installs alone, so it cannot be shared by path); change it in all plugins at once. It defers to a project rule of the same name (see "Project overrides" in the core README). `v1rus-core` additionally ships `inject-charter.py`, `git-guard.py`, `secrets-guard.py` and `mission-hooks.py`. Plugin-specific hooks go in the plugin's own `hooks/hooks.json`.
 
 ## Charter (always-on layer)
 

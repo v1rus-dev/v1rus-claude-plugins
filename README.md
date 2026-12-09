@@ -502,6 +502,10 @@ cp -R dist/opencode/. ~/.config/opencode/        # для проекта - в <p
   правки подходящего файла, а не до неё. V1: текст дописывается к результату инструмента. Один раз за сессию
   (маркеры `path-rules.py`); сброс после compaction (V2 - хук `compaction`, проверено; V1 - `experimental.session.compacting`
   и событие `session.compacted`, не проверено).
+- **Проектные правила.** Файл проекта `.claude/rules/<name>.md` с тем же именем, что у правила плагина, заменяет
+  его и здесь: адаптеры задают `V1RUS_HOST`, и `path-rules.py` внедряет проектную копию вместо плагинной, если её
+  `paths:` подходят (сам OpenCode и Codex `.claude/rules/` не читают). Отчёт о заменах при старте сессии есть
+  только в Claude Code.
 - **Агенты.** `description` + `mode: subagent`; `model` **опущен** (алиасы `sonnet/opus` не имеют надёжного
   маппинга на `provider/model-id`, субагент использует модель вызывающего агента); `tools` -> `permission`
   (deny-all плюс allow для перечисленных); `color`, `memory`, `maxTurns`, `effort`, `skills`, `disallowedTools` убраны

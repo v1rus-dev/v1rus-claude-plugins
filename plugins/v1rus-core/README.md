@@ -48,3 +48,21 @@ namespaced (`/v1rus-core:feature`), so both can coexist until the project copy i
 
 **Project overrides.** A project's own `CLAUDE.md` and the developer's explicit instructions win over
 the charter. Conflicts are stated once, then resolved in the project's favour.
+
+The same precedence holds for rules and skills: the project wins, the harness gates and hard rules
+(`git-guard`, `secrets-guard`, the workflow gates) still apply.
+
+| In the project | What the model gets |
+|---|---|
+| `.claude/rules/<name>.md`, same name as a plugin's `rules/<name>.md` | Only the project rule: `path-rules.py` skips the plugin copy, globs included. Claude Code loads the project copy itself on Read/Write/Edit; for a shell write (and always on Codex / OpenCode) the hook injects it, if its `paths:` match. Use it to replace a rule or change where it applies. |
+| `.claude/rules/<other>.md` | Both: the project rule adds to the plugin's; on a conflict the project's wins. Prefer this: plugin updates keep arriving. |
+| `.claude/skills/<name>/SKILL.md`, same name as a plugin skill | Both are listed (plugin skills are namespaced); the project copy is the one to use for content. A copy of a gate skill (`finalize`, `check`, `v1rus-workflow`) does not switch off the v1rus gates. |
+
+The project is `CLAUDE_PROJECT_DIR` (or the session's cwd) and its ancestors up to its git root —
+where Claude Code reads `.claude/rules/` from. A file outside it (an added directory, a sibling
+repository) keeps the plugin rules. A replaced copy no longer follows plugin updates, so at session
+start, after `/clear` and after a compaction each plugin's `path-rules.py` reports, one line each,
+which of its rules and skills the project replaces, and `inject-charter.py` flags a
+`.claude/skills/<dir>/` without `SKILL.md` (not loaded as a skill). Nothing is printed when nothing
+collides. On Codex and OpenCode only the rule replacement works; the start-of-session report is
+Claude Code only.
