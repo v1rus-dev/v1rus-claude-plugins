@@ -7,7 +7,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ImportError:  # Python < 3.11
+    tomllib = None
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -63,7 +66,8 @@ class BuildTargetsTest(unittest.TestCase):
             json.loads(f.read_text(encoding="utf-8"))
             n += 1
         for f in self.out.rglob("*.toml"):
-            tomllib.loads(f.read_text(encoding="utf-8"))
+            if tomllib:
+                tomllib.loads(f.read_text(encoding="utf-8"))
             n += 1
         self.assertGreater(n, 40)
 
@@ -113,6 +117,7 @@ class BuildTargetsTest(unittest.TestCase):
             tree.write(pathlib.Path(tmp) / "t")
             self.assertEqual(self.bt.tree_hash(tree), self.bt.tree_hash(pathlib.Path(tmp) / "t"))
 
+    @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_codex_agent_toml(self):
         doc = tomllib.loads((self.cx / "agents/go-engineer.toml").read_text(encoding="utf-8"))
         self.assertEqual(doc["name"], "go-engineer")

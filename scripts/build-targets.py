@@ -21,7 +21,10 @@ import re
 import shutil
 import sys
 import tempfile
-import tomllib
+try:
+    import tomllib  # Python 3.11+; only for self-checking the generated TOML
+except ImportError:  # Python 3.9/3.10 (the macOS system python3): generation works, TOML checks are skipped
+    tomllib = None
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -477,7 +480,7 @@ def validate(tree, label, kind):
                 json.loads(data)
             except ValueError as e:
                 errs.append("%s/%s invalid JSON: %s" % (label, path, e))
-        elif path.endswith(".toml"):
+        elif path.endswith(".toml") and tomllib:
             try:
                 tomllib.loads(data.decode("utf-8"))
             except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
@@ -496,7 +499,7 @@ def validate(tree, label, kind):
             fm = parse_fm(split_fm(data.decode("utf-8"))[0] or "")
             if not fm.get("description") or fm.get("mode") != "subagent":
                 errs.append("%s/%s: agent needs description and mode: subagent" % (label, path))
-        if kind == "codex" and path.startswith("agents/"):
+        if kind == "codex" and path.startswith("agents/") and tomllib:
             doc = tomllib.loads(data.decode("utf-8"))
             for k in ("name", "description", "developer_instructions"):
                 if not doc.get(k):
