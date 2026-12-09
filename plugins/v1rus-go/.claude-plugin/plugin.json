@@ -1,6 +1,6 @@
 {
   "name": "v1rus-go",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "Go rules, skills and agents: path-scoped conventions, verification flow, engineer/reviewer/test-runner agents.",
   "author": {
     "name": "v1rus"

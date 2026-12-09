@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-compose",
   "displayName": "v1rus Compose",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "Everything v1rus holds true for a Compose application regardless of target — shared by Compose Multiplatform and native-Android Jetpack Compose: the Destination-Screen split and MVI store, the screen-state, accessibility, animation and localisation checklist, typed routes with dialogs and bottom sheets as destinations, Koin modules, and the compose-performance skill (stability, recomposition, lazy layouts, Modifier.Node, R8, Baseline Profiles, CI stability gates).",
   "author": {
     "name": "v1rus"

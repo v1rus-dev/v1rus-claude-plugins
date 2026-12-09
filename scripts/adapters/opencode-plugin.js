@@ -70,7 +70,7 @@ function createCore({ directory, warn }) {
       encoding: "utf8",
       timeout: 15000,
       cwd: projectDir,
-      env: { ...process.env, CLAUDE_PLUGIN_ROOT: pluginDir, CLAUDE_PLUGIN_DATA: dataDir, CLAUDE_PROJECT_DIR: projectDir },
+      env: { ...process.env, CLAUDE_PLUGIN_ROOT: pluginDir, CLAUDE_PLUGIN_DATA: dataDir, CLAUDE_PROJECT_DIR: projectDir, V1RUS_HOST: "opencode" },
     })
     if (result.error) {
       // Fail open like Claude Code does for hook crashes; the hook is a guardrail, not a sandbox.

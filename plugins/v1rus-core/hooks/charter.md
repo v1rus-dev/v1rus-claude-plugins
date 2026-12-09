@@ -39,3 +39,5 @@ conflict, say so once and follow the project.
   `challenger` for review.
 - Skills and agents the developer made for this project (`.claude/`) are task knowledge: find the
   ones that match the task and use them inside this workflow; they add to it, never replace it.
+  Where one conflicts with a v1rus rule or skill, the project's content wins (a same-named copy
+  replaces the plugin's); the v1rus gates and hard rules still run as defined here.

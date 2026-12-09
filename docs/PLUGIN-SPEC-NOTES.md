@@ -51,6 +51,13 @@ Source: https://code.claude.com/docs/en/memory#path-specific-rules
 - `paths` accepts a YAML list or comma-separated string; globs like `**/*.ts`, `src/**/*`, `*.md` (root only); brace expansion `{ts,tsx}` (not implemented by `path-rules.py`: one glob per line).
 - Only Read/Write/Edit (and single-file Bash reads) trigger native path rules. `path-rules.py` triggers on Write/Edit/MultiEdit and on Bash commands that write files (redirection, `sed -i`, `tee`, `cp`/`mv`, script heredocs); for Bash every path-like word of the command is matched, since the written files cannot be parsed reliably (live mission sessions wrote most code through heredocs).
 
+## Native project rules vs path-rules.py (verified live, Claude Code 2.1.340, 2026-12-09)
+
+- A project `.claude/rules/*.md` whose `paths:` match is loaded by Claude Code on Read and on Write of a new file (no prior Read), as a `nested_memory` attachment after the tool call. It is NOT loaded for a file written by a Bash command. Hence `path-rules.py` injects a replacing project rule itself for Bash writes (and always on Codex / OpenCode, which never read `.claude/rules/`).
+- A session started in a subdirectory of the repository (cwd `repo/shared`) still loads `repo/.claude/rules/*.md` for a matching Write: rules are read from the project directory up to the git root, which is the project definition `path-rules.py` uses.
+- Plugin SessionStart `additionalContext` from several plugins arrives as separate entries; all reached the model.
+- `CLAUDE.md` and `.claude/rules/` are not loaded at all for a project under Claude Code's own temp directory (`/tmp/claude-<uid>/...`): live trials of project memory must run from a normal directory.
+
 ## Manifest, marketplace, dependencies
 
 Sources: manifest-reference, https://code.claude.com/docs/en/plugins/marketplace-reference, https://code.claude.com/docs/en/plugins/dependencies

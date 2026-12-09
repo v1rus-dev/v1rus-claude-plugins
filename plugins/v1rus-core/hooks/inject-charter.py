@@ -12,6 +12,10 @@ thing needed to change the baseline.
 It also keeps agent memory out of git: v1rus agents use `memory: local`
 (`.claude/agent-memory-local/`), which Claude Code does not ignore by itself, so the pattern is
 added to the repository's own `.git/info/exclude` (local, never committed, any depth).
+
+It also flags a project `.claude/skills/<dir>/` without a `SKILL.md`: Claude Code does not see such
+a skill, and nothing else says so. (Which project skills replace a plugin's is reported by each
+plugin's own path-rules.py, the only script that can see that plugin's skills.)
 """
 
 import json
@@ -47,22 +51,59 @@ def exclude_agent_memory(cwd: str) -> None:
         pass
 
 
+def project_roots(cwd: str) -> list[str]:
+    """CLAUDE_PROJECT_DIR (or cwd) and its ancestors up to its git root: the same project
+    definition as path-rules.py."""
+    start = os.path.abspath(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+    roots, current = [], start
+    while True:
+        roots.append(current)
+        parent = os.path.dirname(current)
+        if os.path.exists(os.path.join(current, ".git")) or parent == current:
+            break
+        current = parent
+    if not os.path.exists(os.path.join(roots[-1], ".git")):
+        return [start]          # no git root: the project is the start directory alone
+    return roots
+
+
+def undiscoverable_skills(cwd: str) -> list[str]:
+    """One line per project skill directory that has no SKILL.md; silent on any failure."""
+    lines = []
+    try:
+        for root in project_roots(cwd):
+            skills = os.path.join(root, ".claude", "skills")
+            if not os.path.isdir(skills):
+                continue
+            for name in sorted(os.listdir(skills)):
+                if os.path.isdir(os.path.join(skills, name)) and not os.path.isfile(os.path.join(skills, name, "SKILL.md")):
+                    lines.append(f"v1rus: .claude/skills/{name}/ has no SKILL.md, so it is not loaded as a skill; "
+                                 "tell the developer.")
+    except OSError:
+        return []
+    return list(dict.fromkeys(lines))
+
+
 def main() -> None:
     # Consume stdin so the hook never blocks on an unread pipe.
     try:
         event = json.loads(sys.stdin.read() or "{}")
     except Exception:
         event = {}
-    exclude_agent_memory(event.get("cwd") or os.getcwd())
+    cwd = event.get("cwd") or os.getcwd()
+    exclude_agent_memory(cwd)
 
     try:
         with open(CHARTER, encoding="utf-8") as handle:
             text = handle.read().strip()
     except OSError as exc:
-        # A missing charter must not break the session — report and exit clean.
+        # A missing charter must not break the session — report and go on.
         print(f"v1rus-core: charter not loaded ({exc})", file=sys.stderr)
-        sys.exit(0)
+        text = ""
 
+    notes = undiscoverable_skills(cwd)
+    if notes:
+        text = (text + "\n\n" if text else "") + "\n".join(notes)
     if not text:
         sys.exit(0)
 

@@ -79,6 +79,7 @@ def main():
         payload = raw  # not JSON: let the target decide (all v1rus hooks exit 0 on bad input)
     env = dict(os.environ)
     env.setdefault("CLAUDE_PLUGIN_ROOT", os.path.dirname(here))
+    env.setdefault("V1RUS_HOST", "codex")  # path-rules.py: this host never loads .claude/rules/ itself
     result = subprocess.run([sys.executable, target], input=payload, text=True, capture_output=True, env=env)
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)

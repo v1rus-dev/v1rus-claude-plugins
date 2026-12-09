@@ -39,7 +39,10 @@ native-Android-only.
 
 ### Path-scoped rules
 
-`rules/compose-files.md` fires on edits under feature, design-system, presentation or UI packages.
+`rules/compose-files.md` fires on the first edit of any `.kt` file in a session (`**/*.kt`); its
+text scopes itself to `@Composable` functions. Directory globs (`feature/`, `ui/`, …) missed modules
+named otherwise, such as `shared/design_v2/`. A project that wants it narrower ships its own
+`.claude/rules/compose-files.md`, which replaces this one (see "Project overrides" in `v1rus-core`).
 Delivered by `hooks/path-rules.py`.
 
 ### Agents
