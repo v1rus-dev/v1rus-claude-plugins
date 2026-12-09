@@ -22,12 +22,21 @@ same round; a round cannot end PASS with red tests.
   `docs/testplans/<slug>-test-plan.md` in the coverage audit.
 - Diff: write `.claude/tasks/<slug>/diff.txt` from `git merge-base origin/<base> HEAD`, where `<base>`
   is the remote's default branch (`git remote show origin`, fallbacks main / master / develop).
-  Generate with `git diff -M`.
+  Generate with `git diff -M`. `--base <sha>` replaces the merge-base (a mission milestone's start).
 
 Flags: `--max-rounds N` (default 3) · `--allow-warn` (stop after one round on WARN-only) ·
 `--deep-scan-effort <auto|low|…|max>` · `--skip-deep-scan` · `--skip-experts` ·
 `--coverage-audit` / `--skip-coverage-audit` · `--skip-security-review "<reason>"`.
 Every skip flag is recorded verbatim under *Acknowledged risks*.
+
+**Profiles** (missions; a profile's skips are recorded as the profile name, not as risks):
+
+| Profile | Use | Changes |
+|---|---|---|
+| `milestone` | a mission's close session, with `--base <milestone start>` | Phase 0 at medium (high on a narrow security trigger); Phase A with the milestone's ACs; Phases B and C and the coverage audit skipped; Phase D only the security lens and only on a narrow trigger; one round. Receipt `finalize-<M>.md`. The cross-cutting checks run once at the mission's end |
+| `final` | a mission's final session, with `--ranges <a..b,...>` | Phase 0 only over the listed ranges, one scan per range (the large milestones; the others were scanned when they closed); every other phase as above over the whole branch diff |
+
+No profile: everything as described here.
 
 ## Loop
 
@@ -132,7 +141,9 @@ BLOCK as an acknowledged risk.
 ## Output
 
 Receipts are plain files; the caller commits them (the `/feature` pipeline commits them with its
-report). `.claude/tasks/<slug>/finalize.md`: date, rounds run, `Exit: PASS | ESCALATE`, per round one line per
+report). `.claude/tasks/<slug>/finalize.md` (or the profile's receipt): date, profile, rounds run, `Exit: PASS | ESCALATE`, a
+tokens line per phase (`Phase A: 41k` — from the usage each subagent result reports; `n/a` when the
+phase ran in this session), per round one line per
 phase (Phase 0 effort and reason, verdicts, counts, fixes, skips with reasons, lenses fired, `/check`
 result), then *Unresolved BLOCKs* (ESCALATE only: severity, confidence, category, finding, phase,
 round, file:line), *Remaining findings* (WARN / NIT), *Acknowledged risks* (only what the user

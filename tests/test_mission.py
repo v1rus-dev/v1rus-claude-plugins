@@ -47,32 +47,107 @@ FAKE_CLAUDE = textwrap.dedent('''\
         subprocess.run(["git", "add", "-A"], check=True)
         subprocess.run(["git", "commit", "-q", "-m", "[%s] %s" % (slug, step)], check=True)
     def ok():
-        print(json.dumps({"session_id": "sess-" + n, "is_error": False, "subtype": "success", "result": "ok"}))
+        print(json.dumps({"session_id": "sess-" + n, "is_error": False, "subtype": "success", "result": "ok",
+                          "total_cost_usd": 1.5}))
         sys.exit(0)
     if action == "done":
         commit(); subprocess.run(mark + ["done"], check=True); ok()
     if action == "done_and_stop":
         commit(); subprocess.run(mark + ["done"], check=True)
         open(os.path.join(os.environ["V1RUS_MISSION_DIR"], "runtime", "stop.request"), "w").close(); ok()
+    mdir = os.environ["V1RUS_MISSION_DIR"]
+    mf = os.path.join(mdir, "mission.json")
+    def plan_commit(d, code=False):
+        with open(mf, "w") as f:
+            json.dump(d, f)
+        if code:
+            with open("code.txt", "w") as f:
+                f.write("planning sessions do not write code\\n")
+            subprocess.run(["git", "add", "code.txt"], check=True)
+        subprocess.run(["git", "add", mdir], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "plan"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
     if action == "replan":
         subprocess.run(mark + ["replan", "--note", "S1 needs a schema step first"], check=True); ok()
-    if action in ("replan_ok", "replan_bad"):
-        mf = os.path.join(os.environ["V1RUS_MISSION_DIR"], "mission.json")
+    if action == "tamper":                     # a step session rewrites the plan through the shell
+        commit()
         with open(mf) as f:
             d = json.load(f)
-        target = step.split(":", 1)[1]
-        if action == "replan_ok":
-            i = [s["id"] for s in d["steps"]].index(target)
-            pre = dict(d["steps"][i], id=target + "a", title="prerequisite", after=list(d["steps"][i].get("after", [])))
-            d["steps"][i]["after"] = [target + "a"]
-            d["steps"].insert(i, pre)
+        d["goal"] = "tampered"
+        with open(mf, "w") as f:
+            json.dump(d, f)
+        subprocess.run(["git", "commit", "-qam", "tamper"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "mark_done":
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "break_json":
+        with open(mf, "w") as f:
+            f.write("{ half-written")
+        ok()
+    if action == "found_now_dirty":
+        commit()
+        with open("stray.log", "w") as f:
+            f.write("left behind\\n")
+        subprocess.run(mark + ["done", "--found-now", "needs a migration (AC-1)"], check=True); ok()
+    if action in ("plan_then_limit", "plan_blocked", "replan_final"):
+        with open(mf) as f:
+            d = json.load(f)
+        if action == "plan_then_limit":
+            mid = step.split(":", 1)[1]
+            d["steps"].append({"id": "%s.S1" % mid, "milestone": mid, "title": "planned", "acceptance": "ok",
+                               "covers": ["AC-2"], "check": "true", "after": []})
+        elif action == "plan_blocked":
+            d["goal"] = "changed before giving up"
         else:
-            d["goal"] = "something else"
+            d["final"] = {"status": "done"}
         with open(mf, "w") as f:
             json.dump(d, f)
         subprocess.run(["git", "add", "-A"], check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "replan"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "plan"], check=True)
+        if action == "plan_then_limit":
+            print(json.dumps({"session_id": "sess-" + n, "is_error": True, "result": "You've hit your session limit · resets 3:45pm"}))
+            sys.exit(1)
+        if action == "plan_blocked":
+            subprocess.run(mark + ["blocked", "--note", "the requirements contradict each other"], check=True); ok()
         subprocess.run(mark + ["done"], check=True); ok()
+    if action in ("replan_ok", "replan_bad", "replan_code", "plan", "plan_big", "triage", "fix"):
+        with open(mf) as f:
+            d = json.load(f)
+        mid = step.split(":", 1)[1]
+        if action == "replan_ok":                  # insert a prerequisite before the first todo step
+            i = next(i for i, s in enumerate(d["steps"]) if s["milestone"] == mid and s.get("status", "todo") == "todo")
+            target = d["steps"][i]["id"]
+            pid = "%sp%d" % (target, len(d["steps"]))
+            pre = dict(d["steps"][i], id=pid, title="prerequisite", after=list(d["steps"][i].get("after", [])))
+            d["steps"][i]["after"] = [pid]
+            d["steps"].insert(i, pre)
+        elif action == "replan_bad":
+            d["goal"] = "something else"
+        elif action in ("plan", "plan_big"):
+            for k in range(1, (6 if action == "plan_big" else 3)):
+                d["steps"].append({"id": "%s.S%d" % (mid, k), "milestone": mid, "title": "planned %d" % k,
+                                   "acceptance": "ok", "covers": ["AC-2"], "check": "true", "after": []})
+        elif action == "triage":                   # first open entry -> a step, the rest -> follow-ups
+            opened = [x for x in d.get("found", []) if x["status"] == "open"]
+            for j, e in enumerate(opened):
+                e["status"] = "planned" if j == 0 else "followup"
+            d["steps"].append({"id": "%s.F1" % mid, "milestone": mid, "title": "found work", "acceptance": "ok",
+                               "covers": ["AC-1"], "check": "true", "after": [], "from": opened[0]["id"]})
+        elif action == "fix":
+            d["steps"].append({"id": "%s.fix" % mid, "milestone": mid, "title": "fix the milestone check",
+                               "acceptance": "check green", "covers": ["AC-1"], "check": "true", "after": []})
+        plan_commit(d, code=action == "replan_code")
+    if action in ("found", "found_now"):
+        commit()
+        flag = "--found-now" if action == "found_now" else "--found"
+        subprocess.run(mark + ["done", flag, "the cache needs an eviction policy (AC-1)", "--found", "dark mode"], check=True); ok()
+    if action == "split":
+        p = os.path.join(mdir, "runtime", "split.json")
+        with open(p, "w") as f:
+            json.dump({"steps": [{"id": step + ".1", "title": "half one", "acceptance": "a", "covers": ["AC-1"], "check": "true"},
+                                 {"id": step + ".2", "title": "half two", "acceptance": "b", "covers": ["AC-1"],
+                                  "check": "true", "after": [step + ".1"]}]}, f)
+        subprocess.run(mark + ["split", "--plan", p], check=True); ok()
     if action == "denied":
         subprocess.run(mark + ["retry", "--note", "could not run the tool"], check=True)
         print(json.dumps({"session_id": "sess-" + n, "is_error": False, "result": "ok",
@@ -94,7 +169,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         subprocess.run(mark + ["blocked", "--note", "need an API key"], check=True); ok()
     if action == "limit":
         print(json.dumps({"session_id": "sess-" + n, "is_error": True, "subtype": "error_during_execution",
-                          "result": "You've hit your session limit · resets 3:45pm"}))
+                          "result": "You've hit your session limit · resets 3:45pm", "total_cost_usd": 0.5}))
         sys.exit(1)
     if action == "network":
         print("API Error: Unable to connect to API (ECONNREFUSED)")
@@ -133,10 +208,12 @@ class MissionCase(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def mission(self, steps, budget=None, **extra):
+    def mission(self, steps, budget=None, milestones=None, **extra):
         d = self.proj / ".claude" / "tasks" / "demo"
         d.mkdir(parents=True, exist_ok=True)
-        data = {"version": 1, "slug": "demo", "branch": "feature/demo", "goal": "demo", "steps": steps}
+        (d / "requirements.md").write_text("# Demo\n\n- **AC-1** — works\n- **AC-2** — also works\n")
+        data = {"version": 2, "slug": "demo", "branch": "feature/demo", "goal": "demo",
+                "milestones": milestones or [milestone("M1")], "steps": steps}
         if budget:
             data["budget"] = budget
         data.update(extra)
@@ -166,9 +243,18 @@ class MissionCase(unittest.TestCase):
     def log(self):
         return (self.proj / ".claude/tasks/demo/runtime/runner.log").read_text()
 
+    def state(self):
+        return json.loads((self.proj / ".claude/tasks/demo/runtime/runner.json").read_text())
 
-def step(sid, after=(), check="true"):
-    return {"id": sid, "title": "do " + sid, "acceptance": sid + " works", "after": list(after), "check": check}
+
+def step(sid, after=(), check="true", ms="M1"):
+    return {"id": sid, "milestone": ms, "title": "do " + sid, "acceptance": sid + " works", "covers": ["AC-1"],
+            "after": list(after), "check": check}
+
+
+def milestone(mid, check="true", **kw):
+    return dict({"id": mid, "title": "slice " + mid, "goal": mid + " works", "covers": ["AC-1", "AC-2"],
+                 "check": check}, **kw)
 
 
 class TestRunner(MissionCase):
@@ -257,9 +343,9 @@ class TestRunner(MissionCase):
         self.mission([step("S1"), step("S2", ["S1"])])
         r = self.run_mission(["replan", "replan_ok", "done", "done", "done", "done"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual([c["step"] for c in self.calls()], ["S1", "replan:S1", "S1a", "S1", "S2", "final"])
-        self.assertEqual([s["id"] for s in self.data()["steps"]], ["S1a", "S1", "S2"])
-        self.assertIn("replan of S1 accepted", self.log())
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "replan:M1", "S1p2", "S1", "S2", "final"])
+        self.assertEqual([s["id"] for s in self.data()["steps"]], ["S1p2", "S1", "S2"])
+        self.assertIn("plan of M1 revised: +1 steps", self.log())
 
     def test_replan_that_changes_the_goal_is_rejected_and_restored(self):
         self.mission([step("S1")])
@@ -268,11 +354,217 @@ class TestRunner(MissionCase):
         self.assertEqual(self.data()["goal"], "demo")
         self.assertIn("goal was changed", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
 
-    def test_replan_budget(self):
-        self.mission([step("S1")], budget={"max_replans": 1})
+    def test_too_many_replans_pause_and_resume_continues(self):
+        self.mission([step("S1")], budget={"max_replans": 1, "growth_factor": 5})
         r = self.run_mission(["replan", "replan_ok", "done", "replan"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertIn("mission demo: paused", self.log())
+        self.assertEqual(self.state()["pause"]["reason"], "replans")
+        r = self.run_mission(["replan_ok", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()][4:], ["replan:M1", "S1p2", "S1", "final"])
+
+    def test_milestone_without_steps_is_planned_then_each_milestone_closes(self):
+        self.mission([step("S1")], milestones=[milestone("M1"), milestone("M2")], model="sonnet",
+                     budget={"close_min_lines": 0})
+        r = self.run_mission(["done", "done", "plan", "done", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()],
+                         ["S1", "close:M1", "plan:M2", "M2.S1", "M2.S2", "close:M2", "final"])
+        ms = self.data()["milestones"]
+        self.assertEqual([x["status"] for x in ms], ["done", "done"])
+        self.assertTrue(all(x.get("start") and x.get("end") for x in ms))
+        self.assertIn("milestone M2 planned: 2 steps", self.log())
+        close = self.calls()[1]["argv"]
+        self.assertEqual(close[close.index("--model") + 1], "sonnet")
+
+    def test_a_small_milestone_is_reviewed_at_final(self):
+        self.mission([step("S1"), step("S2", ms="M2")], milestones=[milestone("M1"), milestone("M2")])
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S2", "final"])
+        self.assertEqual([x.get("review") for x in self.data()["milestones"]], ["final", "final"])
+        self.assertIn("milestone M1 review deferred to final", self.log())
+
+    def test_a_step_session_cannot_change_the_plan_files(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["tamper", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.data()["goal"], "demo")
+        self.assertIn("only a planning session may", (self.proj / ".claude/tasks/demo/failed.md").read_text())
+        self.assertEqual(self.data()["steps"][0]["status"], "done")
+
+    def test_a_person_edit_after_a_stop_survives_the_plan_file_restore(self):
+        d = self.mission([step("S1")])
+        old = (d / "mission.json").read_text()
+        head = subprocess.run(["git", "-C", str(self.proj), "rev-parse", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        (d / "runtime").mkdir(exist_ok=True)
+        (d / "runtime" / "runner.json").write_text(json.dumps({"status": "stopped", "session_start": {
+            "step": "S1", "sha": head, "protected": {"mission.json": old, "requirements.md": None,
+                                                     "architecture-plan.md": None}}}))
+        data = json.loads(old)
+        data["budget"] = {"cost_usd": 99}
+        (d / "mission.json").write_text(json.dumps(data))
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-qam", "raise cap"], check=True)
+        r = self.run_mission(["done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.data()["budget"], {"cost_usd": 99})
+        self.assertNotIn("restored", self.log())
+
+    def test_one_milestone_has_no_close_session(self):
+        self.mission([step("S1")])
+        self.run_mission(["done", "done"])
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "final"])
+
+    def test_found_work_is_planned_at_the_end_of_the_milestone(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["found", "done", "triage", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S2", "replan:M1", "M1.F1", "final"])
+        found = self.data()["found"]
+        self.assertEqual([(f["id"], f["status"]) for f in found], [("F1", "planned"), ("F2", "followup")])
+        self.assertEqual(self.data()["steps"][-1]["from"], "F1")
+
+    def test_found_now_replans_before_the_next_step(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["found_now", "triage", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "replan:M1", "S2", "M1.F1", "final"])
+
+    def test_found_work_of_a_rejected_done_is_dropped(self):
+        self.mission([step("S1", check="false")], budget={"attempts_per_step": 1})
+        r = self.run_mission(["found"])
         self.assertEqual(r.returncode, 3)
-        self.assertIn("replan budget used", self.log())
+        self.assertEqual(self.data().get("found", []), [])
+
+    def test_split_runs_the_sub_steps_then_the_parent_check(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["split", "done", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S1.1", "S1.2", "S2", "final"])
+        self.assertEqual(self.data()["steps"][0]["status"], "split")
+        self.assertIn("check S1: true", self.log())
+
+    def test_planning_session_that_writes_code_is_rejected_and_restored(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "replan_code"])
+        self.assertEqual(r.returncode, 3)
+        self.assertFalse((self.proj / "code.txt").exists())
+        self.assertIn("changes only the task folder", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+        refs = subprocess.run(["git", "-C", str(self.proj), "for-each-ref", "refs/v1rus-mission"],
+                              capture_output=True, text=True).stdout
+        self.assertIn("rejected-2", refs)
+
+    def test_plan_growth_pauses_and_resume_accepts_it(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "plan_big"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertEqual(self.state()["pause"]["reason"], "growth")
+        self.assertIn("grew from 1 to 6 steps", self.log())
+        r = self.run_mission(["done"] * 7)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("resumed after a pause (growth)", self.log())
+
+    def test_red_milestone_check_queues_a_fix(self):
+        self.mission([step("S1")], milestones=[milestone("M1", check="test -f work-M1.fix.txt")])
+        r = self.run_mission(["done", "fix", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "replan:M1", "M1.fix", "final"])
+        self.assertIn("milestone M1 check red", self.log())
+
+    def test_pause_between_milestones(self):
+        self.mission([step("S1"), step("S2", ms="M2")], milestones=[milestone("M1"), milestone("M2")],
+                     pause_between_milestones=True, budget={"close_min_lines": 0})
+        r = self.run_mission(["done", "done"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "close:M1", "S2", "close:M2", "final"])
+
+    def test_cost_cap_pauses_until_it_is_raised(self):
+        self.mission([step("S1"), step("S2", ["S1"])], budget={"cost_usd": 2})
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertIn("raise budget.cost_usd", self.log())
+        r = self.run_mission(["done"])
+        self.assertEqual(r.returncode, 6)
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_cost_of_an_interrupted_session_is_kept(self):
+        self.mission([step("S1")])
+        self.run_mission(["limit", "done", "done"])
+        self.assertEqual(self.state()["cost_usd"], 3.5)
+        sessions = sorted(os.listdir(self.proj / ".claude/tasks/demo/runtime/sessions"))
+        self.assertEqual(sessions, ["1.2.out", "1.out", "2.out"])
+
+    def test_a_planning_session_resumed_after_its_commit_is_accepted(self):
+        self.mission([], milestones=[milestone("M1")])
+        r = self.run_mission(["plan_then_limit", "mark_done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("milestone M1 planned: 1 steps", self.log())
+
+    def test_a_planning_session_that_breaks_mission_json_is_undone(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "break_json"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(self.data()["goal"], "demo")
+        self.assertIn("unreadable", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+        self.assertEqual(self.state()["pending"], "replan:M1")
+
+    def test_files_left_dirty_before_planning_do_not_count_against_it(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["found_now_dirty", "triage", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((self.proj / "stray.log").exists())
+
+    def test_a_blocked_planning_session_is_undone_and_runs_again_on_resume(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "plan_blocked"])
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.data()["goal"], "demo")
+        self.assertIn("contradict", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+        r = self.run_mission(["replan_ok", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()][2], "replan:M1")
+
+    def test_a_planning_session_cannot_mark_the_mission_final(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "replan_final"])
+        self.assertEqual(r.returncode, 3)
+        self.assertNotIn("final", self.data())
+        self.assertIn("final was changed", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+
+    def test_raising_the_cost_cap_during_a_cut_off_planning_session(self):
+        self.mission([step("S1")], budget={"cost_usd": 2})
+        r = self.run_mission(["replan", "limit"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        d = self.data()
+        d["budget"]["cost_usd"] = 100
+        (self.proj / ".claude/tasks/demo/mission.json").write_text(json.dumps(d))
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-qam", "raise cap"], check=True)
+        r = self.run_mission(["replan_ok", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.data()["budget"]["cost_usd"], 100)
+
+    def test_stop_during_a_pause_keeps_the_rebaseline(self):
+        self.mission([step("S1")])
+        self.assertEqual(self.run_mission(["replan", "plan_big"]).returncode, 6)
+        subprocess.run([sys.executable, str(RUNNER), "stop", "demo", "--project", str(self.proj)], check=True,
+                       capture_output=True)
+        r = self.run_mission(["done"] * 7)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("resumed after a pause (growth)", self.log())
+
+    def test_version_1_is_refused(self):
+        self.mission([step("S1")], version=1)
+        r = self.run_mission(["done"])
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no longer supported", self.log())
+        st = subprocess.run([sys.executable, str(RUNNER), "status", "demo", "--project", str(self.proj)],
+                            capture_output=True, text=True)
+        self.assertIn("legacy v1 mission", st.stdout)
 
     def test_red_preflight_blocks_before_any_session(self):
         self.mission([step("S1")], preflight="exit 1")
@@ -342,12 +634,20 @@ class TestWatch(MissionCase):
         self.assertEqual(rc, 1)
         self.assertIn("runner (pid %d) is gone" % dead.pid, out)
 
+    def test_a_pause_ends_the_watch(self):
+        self.mission([step("S1")])
+        self.write_log(["step S1 done", "plan of M1 revised: +4 steps",
+                        "mission demo: paused — the plan of M1 grew from 1 to 5 steps"], status="paused")
+        rc, out = self.watch("--problems-only")
+        self.assertIn("WATCH pause:", out)
+        self.assertTrue(out.rstrip().endswith("WATCH next: finished"))
+
     def test_after_a_real_run(self):
         self.mission([step("S1")])
         self.run_mission(["done", "done"])
         rc, out = self.watch()
         self.assertIn("WATCH end:", out)
-        self.assertIn("1/1 steps done", out)
+        self.assertIn("1/1 milestones done", out)
 
 
 class TestRestart(MissionCase):
@@ -414,7 +714,8 @@ class TestRestart(MissionCase):
         self.assertNotIn("--strict-mcp-config", s2)
         self.assertIn("--strict-mcp-config", final)
         self.assertTrue(any("model must be" in e for e in vm.validate(
-            {"version": 1, "slug": "s", "goal": "g", "branch": "b", "steps": [dict(step("A"), model="")]})))
+            {"version": 2, "slug": "s", "goal": "g", "branch": "b", "milestones": [milestone("M1")],
+             "steps": [dict(step("A"), model="")]})))
 
     def test_a_step_without_progress_escalates_to_the_session_model(self):
         self.mission([step("S1")], model="sonnet")
@@ -477,8 +778,30 @@ class TestRestart(MissionCase):
         ctx = self.session_start()
         self.assertIn("was interrupted", ctx)
         self.assertIn("/v1rus-core:mission resume demo", ctx)
+        state(status="paused", pid=self.dead_pid(), pause={"reason": "growth", "milestone": "M1"})
+        ctx = self.session_start()
+        self.assertIn("is paused", ctx)
+        self.assertIn("reason: growth", ctx)
         state(status="done", pid=self.dead_pid())
         self.assertEqual(self.session_start(), "")
+
+    def test_restart_during_a_planning_session_resumes_it_against_the_saved_plan(self):
+        d = self.mission([], milestones=[milestone("M1")])
+        rt = d / "runtime"
+        rt.mkdir(parents=True)
+        sha = subprocess.run(["git", "-C", str(self.proj), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        (rt / "plan_before.json").write_text(json.dumps({"session": "plan:M1", "sha": sha, "data": self.data()}))
+        half = self.data()
+        half["steps"].append(dict(step("M1.S9"), title="written before the cut"))
+        (d / "mission.json").write_text(json.dumps(half))          # uncommitted, half-way edit
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": self.dead_pid(), "sessions": 1,
+                                                    "child_session": {"id": "cut", "step": "plan:M1", "n": 1}}))
+        r = self.run_mission(["plan", "done", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        first = self.calls()[0]
+        self.assertEqual((first["step"], first["argv"][first["argv"].index("--resume") + 1]), ("plan:M1", "cut"))
+        self.assertIn("milestone M1 planned: 3 steps", self.log())
+        self.assertFalse((rt / "plan_before.json").exists())
 
 
 class TestUnits(unittest.TestCase):
@@ -496,8 +819,20 @@ class TestUnits(unittest.TestCase):
         self.assertFalse(vm.pid_alive("x"))
 
     def test_validate(self):
-        good = {"version": 1, "slug": "s", "goal": "g", "branch": "b", "steps": [step("A"), step("B", ["A"])]}
+        good = {"version": 2, "slug": "s", "goal": "g", "branch": "b", "milestones": [milestone("M1")],
+                "steps": [step("A"), step("B", ["A"])]}
         self.assertEqual(vm.validate(good), [])
+        self.assertEqual(vm.validate(good, ac={"AC-1", "AC-2"}), [])
+        self.assertTrue(any("not in requirements.md" in e for e in vm.validate(good, ac={"AC-2"})))
+        self.assertTrue(any("no longer supported" in e for e in vm.validate(dict(good, version=1))))
+        self.assertTrue(any("covers" in e for e in vm.validate(dict(good, steps=[dict(step("A"), covers=[])]))))
+        self.assertTrue(any("milestone must name" in e for e in vm.validate(dict(good, steps=[step("A", ms="M9")]))))
+        self.assertTrue(any("removed step" in e for e in vm.validate(good, removed=["A"])))
+        split = dict(good, steps=[dict(step("A"), status="split"), dict(step("A.1"), parent="A"), step("B", ["A"])])
+        self.assertEqual(vm.validate(split), [])
+        loop = dict(good, steps=[dict(step("A"), status="split"), dict(step("A.1", ["B"]), parent="A"), step("B", ["A"])])
+        self.assertIn("step dependencies form a cycle", vm.validate(loop))
+        self.assertTrue(any("no sub-steps" in e for e in vm.validate(dict(good, steps=[dict(step("A"), status="split")]))))
         cyc = dict(good, steps=[step("A", ["B"]), step("B", ["A"])])
         self.assertIn("step dependencies form a cycle", vm.validate(cyc))
         bad = dict(good, steps=[{"id": "A"}, step("A")])
@@ -523,6 +858,20 @@ class TestUnits(unittest.TestCase):
         r = dt.datetime.fromtimestamp(vm.parse_reset("weekly limit · resets Mon 12:00am", now))
         self.assertEqual((r.weekday(), r.hour, r.day), (0, 0, 14))
         self.assertIsNone(vm.parse_reset("no time here", now))
+
+    def test_check_split(self):
+        data = {"steps": [step("A"), step("B", ["A"])]}
+        sub = lambda i, **kw: dict({"id": "A.%d" % i, "title": "t", "acceptance": "a", "covers": ["AC-1"]}, **kw)
+        ok = vm.check_split(dict(data, version=2, slug="s", goal="g", branch="b", milestones=[milestone("M1")]),
+                            data["steps"][0], [sub(1), sub(2, after=["A.1"])], None, [])
+        self.assertEqual(ok, [])
+        errs = lambda subs: " ".join(vm.check_split(data, data["steps"][0], subs, None, []))
+        self.assertIn("2-8 sub-steps", errs([sub(1)]))
+        self.assertIn("outside the parent", errs([sub(1), sub(2, covers=["AC-2"])]))
+        self.assertIn("may depend only", errs([sub(1), sub(2, after=["B"])]))
+        self.assertIn("ids are A.1", errs([sub(1), dict(sub(2), id="X")]))
+        nested = dict(step("A.1"), parent="A")
+        self.assertIn("not split again", " ".join(vm.check_split(data, nested, [sub(1), sub(2)], None, [])))
 
     def test_next_step_respects_dependencies(self):
         data = {"steps": [dict(step("A"), status="done"), step("C", ["B"]), step("B", ["A"])]}
@@ -553,11 +902,19 @@ class TestHooks(unittest.TestCase):
             r = self.run_hook({"hook_event_name": "PreToolUse",
                                "tool_input": {"file_path": os.path.join(d, "mission.json")}}, env)
             self.assertEqual(r.returncode, 2)
-            replan = dict(env, V1RUS_MISSION_STEP="replan:S1")
-            self.assertEqual(self.run_hook({"hook_event_name": "PreToolUse",
-                                            "tool_input": {"file_path": os.path.join(d, "mission.json")}}, replan).returncode, 0)
-            self.assertEqual(self.run_hook({"hook_event_name": "PreToolUse",
-                                            "tool_input": {"file_path": os.path.join(d, "requirements.md")}}, replan).returncode, 2)
+            edit = lambda name, e: self.run_hook({"hook_event_name": "PreToolUse",
+                                                  "tool_input": {"file_path": os.path.join(d, name)}}, e).returncode
+            self.assertEqual(edit("architecture-plan.md", env), 2)
+            for kind in ("replan:M1", "plan:M2"):
+                planning = dict(env, V1RUS_MISSION_STEP=kind)
+                self.assertEqual(edit("mission.json", planning), 0)
+                self.assertEqual(edit("architecture-plan.md", planning), 0)
+                self.assertEqual(edit("requirements.md", planning), 2)
+            for kind in ("close:M1", "final"):
+                self.assertEqual(edit("mission.json", dict(env, V1RUS_MISSION_STEP=kind)), 2)
+            self.assertEqual(edit("progress.md", env), 0)
+            r = self.run_hook({"hook_event_name": "SessionStart", "source": "compact"}, dict(env, V1RUS_MISSION_STEP="close:M1"))
+            self.assertIn("light finalize of milestone M1", r.stdout)
             r = self.run_hook({"hook_event_name": "StopFailure", "error": "rate_limit"}, env)
             self.assertEqual(json.loads(Path(d, "runtime", "failures", "1.json").read_text())["error"], "rate_limit")
 

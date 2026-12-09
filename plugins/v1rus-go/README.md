@@ -4,7 +4,7 @@ Go layer of the v1rus marketplace: path-scoped conventions, a verification flow,
 
 ## Contents
 
-Rules (injected by `hooks/path-rules.py` on Write/Edit of matching files): `go-core` and `go-concurrency` (`**/*.go`), `go-mod` (`go.mod`, `go.sum`, `go.work`), `go-test` (`*_test.go`, `testdata/`), `go-sql` (`*.sql`, sqlc config, `migrations/`), `go-build` (Dockerfile, Makefile, Taskfile, golangci/goreleaser config).
+Rules (injected by `hooks/path-rules.py` on Write/Edit of matching files and on shell commands that write them): `go-core` and `go-concurrency` (`**/*.go`), `go-mod` (`go.mod`, `go.sum`, `go.work`), `go-test` (`*_test.go`, `testdata/`), `go-sql` (`*.sql`, sqlc config, `migrations/`), `go-build` (Dockerfile, Makefile, Taskfile, golangci/goreleaser config).
 
 Skills (thin doors, bodies in `reference/`): `go-bootstrap`, `go-verify`, `go-new-service`, `go-http-endpoint`, `go-database`, `go-concurrency-review`, `go-errors-and-logging`, `go-write-tests`, `go-modernize`, `go-deps`, `go-release-build`, `go-perf`.
 

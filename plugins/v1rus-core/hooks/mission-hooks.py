@@ -7,22 +7,47 @@ The runner sets V1RUS_MISSION, V1RUS_MISSION_DIR, V1RUS_MISSION_STEP and V1RUS_M
 - Stop: the session may not end before it recorded an outcome with `"$V1RUS_MISSION_BIN" mark`
   (blocks once; `stop_hook_active` lets it go on the second try, the runner then counts a retry).
 - StopFailure: writes the API error type to runtime/failures/<session>.json for the runner.
-- SessionStart (resume / compact): re-injects the current step so the session keeps its bearings.
-- PreToolUse (Write/Edit/MultiEdit): mission.json and requirements.md are not edited during a step;
-  step status changes go through `"$V1RUS_MISSION_BIN" mark`.
+- SessionStart (resume / compact): re-injects the current step or session kind so the session keeps
+  its bearings.
+- PreToolUse (Write/Edit/MultiEdit/Bash): requirements.md is never edited in a mission session;
+  mission.json and architecture-plan.md only in a planning session (`plan:<M>`, `replan:<M>`); step
+  outcomes go through `"$V1RUS_MISSION_BIN" mark`. For Bash only the obvious writes are caught
+  (redirection, tee, sed -i, cp/mv onto the file, a script that opens it for writing); the runner
+  restores the files after any session that changed them anyway.
 
 Outside a mission only SessionStart acts: it tells an ordinary session in the project about missions
 that need a person's attention: a running one nobody watches (the session starts watching it), one
-whose runner died (one line pointing at resume; never resumed by itself) or a blocked one.
+whose runner died (one line pointing at resume; never resumed by itself), a blocked or a paused one.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 
-PROTECTED = ("mission.json", "requirements.md")
+PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")
+PLANNING = ("plan:", "replan:")
+KIND_TEXT = {
+    "plan": "Planning session: plan the steps of milestone %s (Planning session in /v1rus-core:mission-step).",
+    "replan": "Planning session: revise the plan of milestone %s and consume its open found entries "
+              "(Planning session in /v1rus-core:mission-step).",
+    "close": "Close session: the light finalize of milestone %s (Close session in /v1rus-core:mission-step).",
+}
+
+
+def shell_writes(command, name):
+    """Whether a shell command visibly writes a file called `name`."""
+    n = re.escape(name)
+    target = r"[^\s;&|]*%s\b" % n
+    return bool(
+        re.search(r"(?:(?<![0-9&])>>?|\btee(?:\s+-a)?)\s*['\"]?" + target, command)
+        or re.search(r"\b(?:sed|perl)\s+[^\n;&|]*-[a-zA-Z]*i[^\n;&|]*%s\b" % n, command)
+        or re.search(r"\b(?:cp|mv|install)\s[^\n;&|]*%s['\"]?\s*(?:$|[;&|\n])" % n, command)
+        or re.search(r"open\([^)]*%s['\"]?\s*,\s*(?:mode\s*=\s*)?['\"][wax]\+?b?['\"]" % n, command)
+        or re.search(r"%s['\"]?\s*\)?\s*\.write_(?:text|bytes)\(" % n, command)
+        or re.search(r"(?:writeFileSync|os\.replace)\([^)]*%s" % n, command))
 
 
 def pid_alive(pid):
@@ -79,9 +104,12 @@ def project_missions(cwd):
         st = read_json(os.path.join(mdir, "runtime", "runner.json"))
         if not isinstance(data, dict) or not isinstance(st, dict):
             continue
-        steps = data.get("steps") or []
+        steps = [s for s in data.get("steps") or [] if s.get("status") != "split"]
         done = sum(1 for s in steps if s.get("status") == "done")
-        where = "%d/%d steps done, current %s" % (done, len(steps), st.get("current", "-"))
+        ms = data.get("milestones") or []
+        mdone = sum(1 for x in ms if x.get("status") == "done")
+        where = "%s%d/%d steps done, current %s" % ("%d/%d milestones, " % (mdone, len(ms)) if ms else "", done,
+                                                   len(steps), st.get("current", "-"))
         status = st.get("status")
         if status == "running" and pid_alive(st.get("pid")):
             owner = (read_json(os.path.join(mdir, "runtime", "watch.owner.json")) or {}).get("pid")
@@ -99,6 +127,11 @@ def project_missions(cwd):
             lines.append("v1rus mission `%s` is blocked (%s); details in %s. Mention it once, in one line, with "
                          "`/v1rus-core:mission status %s` (`stop %s` drops it); do not act on it unasked." % (
                              slug, where, os.path.join(mdir, "blocker.md"), slug, slug))
+        elif status == "paused":
+            reason = (st.get("pause") or {}).get("reason", "?")
+            lines.append("v1rus mission `%s` is paused for a look (%s; reason: %s). Mention it once, in one line: "
+                         "`/v1rus-core:mission status %s` shows why, `/v1rus-core:mission resume %s` continues it. Do "
+                         "not act on it unasked." % (slug, where, reason, slug, slug))
     return lines
 
 
@@ -130,9 +163,10 @@ def main():
             return 0
         print(json.dumps({
             "decision": "block",
-            "reason": ("Mission step %s has no recorded outcome. Finish the step protocol: commit verified work and run "
+            "reason": ("Mission session %s has no recorded outcome. Finish its protocol: commit verified work and run "
                        "`\"$V1RUS_MISSION_BIN\" mark %s %s done`, or record `retry` / `blocked` with --note (what you tried, "
-                       "what failed, what is needed), or `replan` with --note when the plan itself is wrong." % (step, slug, step)),
+                       "what failed, what is needed); a step may also mark `replan` (the plan is wrong) or `split`."
+                       % (step, slug, step)),
         }))
         return 0
 
@@ -148,16 +182,22 @@ def main():
     if name == "SessionStart":
         if event.get("source") not in ("resume", "compact"):
             return 0
-        lines = ["Mission `%s`, step `%s` (session %s). State is in %s." % (slug, step, session, mdir)]
-        try:
-            with open(os.path.join(mdir, "mission.json"), encoding="utf-8") as f:
-                data = json.load(f)
-            for s in data.get("steps", []):
-                if s.get("id") == step:
-                    lines.append("Step: %s. Acceptance: %s. Check: %s." % (s.get("title"), s.get("acceptance"),
-                                                                       s.get("check") or "none"))
-        except (OSError, ValueError):
-            pass
+        lines = ["Mission `%s`, session `%s` (session %s). State is in %s." % (slug, step, session, mdir)]
+        kind, _, ref = step.partition(":")
+        if step == "final":
+            lines.append("Final session: verify the whole mission (Final session in /v1rus-core:mission-step).")
+        elif kind in KIND_TEXT and ref:
+            lines.append(KIND_TEXT[kind] % ref)
+        else:
+            try:
+                with open(os.path.join(mdir, "mission.json"), encoding="utf-8") as f:
+                    data = json.load(f)
+                for s in data.get("steps", []):
+                    if s.get("id") == step:
+                        lines.append("Step: %s (milestone %s). Acceptance: %s. Check: %s." % (
+                            s.get("title"), s.get("milestone"), s.get("acceptance"), s.get("check") or "none"))
+            except (OSError, ValueError):
+                pass
         try:
             with open(os.path.join(mdir, "failed.md"), encoding="utf-8") as f:
                 tail = f.read().strip()[-1500:]
@@ -165,22 +205,25 @@ def main():
                 lines.append("Recent failed attempts (do not repeat them):\n" + tail)
         except OSError:
             pass
-        lines.append("Finish with the step protocol of /v1rus-core:mission-step and `\"$V1RUS_MISSION_BIN\" mark`.")
+        lines.append("Finish with the protocol of this session in /v1rus-core:mission-step and `\"$V1RUS_MISSION_BIN\" mark`.")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                  "additionalContext": "\n".join(lines)}}))
         return 0
 
     if name == "PreToolUse":
-        path = (event.get("tool_input") or {}).get("file_path") or ""
-        if not path:
+        tool_input = event.get("tool_input") or {}
+        protected = ("requirements.md",) if step.startswith(PLANNING) else PROTECTED
+        command = tool_input.get("command") if event.get("tool_name") == "Bash" else None
+        path = tool_input.get("file_path") or ""
+        if command is None and not path:
             return 0
-        full = os.path.realpath(path if os.path.isabs(path) else os.path.join(event.get("cwd", ""), path))
-        protected = ("requirements.md",) if step.startswith("replan:") else PROTECTED
+        full = path and os.path.realpath(path if os.path.isabs(path) else os.path.join(event.get("cwd", ""), path))
         for fn in protected:
-            if full == os.path.realpath(os.path.join(mdir, fn)):
-                print("Mission %s: %s is fixed during a step. Record outcomes with `\"$V1RUS_MISSION_BIN\" mark`; if the "
-                      "plan or the requirements are wrong, mark the step blocked with a note." % (slug, fn),
-                      file=sys.stderr)
+            hit = shell_writes(str(command), fn) if command is not None else full == os.path.realpath(os.path.join(mdir, fn))
+            if hit:
+                print("Mission %s: %s is fixed in this session. Record outcomes with `\"$V1RUS_MISSION_BIN\" mark`: a "
+                      "wrong plan is `replan`, a too-big step is `split`, missing work is `done --found`; wrong "
+                      "requirements are `blocked` with a note." % (slug, fn), file=sys.stderr)
                 return 2
     return 0
 

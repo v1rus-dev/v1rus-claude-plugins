@@ -56,10 +56,10 @@ with a one-line reason in `STATE.md`; the tier sets how much process runs:
 | Phase | T1 | T2 | T3 |
 |---|---|---|---|
 | Requirements | from the description and code, no gap-check | + `expert-reviewer` (lens: product) gap-check | as T2 |
-| 1. Plan | about one page: touched layers + complexity | full plan across every layer | full plan + `challenger` (`mode: red-team`) on it |
+| 1. Plan | about one page: touched layers + complexity | full plan across every layer | milestone outline + full plan of the first milestone (rolling wave), `challenger` (`mode: red-team`) on it |
 | 2. Design | only with a Figma link in `requirements.md` | Figma link, or UI-heavy and asked for | as T2 |
 | 7. Quality | one `reviewer` pass + one fix round | `finalize` | `finalize` |
-| 4–8. Development to report | in this session | in this session | **mission**: one fresh session per step, run by `v1rus-mission` (Phase 3a) |
+| 4–8. Development to report | in this session | in this session | **mission**: milestone by milestone, one fresh session per step, run by `v1rus-mission`; it plans later milestones and revises its plan itself (Phase 3a) |
 | 8. Report | short: what changed, files, verification, assumptions | full | written by the mission's final session |
 
 T0 never reaches this skill: `/feature` does it in place (edit, `check`, done). Raise the tier when
@@ -81,7 +81,10 @@ what you ask, not how much.
    readings, acceptance criteria, edge-case behaviour you would otherwise guess, and every access gap the
    preflight and recon found (*Access and environment* below) — the interview is the last time the
    developer is sure to be there. Fold each round's answers in before the
-   next; stop when nothing left would change the plan.
+   next; stop when nothing left would change the plan. At T3 also ask, in the last round: stop between
+   milestones for a look (recommended: no — the mission notifies on every milestone and pauses on its
+   own when the plan grows), and a cost cap in USD (recommended: none; with one the mission pauses when
+   it is reached).
 3. **Close with the assumptions.** Decide every remaining reversible detail yourself, write it as
    `ASSUMPTION: <choice> — <why> — <how to reverse it>` at the top of `requirements.md`, and make the
    last question of the interview "These are my assumptions — OK?" (recommended: OK; the other option
@@ -244,7 +247,8 @@ CLAUDE.md and existing layout, and state that in your artifact`. Reviewers do no
 ## Phase sequence
 
 ### 1. Plan — `planner`
-Inputs: `requirements.md` (+ `design-spec.md` if it exists), stack + profile. Outputs:
+Inputs: `requirements.md` (+ `design-spec.md` if it exists), stack + profile, tier (at T3 the planner
+writes the milestone outline and details the first milestone only). Outputs:
 `architecture-plan.md` and `test-plan.md` (at complexity ≤6 the test plan holds only the band and the
 verification steps). The plan's complexity section carries the 1–10 score. Checkpoint `plan`.
 
@@ -284,12 +288,19 @@ sessions, not here.
 
    ```json
    {
-     "version": 1, "slug": "<slug>", "branch": "<branch from STATE.md>",
+     "version": 2, "slug": "<slug>", "branch": "<branch from STATE.md>",
      "goal": "<one sentence>",
      "preflight": "<build command that must be green before the first session>",
      "model": "sonnet",
+     "pause_between_milestones": false,
+     "budget": {"cost_usd": 0},
+     "milestones": [
+       {"id": "M1", "title": "<slice>", "goal": "<observable result of the slice>",
+        "covers": ["AC-1", "AC-2"], "check": "<full gate of the slice>", "notes": "", "status": "todo"},
+       {"id": "M2", "title": "...", "goal": "...", "covers": ["AC-3"], "check": "...", "notes": "", "status": "todo"}
+     ],
      "steps": [
-       {"id": "S1", "title": "<imperative>", "after": [],
+       {"id": "M1.S1", "milestone": "M1", "title": "<imperative>", "after": [], "covers": ["AC-1"],
         "acceptance": "<observable result, checkable without judgement>",
         "check": "<project command that proves it, from CLAUDE.md / the stack profile>",
         "notes": "<files, plan section, tests to write>", "status": "todo",
@@ -298,26 +309,51 @@ sessions, not here.
    }
    ```
 
+   **Milestones (rolling wave).** A milestone is a coherent slice that leaves the product working, with
+   its own goal, the ACs it covers and a full-gate `check`. Only the first milestone gets steps now;
+   later milestones stay an outline in `architecture-plan.md` and are planned by the mission when they
+   start, from the code as it is then. **Default: one milestone** with all its steps (the mission then
+   runs as a flat list: no planning or close sessions, one `finalize` at the end). Several milestones
+   only for long work: more than about eight steps of the size below, or phases worth verifying on
+   their own; each new session and each milestone review costs, so do not split for its own sake. A
+   milestone under 300 changed lines gets no review of its own (the final session reviews it). Give a milestone
+   `"model": "session"` when its review should not run on `sonnet` (a risk flag in its scope).
+
+   `covers`: every step and milestone names the `AC-N` ids of `requirements.md` it serves; the runner
+   rejects unknown ids. Work that serves no AC is not planned.
+
    `model`: step sessions execute a plan that already made the decisions, so the mission runs them on
    `"sonnet"`. The only per-step override is `"model": "session"` for a step with a risk flag (auth,
    tokens, payments, migrations, public API) or complexity ≥ 9 work. An attempt without progress
-   moves the step to the session's model by itself; replan and final sessions always use it.
+   moves the step to the session's model by itself; planning and final sessions always use it.
    `mcp` (optional, default `false`): step sessions start without MCP servers to keep every turn
    light; set `true` only when the step must read a source live (a design file) rather than from
    `requirements.md` / `design-spec.md`.
 
-   Steps: each one verifiable unit that leaves the build green, small enough for one focused session
-   (about one plan section or a handful of files), ordered by `after`. Tests at complexity ≥7 are part of
-   the step whose behaviour they cover, or their own step right after it. No step for the final review:
-   the runner runs it. Add `"budget": {...}` only to override the defaults (3 sessions per step without a
-   new commit, sessions ≤ 3 × steps + 2, at most 3 replans and 2 × the planned steps, no wall-clock
-   limit). Anything the steps need from the environment is in `env.sh` (the runner loads it for every
-   session and check); an access gap the interview left open is not something a mission can resolve.
+   Steps: each one verifiable unit that leaves the build green, ordered by `after`. Size: one coherent
+   piece of work, typically one plan section — a few hundred changed lines in about 5–20 files, under
+   an hour of work. Never a step per function or file; merge similar small changes into one step. Every
+   session first spends a good share of its tokens re-reading the task (live missions: 20–50% of the
+   input), so a step much smaller than this mostly pays for orientation; one much larger lets the
+   context grow past what a session handles well. A step that turns out too big splits itself. Tests at complexity ≥7 are part of
+   the step whose behaviour they cover, or their own step right after it. No step for reviews: the
+   runner runs a close session per milestone and the final one.
+
+   The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
+   `budget` keys only to override the defaults (3 sessions per step without progress, sessions per
+   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps, the
+   milestone count doubles or a milestone needs more than 3 replans; no wall-clock limit). Anything the
+   steps need from the environment is in `env.sh` (the runner loads it for every session and check); an
+   access gap the interview left open is not something a mission can resolve.
+
+   How the mission adapts, for the developer's summary: a step that is too big splits itself into
+   sub-steps; work the plan missed is reported with the step and planned by a planning session (or filed
+   as a follow-up when no AC needs it); a red check queues a fix step. `requirements.md` never changes.
 2. `RUNNER validate <slug>`; fix until OK.
 3. Commit `mission.json` with the `plan` milestone (amend it if the milestone is already committed).
 4. `RUNNER run <slug> --detach`, then tell the developer in a few lines: the mission started, how
-   many steps, that this session reports each step and the end (closing the terminal only stops the
-   reports; the mission goes on and notifies on done or blocked; `/v1rus-core:mission watch <slug>`
+   many milestones and steps planned so far, that this session reports each step, milestone and the end (closing the terminal only stops the
+   reports; the mission goes on and notifies on done, blocked or paused; `/v1rus-core:mission watch <slug>`
    re-attaches), and not to commit on the mission branch meanwhile. Tick `development` … `report` as
    `mission — see mission.json`.
 5. Watch: follow **Watching a mission** in `${CLAUDE_PLUGIN_ROOT}/commands/mission.md` (start `RUNNER watch <slug>` as a
@@ -384,7 +420,7 @@ reusing artifacts on disk. Mid-loop → continue from the last `test-results-<n>
 
 T2: exactly three — `plan` (end of Phase 3), `feat` (end of Phase 6, later fixes amended),
 `docs: report` (Phase 8); a ≤6 feature still makes three, test artifacts are simply absent. T3:
-`plan`, then the mission's own commits (one per step, bookkeeping, finalize fixes, the report; see
+`plan`, then the mission's own commits (one per step, plan revisions, bookkeeping, finalize fixes, the report; see
 `commands/mission-step.md`). T1: one, at the end, staging code, tests, artifacts and `STATE.md`.
 
 - Subagents never commit; you own every commit and tell each subagent so.

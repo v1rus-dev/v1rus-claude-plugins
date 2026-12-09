@@ -92,6 +92,17 @@ Sections 3–6 carry the stack's own vocabulary from the profile (Room/Koin/`Ser
 Drift/get_it/go_router for Flutter, …); never carry over another stack's terms. Use only modules and
 folders that already exist. End with `<!-- CHECKPOINT: architecture DONE @ <ISO-date> -->`.
 
+**Tier T3 (a mission) — rolling wave.** When the prompt says T3 and the work is more than about eight
+steps or falls into natural phases, open the plan with `## 0. Milestones`: one entry per milestone
+(`M1`, `M2`, …) with its goal (an observable result that leaves the product working), the `AC-N` ids
+of `requirements.md` it covers, its full-gate check command, and what it depends on. Sections 2–8 then
+detail **only M1**, under the heading `## M1 — <title>`; later milestones stay one paragraph each in
+section 0 and get their own detailed section when the mission plans them, from the code as it is then.
+Do not detail work you cannot yet see clearly. Smaller T3 work: one milestone, the whole plan detailed
+(the default; several milestones only when each is a substantial slice). Size the work-list items as
+mission steps: one coherent piece of a few hundred lines in about 5–20 files, never one per function or
+file. Every planned unit names the ACs it serves.
+
 ## Output 2 — `test-plan.md`
 
 Write it in every pipeline run. In the build-only band (1–6) it states the band and the verification

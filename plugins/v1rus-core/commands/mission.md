@@ -1,27 +1,44 @@
 ---
-description: Control a mission (a planned task run one step per fresh session in the background) — status, watch, resume after a blocker, or stop
+description: Control a mission (a planned task run one step per fresh session in the background) — status, watch, resume after a blocker or a pause, or stop
 argument-hint: [status | watch <slug> [--problems-only] | resume <slug> | stop <slug>]
 ---
 
 Missions are started by `/feature` for long, multi-step work (tier T3). They run in the background
-through the `v1rus-mission` runner. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
+through the `v1rus-mission` runner, milestone by milestone; the mission revises its own plan as work
+reveals what it missed (planning sessions), inside the fixed requirements. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
 **$ARGUMENTS** (empty means `status`). Speak to the developer in their language (default Russian).
 
-- **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, steps done
-  of total, the current or blocking step, the last log lines. For a blocked mission read `blocker.md` in
-  the task folder and say exactly what is needed.
+- **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, the active
+  milestone and its steps done of total, milestones done, cost so far, found work not yet planned, the
+  current or blocking session, the last log lines. For a blocked mission read `blocker.md` in the task
+  folder and say exactly what is needed; for a paused one, why it paused (below).
 - **`watch <slug> [--problems-only]`** — attach this session to a running mission: **Watching a mission** below.
 - **`resume <slug>`** — `RUNNER status <slug>` first. **Interrupted** (no blocked step; the runner died,
   e.g. a restart, or the mission was stopped): no questions, run `RUNNER run <slug> --detach` and start
-  watching it; the runner itself continues the session that was cut off. **Blocked**: read `blocker.md`, confirm with the developer what changed (the blocker was
+  watching it; the runner itself continues the session that was cut off. **Paused** (nothing is broken;
+  the mission waits for a look): say what tripped it and what resuming means, then run it on the
+  developer's go:
+  - `growth` / `milestones` — the plan grew past twice its planned size: show the steps it added
+    (`git log -p` of `mission.json` since the pause's milestone started, the `PLAN:` entries in
+    `decisions.md`); resuming accepts the plan as it is now;
+  - `replans` — a milestone needed more than three plan revisions: show `failed.md` and the open found
+    work; resuming allows three more;
+  - `cost` — the cost cap is reached: resuming needs a higher `budget.cost_usd` in `mission.json`
+    (the developer names it; commit `[<slug>] mission: raise cost cap`);
+  - `between` — a milestone is done and the mission waits before the next one, as asked in the
+    interview. **Blocked**: read `blocker.md`, confirm with the developer what changed (the blocker was
   resolved, a decision was taken), record that decision in `decisions.md` and commit it, then run
   `RUNNER run <slug> --detach` and start watching it (below). A blocked step is set back to `todo` first: the runner never
   unblocks a step by itself. Edit only that step's `status` in `mission.json` (outside a mission
-  session the file is editable) and commit `[<slug>] mission: unblock <step>`.
+  session the file is editable) and commit `[<slug>] mission: unblock <step>`. A blocked milestone (its
+  check or review kept failing) is set back to `active`, never `todo` (its `start` commit must stay).
+  A blocked or rejected planning session needs no edit: the runner already put the plan back where it
+  started (its work is kept under `refs/v1rus-mission/<slug>/…` and in `git stash list`, as
+  `blocker.md` says) and runs it again on resume. Failed-attempt counters start afresh after a block.
 - **`stop <slug>`** — `RUNNER stop <slug>` interrupts the running session cleanly and the runner
   exits; nothing of the mission keeps running. Uncommitted work of the step stays in the working tree
   and a later `resume` continues that same session. Add `--after-session` to let it finish its step
-  first. Without Claude: `kill <runner pid>` (the pid is in `RUNNER status`) does the same. With no runner alive (an interrupted or blocked
+  first. Without Claude: `kill <runner pid>` (the pid is in `RUNNER status`) does the same. With no runner alive (an interrupted, blocked or paused
   mission) it only marks the mission stopped, so new sessions stop mentioning it. The mission can be
   resumed later.
 
@@ -39,18 +56,21 @@ in `runtime/`, so nothing is reported twice or missed between runs.
   poll it, never sleep in the foreground. Add `--problems-only` when the developer asked not to hear about
   every step (then only problems, waits and the end).
 - On each wake, by `WATCH <kind>`:
-  - `step` — one line: which step is done, steps done of total, cost so far. Mention permission
-    denials only when the count grew, with the denied commands from `failed.md`.
+  - `step` — one line: what happened (a step done or split, found work, a milestone started, planned,
+    closed or done, the plan revised), progress, cost so far. Mention permission denials only when the
+    count grew, with the denied commands from `failed.md`.
   - `wait` — one line: what it waits for and when it retries; no action.
   - `problem` — read `blocker.md` (blocked) or the last `failed.md` entry, say exactly what is needed;
     offer `/v1rus-core:mission resume <slug>` once it is resolved.
-  - `end` — done: summarise `REPORT.md` (what was built, Not verified, what is left for the developer)
-    and the pushed branch. Blocked or budget: as `problem`.
+  - `pause` — the mission waits for a look: say why (as `resume` above) and offer
+    `/v1rus-core:mission resume <slug>`.
+  - `end` — done: summarise `REPORT.md` (what was built, how the plan changed, Not verified,
+    follow-ups, what is left for the developer) and the pushed branch. Blocked or budget: as `problem`.
 - `heartbeat` (only with `--timeout`) — nothing happened for that long; re-arm silently.
 - `WATCH next: rearm` → start the same background command again at once. `WATCH next: finished` → stop
-  watching. Exit 1 (the runner is gone mid-mission) → say so and offer `resume`.
+  watching (after `end` or `pause`). Exit 1 (the runner is gone mid-mission) → say so and offer `resume`.
 - `WATCH owned` → another open session already watches this mission: say so in one line and stop.
 - The watcher only reads; it never edits the task folder or the branch while the mission runs.
 - A new session in the project learns about missions from the SessionStart hook: it starts watching a
-  running mission nobody watches, and mentions an interrupted or blocked one once, in one line, without
-  asking and without resuming it.
+  running mission nobody watches, and mentions an interrupted, blocked or paused one once, in one line,
+  without asking and without resuming it.

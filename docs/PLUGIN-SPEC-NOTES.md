@@ -49,7 +49,7 @@ Source: https://code.claude.com/docs/en/hooks (Common input fields), fetched 202
 
 Source: https://code.claude.com/docs/en/memory#path-specific-rules
 - `paths` accepts a YAML list or comma-separated string; globs like `**/*.ts`, `src/**/*`, `*.md` (root only); brace expansion `{ts,tsx}` (not implemented by `path-rules.py`: one glob per line).
-- Only Read/Write/Edit (and single-file Bash reads) trigger native path rules. `path-rules.py` triggers on Write/Edit/MultiEdit only (PreToolUse), by design.
+- Only Read/Write/Edit (and single-file Bash reads) trigger native path rules. `path-rules.py` triggers on Write/Edit/MultiEdit and on Bash commands that write files (redirection, `sed -i`, `tee`, `cp`/`mv`, script heredocs); for Bash every path-like word of the command is matched, since the written files cannot be parsed reliably (live mission sessions wrote most code through heredocs).
 
 ## Manifest, marketplace, dependencies
 

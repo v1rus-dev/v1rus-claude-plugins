@@ -8,7 +8,7 @@ For every agent or person adding content to a v1rus plugin. Read `CLAUDE.md` (ve
 plugins/v1rus-<name>/
   .claude-plugin/plugin.json   name, version, description, author, dependencies (array)
   hooks/charter.md             v1rus-core only: always-on baseline, injected at SessionStart by hooks/inject-charter.py
-  rules/<topic>.md             path-scoped rules (frontmatter `paths:`), injected on Write/Edit
+  rules/<topic>.md             path-scoped rules (frontmatter `paths:`), injected on Write/Edit and on shell commands that write
   skills/<skill>/SKILL.md      thin door + optional supporting files
   agents/<agent>.md
   hooks/hooks.json, hooks/path-rules.py   standard path-rule injector; every plugin ships an identical copy

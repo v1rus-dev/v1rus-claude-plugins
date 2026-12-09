@@ -6,6 +6,12 @@ lazily when a matching file enters context. Plugins have no equivalent component
 hook reproduces the behaviour: before an edit, every rule in this plugin's `rules/`
 directory whose `paths:` globs match the target file is injected as `additionalContext`.
 
+A shell command that writes files (`cat > f <<EOF`, `sed -i`, a `python3 -` heredoc, `cp`,
+`mv`, ...) counts as an edit too, or a session writing code that way would never see the
+rules. Which files it writes cannot be parsed reliably (variables, `cd`, paths built in a
+script), so every path-like word in a writing command is a candidate, with simple `NAME=value`
+assignments expanded. A false match only injects a rule early, once per session.
+
 A rule body is injected at most once per session — after that it is already in context and
 re-sending it is waste. `PreCompact` clears the marker, so the rules come back after a
 compaction drops them.
@@ -85,7 +91,47 @@ def matches(path: str, globs: list[str]) -> bool:
     return False
 
 
+# A command that may write files: redirection into a file, in-place editors, copies, scripts.
+SHELL_WRITE = re.compile(
+    r"(?<![0-9&])>>?\s*(?!&|/dev/null)"
+    r"|\bsed\s+(?:-\w+\s+)*-[a-zA-Z]*i"
+    r"|\bperl\s+-\w*i"
+    r"|\btee\b"
+    r"|\b(?:cp|mv|install|touch|patch|ln)\s"
+    r"|\bgit\s+(?:apply|checkout|restore|mv)\b"
+    r"|\b(?:python3?|node|ruby|perl|bash|sh)\b[^|;&\n]*(?:<<|\s-c\s|\s-e\s|\s-\s|\s-$)"
+)
+ASSIGN = re.compile(r"(?:^|[\s;&(])([A-Za-z_][A-Za-z0-9_]*)=(['\"]?)([^\s'\";&|]+)\2")
+PATH_WORD = re.compile(r"[\w.@+~${}/-]*[\w}]")
+
+
+def shell_paths(command: str) -> list[str]:
+    """Path-like words of a command that may write files; [] for one that only reads."""
+    if not SHELL_WRITE.search(command):
+        return []
+    names = {}
+    for name, _, value in ASSIGN.findall(command):
+        names.setdefault(name, value)
+
+    def expand(word: str) -> str:
+        for _ in range(3):
+            new = re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: names.get(m.group(1), m.group(0)), word)
+            if new == word:
+                break
+            word = new
+        return word
+
+    paths = []
+    for word in PATH_WORD.findall(command):
+        word = expand(word)
+        if "." in word or "/" in word or word[:1].isupper():
+            paths.append(word.lstrip("./") if word.startswith("./") else word)
+    return paths
+
+
 def target_paths(tool_name: str, tool_input: dict) -> list[str]:
+    if tool_name == "Bash":
+        return shell_paths(str(tool_input.get("command") or ""))
     paths = []
     single = tool_input.get("file_path") or tool_input.get("filePath")
     if single:

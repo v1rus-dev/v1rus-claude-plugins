@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-kmp",
   "displayName": "v1rus KMP & Compose Multiplatform",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Kotlin Multiplatform layer for v1rus, on top of the shared Compose layer: commonMain constraints and expect/actual discipline, the KMP module graph and source-set rules, the KMP data layer (Room builder and Ktor HttpClient as expect/actual per platform, bearer-token refresh), commonTest conventions with kotlin.test and handwritten fakes, Swift and SwiftUI conventions for the iOS side, and the kmp-pipeline-profile that binds the feature pipeline to a KMP project. Compose UI, MVI, Koin and performance rules come from v1rus-compose.",
   "author": {
     "name": "v1rus"

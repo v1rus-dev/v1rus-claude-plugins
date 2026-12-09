@@ -67,7 +67,8 @@ area, the obvious next step) plus free input.
    - **T2** — several modules, or any risk flag: auth / tokens / crypto / permissions, payments, a data
      migration, a public API / DB schema / CLI contract, a new or bumped dependency.
    - **T3** — several features or milestones, long work: after the plan it runs as a background
-     mission, one fresh session per step (`feature-pipeline` Phase 3a).
+     mission, milestone by milestone, one fresh session per step, revising its own plan as the work
+     reveals what it missed (`feature-pipeline` Phase 3a).
 4. Create `.claude/tasks/<slug>/` and write `STATE.md` from the template in the `feature-pipeline`
    skill: probe results, `Mode: manual | jira`, `Tier: T<n> — <reason>`, stack, bindings.
 5. Not on a `feature/*` branch → create `feature/<slug>`, say so, record it.
@@ -108,7 +109,8 @@ one.
    ambiguities, implicit assumptions, scope in / out, and the open questions that block
    implementation. If the agent is unavailable, do this analysis yourself.
 3. Resolve its open questions in the opening interview; the rest become assumptions.
-4. Rewrite `requirements.md`: goal, acceptance criteria, affected modules, API / data needs, UI
+4. Rewrite `requirements.md`: goal, acceptance criteria (one bullet each with a stable id,
+   `- **AC-1** — <observable behaviour>`: plans, missions and reviews cite them), affected modules, API / data needs, UI
    states, edge cases, Figma link, out of scope, assumptions. End with
    `<!-- CHECKPOINT: requirements DONE @ <ISO-date> -->`.
 5. Tick `requirements` in `STATE.md`. No commit — it goes into the pipeline's `plan` milestone.

@@ -1,99 +1,216 @@
 ---
-description: Internal — one step of a running mission, started by the v1rus-mission runner in a fresh non-interactive session; not for manual use
+description: Internal — one session of a running mission, started by the v1rus-mission runner in a fresh non-interactive session; not for manual use
 argument-hint: <slug>
 ---
 
-You are one session of a **mission**: a planned task that the `v1rus-mission` runner executes one step
-per fresh session. Mission: **$ARGUMENTS**. The environment names your step: `$V1RUS_MISSION_STEP`
-(`final` for the closing verification), the task folder `$V1RUS_MISSION_DIR`, the session number
+You are one session of a **mission**: a planned task that the `v1rus-mission` runner executes one
+session at a time. Mission: **$ARGUMENTS**. The environment names your session:
+`$V1RUS_MISSION_STEP`, the task folder `$V1RUS_MISSION_DIR`, the session number
 `$V1RUS_MISSION_SESSION`, and the runner script `$V1RUS_MISSION_BIN`. Read them with one `echo` first.
+
+| `$V1RUS_MISSION_STEP` | Session | Section |
+|---|---|---|
+| a step id (`M1.S2`, `M1.S2.1`) | one step of the active milestone | *Step protocol* |
+| `plan:<M>` | plan the steps of milestone `<M>`, which has none yet | *Planning session* |
+| `replan:<M>` | revise the plan of milestone `<M>` | *Planning session* |
+| `close:<M>` | review the finished milestone `<M>` | *Close session* |
+| `final` | verify the whole mission | *Final session* |
 
 **No one is watching.** This session is non-interactive: never call `AskUserQuestion`, never wait for
 input. Everything the developer wanted to say was said in the opening interview and lives in
-`requirements.md`. When you would need them, the step is **blocked** (below). Language of artifacts and
-commits: English. Never push, never open a PR (the runner pushes at the end), never `--no-verify`.
+`requirements.md`. When you would need them, the session is **blocked** (below). Language of
+artifacts and commits: English. Never push, never open a PR (the runner pushes at the end), never
+`--no-verify`.
+
+**The fixed and the mutable.** `requirements.md` and the mission `goal` never change; no session
+edits them. The plan (`mission.json`, `architecture-plan.md`) changes only in a planning session.
+Every step and milestone names the acceptance criteria it serves (`covers: ["AC-2"]`); work that
+serves none is a follow-up, never a step.
+
+## Orient (every session)
+
+Read `mission.json` (milestones, steps, `found`), `requirements.md` (the assumptions at its top are
+decisions, not questions), the outline and the active milestone's section of `architecture-plan.md`,
+`design-spec.md` and `test-plan.md` if present, `history/*.md` (summaries of finished milestones),
+the entries of `progress.md`, `decisions.md` and `failed.md` that belong to the active milestone —
+**never repeat an approach recorded in `failed.md`**. Then `git status`, `git log --oneline -8`.
+Confirm you are on the mission branch.
 
 ## Step protocol
 
-1. **Orient.** Read `mission.json` (your step: `title`, `acceptance`, `check`, `notes`), `requirements.md`
-   (the assumptions at its top are decisions, not questions), `architecture-plan.md`, `design-spec.md`
-   and `test-plan.md` if present, `progress.md`, `decisions.md`, and **`failed.md` — never repeat an
-   approach recorded there**. Then `git status`, `git log --oneline -8`. Confirm you are on the mission
-   branch.
-2. **Leftovers.** Uncommitted changes from an interrupted attempt: read the diff. Keep it if it moves
+1. **Leftovers.** Uncommitted changes from an interrupted attempt: read the diff. Keep it if it moves
    toward this step; otherwise `git stash push -m "mission <slug> <step> abandoned"` and say so in
    `progress.md`.
+2. **Too big?** If the step clearly needs several focused sessions, split it instead of starting it
+   (*Split*, below).
 3. **Do only this step.** Load the stack profile skill named in `STATE.md` and the convention skills it
-   points to. Small edits yourself; a long multi-file change through `v1rus-core:implementer` (model per
+   points to. Change files with the `Edit` and `Write` tools, not through the shell (`cat >`, `sed -i`,
+   heredocs): the project's convention rules are injected reliably on those tools; for a shell write they
+   are only guessed from the command.
+   Small edits yourself; a long multi-file change through `v1rus-core:implementer` (model per
    `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/agent-resolution.md` → *Model per task*: `sonnet` unless a risk flag); tests the
    step calls for through `v1rus-core:test-writer`. Do not start the next step, do not refactor beyond it.
+   Small missing work this step needs to be correct you do here (*Found work*, below).
 4. **Verify.** Run the step's `check` (through `v1rus-core:verifier` when it is a long build or test
    run) and at least the build of the touched modules (`check` skill). Red → fix and re-run. Tests that
    contradict the requirements are a blocker, never something to bend.
-5. **Record.** Append to `progress.md`: step id, what changed, the verification you ran and its result.
-   Append any choice you made with a defensible default to `decisions.md` as
-   `ASSUMPTION: <choice> — <why> — <how to reverse it>`, and every dependency, contract or schema choice
-   as `DECISION: <choice> — <alternatives> — <how to reverse it>`. Never edit `mission.json` or
-   `requirements.md` outside a replan session (a hook refuses Write/Edit on them; do not route around it
-through the shell).
-6. **Commit** code, tests and the two notes: `git add -u`, plus each new file of the step by path (never
+5. **Record.** Append to `progress.md` under the milestone's heading: step id, what changed, the
+   verification you ran and its result. Append any choice you made with a defensible default to
+   `decisions.md` as `ASSUMPTION: <choice> — <why> — <how to reverse it>`, and every dependency,
+   contract or schema choice as `DECISION: <choice> — <alternatives> — <how to reverse it>`. A hook
+   refuses Write/Edit on `mission.json`, `requirements.md` and `architecture-plan.md` here; do not
+   route around it through the shell.
+6. **Commit** code, tests and the notes: `git add -u`, plus each new file of the step by path (never
    `git add -A`: it sweeps up stray files), then `git commit -m "[<slug>] <step id>: <title>"`.
 7. **Mark** the outcome and end the session with one line:
-   - green and committed → `"$V1RUS_MISSION_BIN" mark <slug> <step> done`
+   - green and committed → `"$V1RUS_MISSION_BIN" mark <slug> <step> done`, adding found work (below) if any
    - not green after real attempts → `"$V1RUS_MISSION_BIN" mark <slug> <step> retry --note "<what you tried, the
      failing output in brief, your best guess at the cause>"` (commit what is worth keeping first)
+   - the plan is wrong for this step → `replan` (below)
    - blocked → `"$V1RUS_MISSION_BIN" mark <slug> <step> blocked --note "<what you tried, what you saw, the exact
      input or decision needed>"`
 
 The runner re-runs the step's `check` itself after `done`; a claimed done that is not green becomes a
 retry. Three sessions on one step without a new commit block the mission.
 
-**`replan`** when the step cannot be done as written but the goal still can: it needs to be split, a
-missing prerequisite step, or the order is wrong. Commit what is worth keeping, then
-`"$V1RUS_MISSION_BIN" mark <slug> <step> replan --note "<what the plan missed and what steps it needs>"`.
-A replan session then rewrites the remaining steps; it does not count as a failed attempt.
+### Found work
 
-**Blocked means** one of: an effect outside the mission branch (a push to another branch, a deploy, a
-migration against a real database, writes to a production or third-party system), a requirement that
-contradicts the code or another requirement, an acceptance criterion that cannot be verified without
-access you do not have, or changes in the tree that are not the mission's. Not: a hard bug, a slow
-build, an unfamiliar API, a new dependency, a schema or API change — those are work, decided per
-*Decided, not asked* in the `feature-pipeline` skill and recorded in `decisions.md` as `DECISION:`.
+While doing the step you learned something the plan missed: a case no step covers, a module that
+also needs the change, a prerequisite of a later step.
+
+**Do it in this step** when both hold: without it this step's result is wrong against the acceptance
+criteria of this milestone, and it is small — at most about a third of the step's own work, in the
+files the step touches or next to them. No plan change and no extra session for that. Make it
+visible: one line in `decisions.md`, `ASSUMPTION: done in <step>: <what was missing> — <why it
+belonged here> — <how to reverse it>`, and a sentence in this step's `progress.md` entry. The close
+review and the final report read both.
+
+**Report it instead** when it is larger, belongs to another milestone, serves no AC of this one, or
+is a later step's work. Do not do it now. Report it with the `done` of this step:
+
+```
+"$V1RUS_MISSION_BIN" mark <slug> <step> done --found "<what is missing, why it matters, which AC>"
+```
+
+`--found` is repeatable. Use `--found-now` instead when the remaining steps of this milestone cannot be
+right without it: the runner then revises the plan before the next step. Plain `--found` is planned
+when the milestone's steps are done. Found work is recorded only if the step is accepted (committed
+and its check green). Something outside every AC is still worth a `--found`: the planning session
+files it as a follow-up for the report.
+
+### Split
+
+The step is too big for one focused session, or has parts that need separate verification. Write the
+inner plan to `$V1RUS_MISSION_DIR/runtime/split.json`:
+
+```json
+{"steps": [
+  {"id": "<step>.1", "title": "...", "acceptance": "...", "covers": ["AC-2"], "check": "...", "notes": "...", "after": []},
+  {"id": "<step>.2", "title": "...", "acceptance": "...", "covers": ["AC-2"], "check": "...", "notes": "...", "after": ["<step>.1"]}
+]}
+```
+
+then `"$V1RUS_MISSION_BIN" mark <slug> <step> split --plan "$V1RUS_MISSION_DIR/runtime/split.json"`. 2–8
+sub-steps; `covers` within the step's own; `after` only on siblings, the step's own dependencies or
+done steps; a sub-step is never split again. `mark` checks it at once and prints what to fix. Commit
+any work worth keeping first; it stays. The runner runs the sub-steps, then the original step's
+`check`.
+
+### Replan
+
+The step cannot be done as written but the goal still can: the order is wrong, a prerequisite step is
+missing, the approach in the plan does not work. Commit what is worth keeping, then
+`"$V1RUS_MISSION_BIN" mark <slug> <step> replan --note "<what the plan missed and what it needs>"`. A
+planning session then revises the milestone; it does not count as a failed attempt.
+
+### Blocked means
+
+One of: an effect outside the mission branch (a push to another branch, a deploy, a migration against
+a real database, writes to a production or third-party system), a requirement that contradicts the
+code or another requirement, an acceptance criterion that cannot be verified without access you do
+not have, or changes in the tree that are not the mission's. Not: a hard bug, a slow build, an
+unfamiliar API, a new dependency, a schema or API change — those are work, decided per *Decided, not
+asked* in the `feature-pipeline` skill and recorded in `decisions.md` as `DECISION:`.
 
 **Access.** The runner loaded `env.sh` from the task folder into your environment. Never search for
 credentials and never read secret files; a missing key or service means fakes or a skipped test with
 the reason, and a `Not verified:` line in `progress.md`. Something the harness denies is never routed
 around: find a safer path, or record the step as blocked.
 
-## Replan session (`$V1RUS_MISSION_STEP` = `replan:<step id>`)
+## Planning session (`plan:<M>`, `replan:<M>`)
 
-The step named after `replan:` reported that the plan does not fit; its note is the last entry of
-`failed.md`. You may edit `mission.json` in this session only:
+You plan; you never write product code. The runner rejects the session and restores the plan if
+anything outside the task folder changes, if a done step or milestone, the goal, branch, budget or
+preflight changes, or if a step outside `<M>` changes.
 
-1. Read the note, `requirements.md`, `architecture-plan.md`, `progress.md` and the code as it is now.
-2. Rewrite only steps with `status: todo`: split the step, add the missing prerequisite steps, fix
-   `after`. Never change or remove a `done` step, never change `goal`, `branch` or `budget`. Every step
-   keeps the shape of the others (`id`, `title`, `after`, `acceptance`, `check`, `notes`, `status`).
-3. If the note shows the goal itself cannot be reached as the requirements say, do not replan: mark
-   `blocked` with the reason.
-4. `"$V1RUS_MISSION_BIN" validate <slug>` until OK, append the change and its reason to `decisions.md`,
-   commit `[<slug>] mission: replan <step id>`, then `"$V1RUS_MISSION_BIN" mark <slug> "$V1RUS_MISSION_STEP" done`.
+1. **Why you are here.** `plan:<M>` — the milestone has no steps yet. `replan:<M>` — the last entries
+   of `failed.md` (a step asked for a replan, or a check is red) and every `found` entry with
+   `status: open`.
+2. **Read the code as it is now** for the milestone's area, not only the plan: earlier milestones may
+   have changed what the plan assumed.
+3. **`plan:<M>` only — archive the finished milestone.** Write `history/<previous M>.md`, at most 20
+   lines: what was built, the decisions that matter later, `Not verified:` lines, follow-ups. Later
+   sessions read this instead of the full notes.
+4. **Every open found entry** gets a status in `mission.json`:
+   - `planned` — new steps in `<M>` serve it; each such step carries `"from": "<F id>"`;
+   - `deferred` — it belongs to a later milestone: add it to that milestone's `notes` (its own
+     planning session picks it up);
+   - `followup` — no AC needs it: append it to `followups.md` (the final report lists them);
+   - the goal or the requirements themselves would have to change → do not plan around it: mark
+     `blocked` with the reason (a person decides).
+5. **Write the steps of `<M>`.** Each one verifiable unit that leaves the build green, small enough for
+   one focused session, with `id` (`<M>.S<n>`; never reuse a removed id), `milestone`, `title`,
+   `after`, `covers`, `acceptance` (observable, checkable without judgement), `check` (a project
+   command), `notes` (files, plan section, tests to write), `status: todo`; `model: "session"` only
+   for a risk-flag step. In a replan, rewrite only `todo` steps of `<M>`; never touch `done` or `split`
+   ones or steps of other milestones. You may add a later milestone (`status: todo`, no steps) when the
+   work clearly forms a slice of its own, and edit the text and `notes` of `todo` milestones.
+6. **Update `architecture-plan.md`**: the section of `<M>` (and the outline, if milestones changed).
+7. **Record** each change in `decisions.md`: `PLAN: <plan|replan> <M> — <what changed> — <why>`.
+8. `"$V1RUS_MISSION_BIN" validate <slug>` until OK, commit `[<slug>] mission: <plan|replan> <M>`, then
+   `"$V1RUS_MISSION_BIN" mark <slug> "$V1RUS_MISSION_STEP" done`.
 
-## Final session (`$V1RUS_MISSION_STEP` = `final`)
+The runner pauses the mission for a person when a milestone grows past twice its planned steps, the
+milestone count doubles, or a milestone needs more than three replans. That is not a failure: plan
+what the work needs, not what fits the limit.
 
-All steps are done and the runner has already run every step's check, the last one usually the full
-gate: do not open with another full build. Verify the whole mission as an independent reviewer would,
-each tool once:
+## Close session (`close:<M>`)
 
-1. The `finalize` skill with `architecture-plan.md` and `test-plan.md` as context artifacts;
-   amend-free: its fixes are new commits. Pass `requirements.md` as its acceptance input: Phase A's
-   `reviewer` then checks every acceptance criterion with evidence (no separate acceptance review).
-   finalize cannot ask here: on ESCALATE, `"$V1RUS_MISSION_BIN" mark <slug> final blocked --note "<the
-   unresolved BLOCKs>"` and stop.
+All steps of `<M>` are done and its check is green. Review the milestone diff with the light profile:
+
+1. The `finalize` skill with `--profile milestone --base <start>` (`start` of `<M>` in `mission.json`),
+   `architecture-plan.md` as context and the ACs listed in the milestone's `covers` as acceptance
+   input, plus the `ASSUMPTION: done in <step>` lines of `decisions.md` (work a step did beyond its
+   plan: check it is right and in scope); receipt `finalize-<M>.md`. Its fixes are new commits.
+2. Commit the receipt: `[<slug>] <M>: review`.
+3. `"$V1RUS_MISSION_BIN" mark <slug> close:<M> done`. On ESCALATE: `retry --note "<the unresolved BLOCKs>"`
+   (the next attempt runs on the session's model), or `blocked` when the BLOCK needs a person.
+
+The runner re-runs the milestone check after you; red means another close session. A milestone whose
+diff is under 300 changed lines gets no close session: the runner marks it `"review": "final"` and the
+final session reviews it.
+
+## Final session (`final`)
+
+All milestones are done; the runner has already run every step's and milestone's check, the last one
+usually the full gate: do not open with another full build. Verify the whole mission as an
+independent reviewer would, each tool once:
+
+1. **One milestone:** the `finalize` skill with `architecture-plan.md` and `test-plan.md` as context
+   artifacts and `requirements.md` as acceptance input (Phase A's `reviewer` checks every acceptance
+   criterion with evidence). **Several milestones:** each was already reviewed by its close session;
+   run `finalize --profile final --ranges <ranges>` where `<ranges>` are the `start..end` commits of the
+   milestones marked `"review": "final"` (never reviewed: too small for a close session) and of those
+   whose diff exceeds 150 lines or 6 files (`git diff --shortstat`) or that carry `"model": "session"`;
+   adjacent ranges may be scanned as one; the cross-cutting phases (`/simplify`,
+   architecture lens, coverage audit, `reviewer` on every AC) run once over the whole branch. Fixes are
+   new commits. finalize cannot ask here: on ESCALATE, `"$V1RUS_MISSION_BIN" mark <slug> final blocked
+   --note "<the unresolved BLOCKs>"` and stop.
 2. One full gate through `v1rus-core:verifier` (band from `STATE.md`) after finalize's last fix: the
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
 3. Write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
-   `decisions.md`), then every `Not verified:` line from `progress.md`,
-   what was built, files and modules, verification run, deviations from the plan, anything left for
-   the developer. Commit `[<slug>] docs: mission report`.
+   `decisions.md`), then every `Not verified:` line from `progress.md` and `history/`, what was built
+   per milestone, files and modules, verification run, how the plan changed (the `PLAN:` entries and
+   the found work, with what became of each), deviations from the plan, `followups.md`, anything left
+   for the developer. Commit `[<slug>] docs: mission report`.
 4. `"$V1RUS_MISSION_BIN" mark <slug> final done`, or `blocked` with a note when a criterion cannot be met.
