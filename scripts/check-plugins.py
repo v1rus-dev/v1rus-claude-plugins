@@ -8,6 +8,7 @@ Usage:
 Exit 1 on any error; warnings never fail.
 """
 import argparse
+import ast
 import json
 import pathlib
 import re
@@ -316,6 +317,43 @@ def check_references(pdir):
                     warn("%s:%d: possible hardcoded dependency version (resolve via tools, don't pin in docs)" % (rel, ln))
 
 
+PY_FLOOR = (3, 9)   # the macOS system python3; hooks and the mission runner run on it
+
+
+def check_python_floor():
+    """Plugin Python must load on PY_FLOOR: no newer syntax, no `X | Y` annotations without
+    `from __future__ import annotations` (they are evaluated at definition time)."""
+    for f in sorted(PLUGINS.rglob("*")):
+        if not f.is_file() or "__pycache__" in f.parts:
+            continue
+        try:
+            src = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not (f.suffix == ".py" or src.startswith("#!/usr/bin/env python")):
+            continue
+        rel = f.relative_to(ROOT)
+        try:
+            tree = ast.parse(src, feature_version=PY_FLOOR)
+        except SyntaxError as e:
+            err("%s:%s: syntax newer than Python %d.%d (%s)" % (rel, e.lineno, PY_FLOOR[0], PY_FLOOR[1], e.msg))
+            continue
+        if "from __future__ import annotations" in src:
+            continue
+        for node in ast.walk(tree):
+            anns = []
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                a = node.args
+                anns = [x.annotation for x in a.posonlyargs + a.args + a.kwonlyargs if x.annotation]
+                anns += [node.returns] if node.returns else []
+            elif isinstance(node, ast.AnnAssign):
+                anns = [node.annotation]
+            if any(isinstance(m, ast.BinOp) and isinstance(m.op, ast.BitOr) for x in anns for m in ast.walk(x)):
+                err("%s:%d: `X | Y` annotation fails on Python %d.%d; add `from __future__ import annotations`"
+                    % (rel, node.lineno, PY_FLOOR[0], PY_FLOOR[1]))
+                break
+
+
 def check_cycles(plugins):
     graph = {n: [d if isinstance(d, str) else d.get("name") for d in (pj.get("dependencies") or [])] for n, pj in plugins.items()}
     state = {}
@@ -407,6 +445,7 @@ def main():
     check_agent_refs(plugins)
     check_path_rules_copies(plugins)
     check_retired(plugins)
+    check_python_floor()
     if a.staged:
         check_bumps("HEAD", True)
     elif a.base:

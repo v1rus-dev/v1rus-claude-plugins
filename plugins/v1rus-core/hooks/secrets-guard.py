@@ -10,6 +10,8 @@ Projects add their own secret files (a service-account json, an auth config) thr
 that are secrets everywhere.
 """
 
+from __future__ import annotations  # `str | None` on Python 3.9, the macOS system python3
+
 import json
 import re
 import sys
