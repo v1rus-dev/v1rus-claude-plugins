@@ -1,6 +1,7 @@
 ---
 name: ktor-client-auth
-description: "How a v1rus project wires bearer auth on the Ktor client: an access + refresh token pair as the default, the Auth plugin's bearer provider (loadTokens, refreshTokens, and sendWithoutRequest as a preemptive-attach policy rather than a way to make an endpoint anonymous), markAsRefreshTokenRequest as the thing that breaks the refresh loop, the provider's built-in single-flight refresh, telling a dead session apart from a dropped connection so a lost signal never logs the user out, refresh-token rotation persisted atomically, one session-expiry channel, and clearing tokens on logout. Load when wiring auth on an HttpClient, handling a 401, implementing or debugging token refresh, deciding where a token is stored, or when a user reports being logged out unexpectedly."
+description: |-
+  Bearer auth on the Ktor client: access + refresh pair, the Auth plugin's bearer provider, refresh-loop guard, session expiry vs network failure, atomic token rotation, logout. Load when wiring or reviewing HTTP auth on Android, KMP or a Kotlin backend.
 ---
 
 # Ktor Client Bearer Auth
@@ -106,4 +107,4 @@ complete. Cancel the scope that owns them if that matters.
 
 Tokens, `Authorization` headers and full request bodies stay out of the logs, including at `DEBUG` —
 see `v1rus-core:v1rus-logging`. Where the pair is stored is a security decision settled at plan
-stage with the `security-expert` review, not while writing the repository.
+stage with an `expert-reviewer` review (`security` lens), not while writing the repository.

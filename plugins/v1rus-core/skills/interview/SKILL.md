@@ -1,6 +1,7 @@
 ---
 name: interview
-description: "Интервью по требованиям перед работой: модель изучает вопрос и расспрашивает разработчика, пока задача не станет однозначной, и складывает результат в swarm-report/interview-<slug>.md. Use when: «расспроси меня», «задай уточняющие вопросы», «проинтервьюируй», «уточни ТЗ», «я опишу задачу, а ты доспроси», «разберись в вопросе и спроси, чего не хватает», «interview me». Отдельная лёгкая дверь для случая, когда нужно только интервью — без заведения задачи и ветки (это /feature) и без постоянной спеки в docs/specs (это /write-spec). Do NOT use: когда задача уже однозначна и можно писать код; когда надо сравнить варианты решения, а не собрать требования (research); когда нужна полноценная спека с multiexpert-review (write-spec); для багфикса — там источник истины repro, а не интервью (bugfix)."
+description: |-
+  Interviews the developer about a task until it is unambiguous and saves the result to .claude/tasks/<slug>/interview.md, without creating a task or spec. Use for «расспроси меня», «уточни ТЗ», «interview me». Not for clear tasks, comparing options (research) or full specs (write-spec).
 argument-hint: "[описание задачи]"
 disallowed-tools: Edit MultiEdit NotebookEdit
 ---
@@ -46,8 +47,8 @@ disallowed-tools: Edit MultiEdit NotebookEdit
 Не всегда нужно. Запускай read-only исследование, если в задаче есть незнакомая библиотека,
 внешний протокол, платформенное ограничение или несколько жизнеспособных подходов:
 
-- `Explore` — по нашему коду, когда поверхность шире пары файлов;
-- `source-researcher` — по внешним источникам (доки, changelog, практика), по классу источников
+- `v1rus-core:explorer` — по нашему коду, когда поверхность шире пары файлов;
+- `v1rus-core:researcher` — по внешним источникам (доки, changelog, практика), по классу источников
   на агента;
 - каналы и доверие к ним — по `v1rus-sources` (T1/T2 против T3/T4).
 
@@ -76,7 +77,7 @@ disallowed-tools: Edit MultiEdit NotebookEdit
 
 ### 4. Артефакт
 
-`swarm-report/interview-<slug>.md`, `<slug>` в kebab-case из сути задачи:
+`.claude/tasks/<slug>/interview.md`, `<slug>` в kebab-case из сути задачи:
 
 ```markdown
 ---
@@ -138,5 +139,5 @@ ASSUMPTION: <решение> — <почему> — <как откатить>
 
 - Не пишет и не правит продуктовый код.
 - Не заводит ветку, папку задачи и коммиты.
-- Не создаёт постоянный документ в `docs/` — артефакт процессный, живёт в `swarm-report/`.
+- Не создаёт постоянный документ в `docs/` — артефакт процессный, живёт в `.claude/tasks/<slug>/`.
 - Не запускает следующую команду за пользователя.

@@ -6,7 +6,7 @@ description: "How tests are written and run in a v1rus web app: Vitest plus Test
 # Web Testing
 
 **Whether tests are written at all is decided by the complexity band, not here** — see
-`v1rus-core:v1rus-qa` (tests from complexity 7 upward; below that verification is build + static
+`v1rus-core:v1rus-workflow` (tests from complexity 7 upward; below that verification is build + static
 analysis + the quality gate). This skill covers *how* they are written when warranted.
 
 **Default stack: Vitest + Testing Library + `user-event` + MSW for components and hooks; Playwright for
@@ -74,7 +74,7 @@ A route handler is testable directly by calling it with a `Request` and assertin
   paths and the states that only exist in a real browser (real navigation, focus after navigation,
   streaming, a service worker); leave the rest to component tests.
 - On failure, keep the trace and the screenshot; a flaky spec is fixed or quarantined with a tracked
-  issue, never re-run until green (`v1rus-core:v1rus-qa` § 4).
+  issue, never re-run until green (`v1rus-core:v1rus-workflow`, "author fixes broken tests").
 
 ## Naming and layout
 
@@ -91,7 +91,7 @@ A route handler is testable directly by calling it with a `Request` and assertin
 - Do not test the framework or the library — that a `Link` navigates or a query hook caches is not your
   test.
 - Do not add a test that only exercises a move, a rename or a repackaging with no behaviour change
-  (`v1rus-core:v1rus-qa` § 1).
+  (`v1rus-core:v1rus-workflow`, "public-API coverage").
 
 ## Running
 
@@ -103,4 +103,4 @@ affected tests, a rename or a comment edit needs a typecheck only. Long runs go 
 ## Non-negotiable
 
 Whoever breaks an existing test fixes it in the same change. A `.skip` / `.todo` without a tracked-issue
-reference is forbidden, and a red suite is never merged — `v1rus-core:v1rus-qa` § 4.
+reference is forbidden, and a red suite is never merged — `v1rus-core:v1rus-workflow`, "author fixes broken tests".

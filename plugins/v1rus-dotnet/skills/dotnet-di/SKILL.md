@@ -6,7 +6,7 @@ description: "Dependency injection in v1rus ASP.NET Core services: the three lif
 # Dependency Injection
 
 The built-in container. Anything it cannot do — decoration, assembly scanning — is a package decision
-through the `v1rus-dependencies` gate, not a reason to hand-roll a locator.
+through the `evaluate-dependency` gate, not a reason to hand-roll a locator.
 
 ## One extension per area, called from the composition root
 

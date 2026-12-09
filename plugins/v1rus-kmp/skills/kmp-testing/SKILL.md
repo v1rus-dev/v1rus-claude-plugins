@@ -1,18 +1,19 @@
 ---
 name: kmp-testing
-description: "How tests are written and run in a v1rus KMP project: tests live in commonTest for the data and domain modules, kotlin.test assertions only (no JUnit 4/5 added directly), handwritten fakes instead of a mocking library (MockK and Mokkery are incompatible with recent Kotlin), Ktor MockEngine for API tests, in-memory fakes for storage, one test class per production class named <ProductionClass>Test, and the suite is executed against the desktop/JVM target. Load when writing, fixing or running tests in a KMP project, or when tempted to add a mocking library."
+description: |-
+  Tests in a KMP project: commonTest in data and domain modules, kotlin.test only, handwritten fakes (no MockK/Mokkery), Ktor MockEngine, desktop-target runs. Load when writing, running or reviewing KMP tests.
 ---
 
 # KMP Testing
 
 **Whether tests are written at all is decided by the task's complexity band, not here** — see the
-`v1rus-qa` skill (tests from complexity 7 upward; below that, verification is build + static analysis
+`v1rus-workflow` skill (tests from complexity 7 upward; below that, verification is build + static analysis
 + the quality gate). This skill covers *how* they are written once they are warranted.
 
 ## Placement and framework
 
 - Tests live in **`commonTest`** of the module that owns the code — in practice the data and domain
-  modules, since presentation logic is thin by design (see `v1rus-compose:mvi-presentation`).
+  modules, since presentation logic is thin by design (see `v1rus-compose:compose-screen-architecture`).
 - Apply the project's test convention plugin to any module that needs tests rather than assembling the
   test dependency stack by hand.
 - **`kotlin.test` assertions only.** Do not add JUnit 4 or 5 directly — a KMP `commonTest` source set
@@ -41,10 +42,10 @@ verification path for shared logic. The exact Gradle task names belong to the pr
 
 Scope the run to the change (`check` skill): a logic change runs the affected module's tests, while an
 annotation-only or pure-move change needs a compile, not a suite. Long runs are dispatched to the
-project's `test-runner` agent so a multi-minute Gradle build does not consume the orchestrating
+`v1rus-core:verifier` agent so a multi-minute Gradle build does not consume the orchestrating
 session's context.
 
 ## Non-negotiable
 
 Whoever breaks an existing test fixes it in the same change. `@Ignore` without a tracked-issue link in
-the annotation is forbidden, and a red suite is never merged — see the `v1rus-qa` skill § 4.
+the annotation is forbidden, and a red suite is never merged — see the `v1rus-workflow` skill § 4.

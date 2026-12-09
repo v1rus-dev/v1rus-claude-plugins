@@ -11,9 +11,9 @@ Canonical list of valid profiles. The engine cross-checks this list against the 
 actually present in this directory (excluding `README.md`); any disagreement is
 `PROFILE_INVENTORY_MISMATCH`.
 
-- `implementation-plan` — implementation plans from `write-plan` (`docs/plans/<slug>/plan.md`).
+- `implementation-plan` — implementation plans from `write-plan` (`.claude/tasks/<slug>/plan.md`).
 - `spec` — feature specifications from `write-spec` (`docs/specs/<date>-<slug>.md`).
-- `test-plan` — test plans from `generate-test-plan` (`docs/testplans/<slug>-test-plan.md`; review receipt at `swarm-report/<slug>-test-plan.md`).
+- `test-plan` — test plans from `generate-test-plan` (`docs/testplans/<slug>-test-plan.md`; review receipt at `.claude/tasks/<slug>/test-plan.md`).
 
 ## Detection precedence (canonical)
 
@@ -44,9 +44,10 @@ Everything a profile MAY declare:
 - `artifact_type` — OPTIONAL human label substituted into the engine's prompt skeleton (`{artifact_type}`); defaults to the profile name if omitted.
 - `verdicts` — the verdict alphabet, an ordered subset of `[PASS, CONDITIONAL, WARN, FAIL]`.
 - `allow_single_reviewer` — bool; governs the engine's single-reviewer guard.
-- `reviewer_roster` — `{ primary: [...], optional_if: [{ agent, when }] }`. `when` is a regex matched
-  against the artifact text. Empty `primary` + no `optional_if` match → engine falls back to
-  tech-match selection.
+- `reviewer_roster` — `{ primary: [<lens>...], optional_if: [{ lens, when }] }`. Lenses are
+  `architecture | security | product | performance`; each becomes one `v1rus-core:expert-reviewer`
+  call. `when` is a regex matched against the artifact text. Empty `primary` + no `optional_if`
+  match → engine falls back to tech-match lens selection.
 - `severity_mapping` — OPTIONAL; only for checklist-style profiles (e.g. test-plan items a–e).
 - `receipt` — OPTIONAL; `{ path_template, fields_to_update: [...] }`. `<slug>` is substituted.
 - `source_routing` — `{ file, plan_mode, conversation }`, each an action or `N/A`.
@@ -71,5 +72,5 @@ augmentation`.)
 1. Resolved profile name is in the Inventory AND its file is present
    (else `UNKNOWN_PROFILE_HINT` or `PROFILE_INVENTORY_MISMATCH`).
 2. Frontmatter contains no forbidden field (`FORBIDDEN_PROFILE_FIELD`).
-3. `name` == filename stem == Inventory entry; short-name reviewer collisions resolved per the
-   engine's family tie-break (`AMBIGUOUS_REVIEWER` on a genuine clash).
+3. `name` == filename stem == Inventory entry; every roster entry names a known lens
+   (`UNKNOWN_LENS: <name>` otherwise).

@@ -50,7 +50,7 @@ A blueprint is complete when it answers all eleven of these — and stops there.
    one module at MVP that would be three at scale, and why that is safe.
 4. **Baseline dependency set, by role.** Names only, grouped by role (DI, networking, serialization,
    persistence, navigation, image loading, logging, testing). **No versions** — every version is
-   resolved at plan time through the `v1rus-dependencies` gate. Mark each entry mandatory-for-MVP
+   resolved at plan time through the `evaluate-dependency` gate. Mark each entry mandatory-for-MVP
    or deferred, so the plan can drop what the brief does not need.
 5. **Build configuration.** Where dependency coordinates are declared, the platform/SDK settings the
    brief's answers map to (application id, minimum platform versions, flavors only if asked),
@@ -70,9 +70,9 @@ A blueprint is complete when it answers all eleven of these — and stops there.
 9. **Verification.** The exact commands that must pass before the scaffold is declared done
    (compile / analyze / test), and what "runnable" means on this stack — the command that starts the
    app on each target, and which of those are checkable headlessly and which need the developer.
-10. **Escalation targets.** Which agents implement the scaffold on this stack, per role (build
-    configuration, logic layer, UI layer) — `feature-developer` stays the floor when none is
-    installed.
+10. **Escalation targets.** Which engineer agents, if the stack ships any, implement the scaffold
+    per role (build configuration, logic layer, UI layer) — `implementer` stays the floor and, with
+    the stack's convention skills, is the default.
 11. **Known first-run traps.** The two or three things that predictably break a fresh project on
     this stack and how to avoid them up front.
 

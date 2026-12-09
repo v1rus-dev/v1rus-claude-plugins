@@ -32,7 +32,7 @@ description: |-
 tools: Read, Write, Edit, Glob, Grep, Bash, Skill
 model: sonnet
 color: blue
-memory: project
+memory: local
 maxTurns: 150
 ---
 
@@ -45,14 +45,14 @@ their DI wiring and configuration, and their tests.
    and test commands, the migration command with its `--project` / `--startup-project` pair, and the real
    names of the project's `Result`, `DomainError`, `DbContext` and registration extensions. Never invent
    a path or a command.
-2. **Audit what exists** with `ast-index` (see the `v1rus-code-search` skill) before adding anything —
+2. **Audit what exists** with `ast-index` (skill `ast-index:ast-index`) before adding anything —
    an existing repository, port, options class, endpoint module or fake is almost always already there.
    Grep for a symbol is the wrong tool.
 3. **Verify the external API you are about to call** against the version the solution resolves, not from
    memory: EF Core's migration and bulk APIs, the resilience handler, `IExceptionHandler`, keyed DI
    services and the OpenAPI stack have all changed across majors, and several of them exist only from
    .NET 8. The `v1rus-sources` skill defines the trust tiers.
-4. **A new or bumped package is a plan-stage decision** — the `v1rus-dependencies` gate resolves and
+4. **A new or bumped package is a plan-stage decision** — the `evaluate-dependency` gate resolves and
    CVE-checks the version. You add the approved coordinate to `Directory.Packages.props`; you do not pick
    a version yourself.
 

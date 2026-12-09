@@ -1,6 +1,7 @@
 ---
 name: kmp-data-layer
-description: "v1rus KMP data-layer conventions: API clients and DTOs organised into logical subpackages (never dumped into a dto root), Room DAOs and entities with the database builder as expect/actual per platform, repository implementations in the data module while interfaces and use cases stay in domain, DTOs and entities never leaking through a repository interface, no speculative DataSource layer between repository and API/DAO, the Ktor HttpClientFactory as expect/actual per engine, and bearer auth delegated to v1rus-kotlin:ktor-client-auth with only the per-platform token store kept here. Load when adding an endpoint, DTO, DAO, entity, repository or mapper, or when wiring HTTP auth."
+description: |-
+  KMP data layer: DTO organisation, Room builder and Ktor HttpClient as expect/actual per platform, repositories behind domain interfaces, secure token store per platform. Load when writing or reviewing KMP data, networking or persistence code.
 ---
 
 # KMP Data Layer
@@ -20,7 +21,7 @@ first.** This skill is the layering those modules implement.
   delete user data.
 - **Repository implementations** in the data module. **Repository interfaces, domain models and use
   cases in the domain module.** The dependency points data → domain, never the reverse.
-- **Mappers are explicit functions or classes.** Never put mapping logic inside a data class.
+- Mappers and the DTO boundary follow `v1rus-kotlin` `rules/kotlin-style.md` (Architecture).
 - Data-layer Koin bindings register through the data module's own DI module — see
   `v1rus-compose:di-koin-conventions`.
 
@@ -52,7 +53,7 @@ invoke that skill before wiring auth, and do not re-derive it here.
 What is multiplatform-specific: the `Auth` plugin is installed in the **common** builder, because the
 flow is shared — only the engine and the token store are per platform. The store is an
 `expect`/`actual` secure store, not a common file: Keystore-backed on Android, Keychain on iOS. Desktop
-has no single obvious equivalent, so settle it at plan stage and run the `security-expert` review
+has no single obvious equivalent, so settle it at plan stage and run an `expert-reviewer` review with the `security` lens
 rather than defaulting to a file on disk.
 
 ## Testing

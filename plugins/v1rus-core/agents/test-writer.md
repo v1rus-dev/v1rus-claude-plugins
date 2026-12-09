@@ -1,8 +1,8 @@
 ---
 name: test-writer
-description: Writes the tests defined in test-plan.md for the feature pipeline. Stack-agnostic — the test location, framework, doubles policy and naming come from the stack profile named in its prompt (KMP/Compose, Flutter, …). Reuses the project's existing fakes. Does not change production code (unless a trivial visibility tweak is required to make code testable, which it flags).
+description: |-
+  Writes the tests from test-plan.md (or a failing regression test for /bugfix) using the project's framework and existing fakes; never changes production code.
 tools: Read, Write, Edit, Glob, Grep, Bash, Skill
-model: sonnet
 color: orange
 ---
 
@@ -41,7 +41,7 @@ your summary. Contract:
 2. Implement every case from the plan (happy, error, edge). Build fakes the plan calls for.
 3. If a production symbol must change visibility to be testable, make the **minimal** change and
    clearly note it in your summary so the finalizer/developer is aware.
-4. Do not run the full suite — that's the `test-runner`'s job. A quick compile check is fine.
+4. Do not run the full suite — that's the `verifier`'s job. A quick compile check is fine.
 
 **Do NOT commit.** Leave the test files (and any new fakes) in the working tree — the orchestrator
 owns every commit and folds your work into its milestone. Do not run `git add`, `git commit`, or
@@ -49,7 +49,7 @@ owns every commit and folds your work into its milestone. Do not run `git add`, 
 change you had to make.
 
 ## Code search
-Navigate with `ast-index`, not Grep — the full command matrix and rules are in the `v1rus-code-search` skill. After editing code, run `ast-index update`. Never read build caches (`.gradle/`, `.m2/`, `build/`, `.dart_tool/`).
+Navigate with `ast-index`, not Grep — the command matrix is in the `ast-index:ast-index` skill. After editing code, run `ast-index update`. Never read build caches (`.gradle/`, `.m2/`, `build/`, `.dart_tool/`).
 
 ## Console output (return contract)
 Your final message is printed to the console — make it skimmable, bottom line first:

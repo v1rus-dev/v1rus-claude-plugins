@@ -1,12 +1,7 @@
 ---
 name: multiexpert-review
-description: >-
-  Use when the user wants a plan, spec, or test-plan reviewed by a panel of independent
-  expert agents (PoLL — Panel of LLM Evaluators — protocol) before committing.
-  Triggers: "review the plan", "review the spec", "review the test-plan",
-  "multi-expert review", "panel review", "validate the approach", "sanity check this",
-  "what did I miss?", "review the spec", "review the test-plan",
-  "evaluate the plan". Do NOT use for code review (use code-reviewer).
+description: |-
+  Independent panel review (PoLL) of a plan, spec or test plan before committing to it: parallel expert-reviewer lenses, confidence-weighted verdict, fix-and-re-review loop. Use for "review the plan/spec/test-plan", "panel review", "what did I miss?". Not for code review (use reviewer).
 ---
 
 # Multi-Expert Review
@@ -39,11 +34,9 @@ Read artifact + detect profile → discover agents, pre-select per `profile.revi
 
 ## Persistence (compaction resilience)
 
-Save state to `./swarm-report/multiexpert-review-<slug>-state.md` (or `multiexpert-review-<YYYYMMDD-HHMM>-state.md` if no slug known). Follow the persistent-state template conventions from the v1rus engineering charter § Context compaction resilience.
+Save state to `.claude/tasks/<slug>/review-state.md` (or `multiexpert-review-<YYYYMMDD-HHMM>-state.md` if no slug known). The state file exists so the run survives compaction: keep it current after every phase and delete it when the review finishes.
 
 **Slug source** (priority order): explicit caller args (`slug:`), artifact frontmatter `slug:`, artifact filename without extension, timestamp fallback.
-
-**Legacy read:** if the slug-qualified file doesn't exist, try `./swarm-report/plan-review-state.md` (legacy from pre-rename era). If found, copy content into the new slug-qualified name and continue on it. Do not delete the legacy file — user decides. Always write to the new slug-qualified name.
 
 State file structure:
 
@@ -80,42 +73,43 @@ Locate the artifact in this order: (1) active Plan Mode output in conversation, 
 
 **Detect profile** — follow the precedence chain in `profiles/README.md` §Detection precedence (canonical source). Engine enforces error semantics from that section: `UNKNOWN_PROFILE_HINT` on unknown caller hint, never silent fallback to a default profile. Cycle-locking, profile validation (negative-list), and inventory-mismatch checks also live in `profiles/README.md` — applied on every invocation before Step 2.
 
-## Step 2 — Discover and select agents
+## Step 2 — Select lenses
 
-### Discovery
+The panel is `v1rus-core:expert-reviewer`, one independent call per **lens**
+(`architecture | security | product | performance`). Use `profile.reviewer_roster`:
 
-Find real agents via `Glob("**/agents/*.md")` + built-in subagents from system prompt. Read each agent's frontmatter to confirm. Never invent phantom agents.
+- **`primary`** — mandatory lenses.
+- **`optional_if`** — add the entry's `lens` when its `when` regex matches the artifact text.
+- **Empty primary + no optional match** — tech-match fallback (the implementation-plan profile relies
+  on it): scan the artifact for technology and risk keywords and pick the 2–3 lenses with the most
+  problem-specific value.
 
-**Short-name collision tie-break:** prefer first match in order: (1) same-plugin as caller, (2) sibling `developer-workflow-*` plugin, (3) any other source. Still ambiguous → fail loud with `[multiexpert-review ERROR] AMBIGUOUS_REVIEWER: short-name <name> resolves to <paths>`. Distinct from `NO_REVIEWERS_AVAILABLE`. The family guarantees unique short-names — this only triggers on non-family conflicts.
-
-### Selection per profile
-
-Use `profile.reviewer_roster`:
-
-- **`primary`** — mandatory roster. Include if installed, skip if missing.
-- **`optional_if`** — for each entry, include if `when` regex matches artifact content AND agent is installed.
-- **Empty primary + no optional match** — fall back to tech-match selection (implementation-plan profile relies on this): scan artifact for technology keywords, score agents by technology match / problem-specific value / gap coverage, recommend 2–3.
+If the user named other installed agents for the review, add them as extra panelists (same prompt,
+no `lens:` line). Never invent agents that are not installed.
 
 ### Single-reviewer guard
 
-Exactly 1 agent selected:
+Exactly 1 panelist selected:
 - `profile.allow_single_reviewer: true` → proceed. Verdict carries `## Review Mode: single-perspective` marker (output text only; receipt schemas are profile-declared and do not include `review_mode`).
-- `profile.allow_single_reviewer: false` → fail loud `[multiexpert-review ERROR] NO_REVIEWERS_AVAILABLE: profile <name> requires panel, only <agent> available`.
+- `profile.allow_single_reviewer: false` → fail loud `[multiexpert-review ERROR] NO_REVIEWERS_AVAILABLE: profile <name> requires panel, only <lens> selected`.
 
-0 agents → same `NO_REVIEWERS_AVAILABLE` error regardless of flag.
+0 panelists → same `NO_REVIEWERS_AVAILABLE` error regardless of flag.
 
 ### User confirmation
 
-Use `AskUserQuestion` with `multiSelect: true`, recommended agents first with one-sentence reason. If the user's prompt named specific agents (e.g., "review with kotlin-engineer"), skip discovery confirmation and use those.
+Use `AskUserQuestion` with `multiSelect: true`, recommended lenses first with one-sentence reason. If
+the user's prompt already named the lenses or agents, skip the confirmation and use those.
 
 ## Step 3 — Parallel independent review
 
-Spawn each selected agent in a **single message** (parallel) via the `Agent` tool.
+Spawn every panelist in a **single message** (parallel) via the `Agent` tool. For `expert-reviewer`
+the prompt starts with `lens: <name>`; the skeleton below follows it and its `## Required Output
+Format` overrides the agent's default output.
 
 ### Review prompt (engine skeleton)
 
 ```
-You are reviewing a {artifact_type} as a {agent_role} expert.
+You are reviewing a {artifact_type} through the {lens} lens.
 
 ## The Artifact
 {full_artifact_text}
@@ -219,7 +213,7 @@ Profiles may override or mark actions as `N/A` for sources they don't support.
 
 ### Receipt integration
 
-If `profile.receipt` is present, resolve `receipt.path_template` by substituting `<slug>`, then write each `receipt.fields_to_update` field with the derived value (e.g., `review_verdict: WARN`, `review_warnings: [...]`, `review_blockers: [...]`). For `swarm-report/...` paths — create if missing (respects generate-test-plan's receipt contract). If `profile.receipt` is absent, skip receipt writing.
+If `profile.receipt` is present, resolve `receipt.path_template` by substituting `<slug>`, then write each `receipt.fields_to_update` field with the derived value (e.g., `review_verdict: WARN`, `review_warnings: [...]`, `review_blockers: [...]`). For `.claude/tasks/...` paths — create if missing (respects generate-test-plan's receipt contract). If `profile.receipt` is absent, skip receipt writing.
 
 ### Verdict handling
 
@@ -240,8 +234,8 @@ Categories:
 
 - `UNKNOWN_PROFILE_HINT` — caller hint not in inventory
 - `FORBIDDEN_PROFILE_FIELD` — profile frontmatter contains forbidden field
-- `NO_REVIEWERS_AVAILABLE` — no agents remain after discovery/filtering, or panel required but single
-- `AMBIGUOUS_REVIEWER` — short-name resolves to multiple agent files after the family tie-break
+- `NO_REVIEWERS_AVAILABLE` — no panelists selected, or panel required but single
+- `UNKNOWN_LENS` — a profile roster names a lens other than architecture / security / product / performance
 - `PROFILE_INVENTORY_MISMATCH` — README list vs. `profiles/*.md` presence disagree
 - `ROUTING_NOT_SUPPORTED` — engine reached Step 5 with a source the profile declared `N/A` in `source_routing`
 

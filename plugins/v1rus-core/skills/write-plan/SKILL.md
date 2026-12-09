@@ -1,14 +1,14 @@
 ---
 name: write-plan
-description: "Produce a committed implementation plan document — the autonomous replacement for built-in plan mode. Investigates the codebase read-only, writes a persistent, reviewable plan (docs/plans/<slug>/plan.md + tasks.md) instead of an ephemeral approval prompt, then runs a MANDATORY multiexpert-review loop over the plan and revises until it passes. No human approval pause by default, so an agent can plan and execute end-to-end; opt into a checkpoint with --interactive. Use when: \"plan this\", \"make a plan\", \"how do I build this\", \"plan the implementation\", \"break this into tasks\", \"plan before coding\" for an ALREADY-DECIDED change. Prefer this over built-in plan mode whenever the plan should be saved, reviewed by experts, or executed autonomously. Do NOT use for: deciding WHAT to build or comparing options (use research), writing the feature contract / acceptance criteria (use write-spec), or trivial single-line edits (just do them)."
+description: |-
+  Writes a persistent implementation plan (.claude/tasks/<slug>/plan.md + tasks.md) for an already-decided change and runs a mandatory multiexpert-review loop until it passes. Use for "plan this", "break this into tasks" when the plan should be saved, reviewed or executed autonomously.
 ---
 
 # Plan
 
 Turn an already-decided change into a **persistent, expert-reviewed implementation plan** that an
-agent can execute end-to-end without stopping for approval. This is the autonomous replacement for
-built-in plan mode: the plan is a file on disk (not an ephemeral `ExitPlanMode` prompt), so it can
-be version-controlled, reviewed by a multiexpert panel, referenced by `create-pr` / `finalize`, and
+agent can execute end-to-end without stopping for approval. The plan is a file on disk, so it can be
+version-controlled, reviewed by a multiexpert panel, used by `finalize` as its context artifact, and
 resumed across sessions.
 
 **Role:** Tech Lead translating *what* into *how*. The decision is made (by the user, a spec, or
@@ -30,28 +30,19 @@ resumed.
 1. **The plan is a document, not a prompt.** Persist it before anything else needs it. Ephemeral
    plans cannot be reviewed, diffed, or resumed — that is the limitation this skill removes.
 2. **Review replaces approval.** The quality gate is a mandatory multiexpert-review loop, not a
-   human pause. The default flow is autonomous; a human checkpoint is opt-in (`--interactive`).
+   human pause. Questions follow the charter: decide what code and tools can settle, log guesses as
+   `ASSUMPTION:`, and stop only for a one-way door, goal ambiguity, a real blocker, a scope break or
+   an anomaly.
 3. **Every task has a verifiable done-condition.** Tasks carry explicit acceptance (Given/When/Then
    or "THE SYSTEM SHALL …"). Autonomy is only safe when "done" is checkable, not approved.
 
-### Headless mode (the autonomy contract)
-
-`AskUserQuestion` is used **only** when `--interactive` was passed or a user is actively present.
-In a headless / non-interactive run, never block on it: surface a genuine design fork to the caller
-instead. Before the plan file exists (Phase 1), surface it as a blocking hand-off; after the plan
-exists, record it as a `[blocking]` Open Question, set `review_verdict: escalate`, and stop. This
-single rule governs every later phase — phases below reference it rather than restating it.
-
 ---
 
-## Flags
+## Input
 
-| Flag | Effect |
-|---|---|
-| (default) | Autonomous. Investigate → write plan → mandatory review loop → on PASS/CONDITIONAL, hand off to implementation with no human pause. |
-| `--interactive` | Add ONE human confirmation checkpoint after the review passes (Phase 4.2). The explicit, opt-in replacement for the `ExitPlanMode` gate. |
-| `--quick` | Trivial, well-bounded change: lighter investigation, single-reviewer review (`allow_single_reviewer`). Review is never skipped entirely — a plan without review is the failure mode this skill exists to prevent. |
-| `--from-spec <path>` | Anchor the plan to a specific spec instead of auto-discovering one. |
+`--from-spec <path>` anchors the plan to a specific spec instead of auto-discovering one. There are no
+other flags: the investigation and review depth follow the size and risk of the change (Phase 1 and
+the `implementation-plan` review profile).
 
 ---
 
@@ -75,16 +66,15 @@ requirements?"), redirect to `write-spec`. This skill plans execution; it does n
 
 Generate a kebab-case slug (`offline-mode`, `push-notifications`). Strip common branch prefixes
 (`feature/`, `fix/`, `chore/`, `claude/`, `hotfix/`). This candidate slug is used consistently
-for all output paths (`docs/plans/<slug>/`). If a spec exists under `docs/specs/` whose slug or
-title matches the candidate slug, reference it — but do not change the slug; plan, create-pr, and
-finalize all resolve the same `docs/plans/<slug>/` path.
+for all output paths (`.claude/tasks/<slug>/`, the same folder `/feature` and `/bugfix` use). If a
+spec exists under `docs/specs/` whose slug or title matches the candidate slug, reference it — but do
+not change the slug.
 
 ### 0.2 Artifacts
 
-Three committed files under `docs/plans/<slug>/` (`plan.md`, `tasks.md`, `progress.md`) plus the
-gitignored operational `./swarm-report/plan-<slug>-state.md` (deleted after). `docs/plans/` is
-deliberately alongside `docs/specs/` (spec = *what*, plan = *how*); plans live in git because their
-value is being reviewable in the PR and resumable later. See
+Three committed files under `.claude/tasks/<slug>/` (`plan.md`, `tasks.md`, `progress.md`) plus the
+operational `plan-state.md` in the same folder (deleted after, never committed). Plans live in git
+because their value is being reviewable in the PR and resumable later. See
 [`references/output-layout.md`](references/output-layout.md) for the full file/lifetime/purpose
 table.
 
@@ -92,24 +82,23 @@ table.
 
 ## Phase 1: Investigate (read-only)
 
-Like plan mode, planning starts with read-only investigation — but the findings are persisted, not
-discarded. Launch investigation **in a single message** (parallel) sized to the change:
+Planning starts with read-only investigation, and the findings are persisted. Launch investigation
+**in a single message** (parallel) sized to the change:
 
-- **Codebase (Explore)** — always. Existing code, patterns, module boundaries, the exact files and
+- **Codebase (`v1rus-core:explorer`)** — always. Existing code, patterns, module boundaries, the exact files and
   symbols this change touches, test infrastructure, related TODOs.
-- **Architecture Expert** — when the change adds a module, shifts dependency direction, introduces
+- **Architecture (`expert-reviewer`, lens `architecture`)** — when the change adds a module, shifts dependency direction, introduces
   an abstraction, or crosses layers.
-- **Web / docs** — only for unfamiliar external APIs, protocols, or non-trivial algorithms the
+- **Web / docs (`researcher`)** — only for unfamiliar external APIs, protocols, or non-trivial algorithms the
   codebase doesn't already demonstrate.
 
-Write findings into `./swarm-report/plan-<slug>-state.md` as agents complete. Do not ask the user
-anything that investigation can answer. If a genuine design fork appears that investigation cannot
-resolve, surface it with `AskUserQuestion` (each option with a recommended pick) — never park
-questions in the plan file. The plan file does not exist yet at this phase, so per the **Headless
-mode** contract above, a headless run surfaces the blocking fork to the caller (nothing to record
-in-file).
+Write findings into `.claude/tasks/<slug>/plan-state.md` as agents complete. Do not ask the user
+anything that investigation can answer. A design fork with a defensible default becomes an
+`ASSUMPTION:` in the plan. A fork that is a stop condition (goal ambiguity, a one-way door) is asked
+up front, in rounds of up to four questions as in the `feature-pipeline` opening interview; with no developer
+present (a non-interactive run), return it to the caller as a blocking hand-off instead.
 
-`--quick`: skip the consortium; one inline Explore pass is enough.
+A small, well-bounded change needs one `explorer` pass, not the consortium.
 
 ---
 
@@ -124,17 +113,16 @@ fill every placeholder. Shape:
 - **`plan.md`** — YAML frontmatter (`type: plan`, `slug`, `date`, `status: draft`, `spec:` link or
   `none`, `risk_areas`, `review_verdict: pending`) + body: Context & Decision, Technical Approach,
   Affected Modules & Files (table: path · change type · note), Decisions Made (with rationale),
-  a **Dependencies** block (only when the change adds or bumps a dependency — the the `v1rus-dependencies` skill
+  a **Dependencies** block (only when the change adds or bumps a dependency — the `evaluate-dependency` skill
   plan-stage gate), Risks & Mitigations, **Verification & Sources**, Out of Scope, Open Questions
   (tagged blocking / non-blocking). The **Verification & Sources** section is mandatory and must name
   the source(s) of truth that define "done" (spec / test-plan / before-state baseline / Figma /
   debug-repro), assert each is collected and **sufficient** to verify the finished change, assign a
-  **complexity score (1–10)** with its band (`qa-and-testing` §0 — the user confirms or overrides it
-  at the gate), and state the testing strategy (pyramid levels L0–L2 that apply — the ladder tops out
+  **complexity score (1–10)** with its band (`v1rus-workflow` § Bands), and state the testing strategy (pyramid levels L0–L2 that apply — the ladder tops out
   at L2; tests are written only from complexity 7). For a migration or "shouldn't change behavior" task the
   baseline is captured **before** implementation, not promised — a plan that only names a source
-  without confirming it exists and suffices is not done (qa-and-testing §6, §0; task-types
-  § Before-state baseline).
+  without confirming it exists and suffices is not done (`v1rus-workflow` § Source of truth,
+  § Baseline).
 - **`tasks.md`** — ordered list `T-N`, each with: short title, dependencies (`after: T-…`), the
   files it touches, and **acceptance** in Given/When/Then or "THE SYSTEM SHALL …" form, plus the
   check that proves it (test name, grep, build target). Tasks are small enough to implement and
@@ -159,7 +147,7 @@ to approve. See [`references/review-loop.md`](references/review-loop.md) for the
 rationale and the rubric.
 
 This mirrors `write-spec` Phase 4.3: invoke `multiexpert-review` **inline** with an explicit profile
-hint. The plan is already a file (`docs/plans/<slug>/plan.md`), so the engine classifies the source
+hint. The plan is already a file (`.claude/tasks/<slug>/plan.md`), so the engine classifies the source
 as `file` and edits the plan in place on FAIL/CONDITIONAL.
 
 Prepend to the review args:
@@ -167,16 +155,16 @@ Prepend to the review args:
 ```
 profile: implementation-plan
 ---
-docs/plans/<slug>/plan.md
+.claude/tasks/<slug>/plan.md
 ```
 
 (Why the hint and the full loop script: see
 [`references/review-loop.md`](references/review-loop.md).)
 
-The `implementation-plan` profile selects 2–3 reviewers by tech-match from the plan content
-(e.g. `security-expert` only when the plan touches auth / tokens / user data; `architecture-expert`
-only on new modules / dependency-direction / public-API changes). `--quick` permits a single
-reviewer.
+The `implementation-plan` profile selects 2–3 `expert-reviewer` lenses by tech-match from the plan
+content (e.g. `security` only when the plan touches auth / tokens / user data; `architecture`
+only on new modules / dependency-direction / public-API / build changes). A small, low-risk plan may
+pass with a single reviewer.
 
 **Loop:** run the review loop — the cap and per-verdict actions live in
 [`references/review-loop.md`](references/review-loop.md). PASS → proceed to Phase 4;
@@ -191,35 +179,27 @@ the unresolved blockers into `## Open Questions` (tagged blocking), retire the s
 ## Phase 3.5: Adversarial Red-Team Pass
 
 Reviewers grade against a rubric; an *implementer* discovers missing pieces — different failure
-modes. After the panel passes, run **one** Agent (general-purpose, sonnet) as a hostile implementer
-that tries to build from the plan and reports every gap it would hit; feeding findings back is
-subject to the **Headless mode** contract above. The full agent brief and per-item handling live in
+modes. After the panel passes, run **one** `v1rus-core:challenger` (`mode: red-team`) as a hostile implementer
+that tries to build from the plan and reports every gap it would hit; a gap that needs the developer
+is handled like a Phase 1 fork. The full agent brief and per-item handling live in
 [`references/review-loop.md`](references/review-loop.md) §Phase 3.5.
 
-Skip only with `--quick` on a small, well-bounded change with no risky tasks.
+Skip only on a small, well-bounded change with no risky tasks.
 
 ---
 
 ## Phase 4: Gate
 
-### 4.1 Default — autonomous
+### 4.1 Approve
 
 On PASS/CONDITIONAL, flip `plan.md` `status` to `approved`, ensure `tasks.md` and `progress.md` are
 written, retire the state file, and hand off to implementation **without pausing**. Confirm in one
-sentence with the plan path and the first task. This is full autonomy: no `ExitPlanMode`, no
-approval prompt.
+sentence with the plan path and the first task.
 
-### 4.2 `--interactive` — opt-in checkpoint
-
-Only when `--interactive` was passed: present a compact summary (plan path, the 3–5 key decisions,
-the task count, the review verdict, any non-blocking open questions) and ask for a single go / adjust
-confirmation before flipping to `approved`. This is the deliberate, user-requested replacement for
-the plan-mode approval gate — present only, never the default.
-
-### 4.3 Escalate
+### 4.2 Escalate
 
 On `review_verdict: escalate`, do not flip to `approved`. Retire (delete) the state file
-`./swarm-report/plan-<slug>-state.md`, surface the blocking open questions, and stop — exactly as
+`.claude/tasks/<slug>/plan-state.md`, surface the blocking open questions, and stop — exactly as
 `finalize` escalates on unresolved BLOCKs.
 
 ---
@@ -227,9 +207,9 @@ On `review_verdict: escalate`, do not flip to `approved`. Retire (delete) the st
 ## Phase 5: Hand Off
 
 Keep `progress.md` as the live execution ledger: as each `T-N` completes, check its box and append a
-one-line learning. Suggest the next step (implement the tasks; then `/write-tests`, `/check`,
-`/finalize`, `/acceptance`). Per the orchestrator model (global `CLAUDE.md`), the main session
-dispatches each task to a specialist subagent to implement — it does not edit product code itself.
+one-line learning. Execute the tasks in order: small ones in the main session, long multi-file ones
+through `v1rus-core:implementer`, long builds and test runs through `v1rus-core:verifier`; each task
+ends with its `check`. Then `write-tests` where the band calls for it, `check`, and `finalize`.
 
 See [`references/output-layout.md`](references/output-layout.md) for path conventions, the
 confirmation message, gitignore notes, and the hand-off rules (do-not-auto-invoke, the toolbox model,

@@ -1,112 +1,149 @@
 ---
 name: v1rus-workflow
-description: "v1rus gate discipline for any code-modifying task: the mandatory preparation, quality, acceptance and PR-promotion gates, what closes each one, and the task-type routing matrix (feature, bug fix, tech migration, version bump, refactor, infrastructure, UI, performance, research) with its source-of-truth, test-timing and before-state-baseline requirements. Load before starting an implementation, when deciding whether a task is ready to code, when choosing the verification source of truth, when judging whether the work is done, or before offering a PR."
+description: |-
+  v1rus gates and testing strategy for code-modifying work: preparation, quality, acceptance and PR gates, complexity bands (tests from 7 up), the L0–L2 pyramid and routing by task type. Load before coding, when deciding on tests, or before calling work done.
 ---
 
-# Recommended Workflow
+# Workflow and testing
 
-This file defines a **gate discipline** — *what* must be true before a task moves forward and *why* — independent of any specific tool. It is not a forced pipeline: pick what the task needs and let plan mode drive sequencing.
+Gates say *what* must be true before work moves on. How each closes depends on what the project
+has: a `/feature` or `/bugfix` run closes most of them internally; otherwise close them with the
+building blocks that exist (`finalize`, `check`, `/code-review`, `/simplify`, the `reviewer`,
+`expert-reviewer` and `verifier` agents, `gh`). A gate whose ideal tool is missing is still
+mandatory: close it with what the project has and say which tool you used.
 
-**Gates are abstract; closure is per-project.** Each gate below states an outcome that must hold. *How* it is closed depends on what the current project actually provides:
+## Gates
 
-- **Project with a feature pipeline:** the pipeline's own phases close most gates internally (its confirmation gate, finalize + code-review loop, expert-reviews) by dispatching the global expert/engineer agents. Run the pipeline and let it drive; this file explains what those phases are *for*.
-- **Project without a pipeline:** close each gate manually with the building blocks that exist — `/finalize`, `/code-review`, `/simplify`, `/security-review` skills; the `research` skill for unknowns; the `code-reviewer` / `security-expert` / `performance-expert` / `architecture-expert` / `ux-expert` / `build-engineer` review agents and `test-runner` (via the Agent tool); `gh` for PRs.
+**Preparation — before any implementation.** Collect, research-first:
+- **Source of truth** (what "done" means), actually produced, not just named — see the table in
+  § Source of truth. What you cannot make yourself → ask, naming what verification loses without
+  it. Starting code you have no way to verify is not allowed.
+- **Knowledge sources** for the APIs involved (the `v1rus-sources` skill). On a gap, verify
+  against the official source; for an unknown solution, run the `research` skill rather than ask.
+- **Testability and decomposition**: how the change will be verified, simplifications that make a
+  verifiable prototype reachable sooner (§ Testability), and a split if it is too big for one plan.
+- **Complexity score 1–10**: proposed by the planner (the `planner` agent or the main session),
+  confirmed at the plan gate (automatic unless a stop condition holds; the developer may override).
+  It sets testing depth (§ Bands).
 
-Never assume a named skill/command exists — verify against the session's available skills and the project's `.claude/`. A gate whose ideal tool is absent is still mandatory: close it with whatever the project has, and say which tool you used.
+Ask your questions here; once sources are gathered, proceed without round-tripping.
 
-## Mandatory gates
+**Quality — the `finalize` skill.** After every implementation that wrote code, before calling it
+done: review → fix → simplify until nothing above Minor remains, or ESCALATE. A bare `reviewer`
+run does not close it, except at tier T1, where one `reviewer` pass plus one fix round is the gate. Skip only for docs-only edits, config without logic, and single-line
+mechanical changes.
 
-**Preparation gate — before any implementation.** Gather, autonomously and research-first, what's needed to build *and* verify — three outputs, actually collected, not just named:
-- **Sources of truth** (what "done" means): spec/AC, before-state baseline, screenshots/Figma, debug-repro. Actively *produce* them — snapshot the baseline before a migration (existing passing tests, or API/output snapshots). What you can't make yourself and is missing → ask the user, naming what verification degrades without it. Detail: the `v1rus-qa` skill §6 + § Task type routing below § Before-state baseline. Starting implementation without the sources of truth needed to verify it is not allowed.
-- **Knowledge sources** (how to build it): trusted docs/source per tier T1–T4 — see the `v1rus-sources` skill. Agent memory and project code go stale; on a gap or doubt, verify against the official source, don't act from memory. Missing understanding or stuck → research first (the `research` skill — parallel expert investigation of options/feasibility before implementation), not a question to the user.
-- **Testability + decomposition**: assess how hard the change is to verify and propose simplifications up front (sample/sandbox app, extracting logic to a unit boundary) so a prototype is exercised fast; decompose a task too large for one plan. Detail: § Task type routing below § Test feasibility gate.
+**Acceptance — it does what it should.** After the quality gate. Verified against the source of
+truth by an automated run (the `check` skill or the `verifier` agent: build + the relevant tests),
+never by assertion. Quality checks how the code is written, acceptance checks what it does; both
+are mandatory. Same exceptions as the quality gate.
 
-Autonomy: concentrate questions in this prep phase; once sources are gathered, proceed without round-tripping. A standard/obvious solution — apply it, don't ask. Skip prep only for the same trivial cases as the gates below.
+**PR promotion.** Never open a PR or promote a draft unless asked. When work is ready, offer a
+draft PR and wait (`gh pr create --draft`; `gh pr ready` only on confirmation).
 
-In a project with a feature pipeline this gate is its requirements + architecture + **confirmation gate** phases (the pipeline pauses for plan approval and complexity scoring before any code). Outside one: do it in plan mode.
+## Bands — complexity sets testing depth
 
-**Quality gate — `/finalize`.** Required after every implementation where code was written — before declaring the task done. `/finalize` owns *how the code is written*: a full **review → fix → simplify** loop that iterates until no findings above Minor severity remain, or exits with ESCALATE requiring a user decision. A standalone run of `code-reviewer` does **not** close this gate — review alone leaves the fix and simplify steps unperformed; «код уже отревьюен» is not grounds to skip it.
-- *Pipeline project:* the pipeline runs the `/finalize` skill + `code-reviewer` (loops finalize → code-review until PASS, then dispatches expert reviews on escalation).
-- *Otherwise:* run `/finalize` — it orchestrates the full review→fix→simplify loop.
-- Exceptions (skip the gate): pure documentation edits, config-only changes with no logic, single-line mechanical changes with an obvious result.
+**Tests are written only from complexity 7.** Bands are cumulative. One exception at any score: a bug
+fix always gets a regression test that fails before the fix.
 
-**Acceptance gate — it works as intended.** Runs after the quality gate, before PR promotion. Verifies the implementation against the source of truth (spec, test plan, design, or behavioral baseline). Orthogonal to the quality gate: quality checks *how the code is written*, acceptance checks *what the code does* — neither replaces the other, both mandatory. Same exceptions as the quality gate.
-- *Closure:* **automated verification only** — the `test-runner` agent runs the build + the relevant test tasks; the tests covering the acceptance criteria must pass. For non-UI changes, exercise the changed contract through a test rather than by hand.
+| Score | Band | What runs |
+|---|---|---|
+| 1–6 | build-only | L0 build + L1 static analysis + `finalize`. No tests written. |
+| 7–8 | tested | + L2 unit/integration tests on the changed behaviour, written and run |
+| 9–10 | critical | + full unit/integration coverage + requirements and plan reviewed + the relevant `expert-reviewer` lenses |
 
-**PR promotion gate.** **Never open a PR (draft or ready) on your own initiative** — opening one is always an explicit user request, never an automatic step. When the work is ready, *offer* to open a draft PR and wait for the user's go-ahead. Promoting **draft → ready for review** likewise requires explicit user confirmation: it signals the task is complete and makes it visible to reviewers — a shared-state action.
-- *Closure:* only after the user asks — `gh pr create --draft` to open, `gh pr ready` to promote. **Note:** a feature pipeline typically ends at branch commits + a report and never opens or pushes a PR — PR creation is always a manual step the user initiates after it.
+"Simple" is expressed by a low score, never by skipping the strategy. Skipping it entirely needs a
+real reason (no code at all).
+
+**Pyramid**, strictly sequential: **L0** build (the affected module, not always the whole repo) →
+**L1** static analysis (lint, types, review, dependency audit) → **L2** unit/integration tests.
+L0 gates everything; no code change → no L0.
+
+**Public-API floor (bands ≥7 only).** A modified public symbol (Kotlin non-`internal`/`private`,
+Swift `public`/`open`, TS `export`) must be exercised by a test. Trivial, no test: pure data
+carriers, logic-free builder DSLs, re-exports. A move/rename/import-only change is not a
+modification. Matching: `Foo` ↔ `FooTest`/`FooTests`/`Foo.test`, else the symbol in a test of the
+same module, else `@CoveredBy("...")`; no match → write a test or annotate trivial before
+`finalize` passes.
+
+**Priorities:** P0 release-critical (crash, data loss, security, payment, auth); P1 one test per
+AC-N, named after it; P2 one happy path per surface; P3 edges (boundaries, empty, locale/time
+zone, large input, races). For a pure-logic surface (API, library, CLI) cover input validation,
+state transitions and error paths — the default shape.
+
+**Author fixes broken tests in the same run — non-negotiable.** `@Ignore`/`xit`/`t.Skip` only with
+a tracked-issue link in the annotation. No "merge red", no "fix later".
+
+**Disposable tests** are fine: write, run green, delete — for a one-off check of a migration or
+temporary behaviour. Different from the rule above: that one is about others' tests you broke.
+
+**Re-run scope.** Logic, behaviour or signature change → the affected module's tests.
+No-logic change (annotations, rename/move, imports, dead code, comments, string resources) → a
+compile is enough. Config/markdown only → nothing. Batch review fixes and verify once; full suite
+only after the main implementation, after a large change, and before the PR.
+
+**Test infrastructure is the project's.** Runner, task names and commands come from the project's
+`CLAUDE.md` or build config. Otherwise infer from root markers (`build.gradle*`, `Package.swift`,
+`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Makefile`) and block and ask where a
+guess could be wrong (Xcode scheme/destination, monorepo module ownership).
+
+## Source of truth
+
+| Type | Use when | Artifact |
+|---|---|---|
+| Requirements / AC | explicit AC or a clear task | AC list, `requirements.md` in a pipeline task |
+| Spec | too big to hold in your head | `docs/specs/<slug>-spec.md` (`write-spec`) |
+| Test plan | structured executable cases | `generate-test-plan`, or the `planner`'s `test-plan.md` |
+| Design | visual acceptance | Figma or screenshots, reviewed manually |
+| Debug artifact | bug fix: the repro is the contract | `.claude/tasks/<slug>/debug.md` |
+| Before-state baseline | migration, refactor, "must not change behaviour" | § Baseline |
+
+No source and none feasible → write in the plan the intended behaviour, why there is no formal
+source, and the proxy used. The proxy feeds the acceptance gate; it does not bypass it.
+
+## Routing by task type
+
+| Task type | Source of truth | Pyramid | Tests, when the band calls for them |
+|---|---|---|---|
+| Feature | spec / test plan / AC | L1–L2 | after implementation; first if AC are clear |
+| Bug fix | debug artifact | L1–L2 | **failing test first**, then fix (red-green) |
+| Tech migration | baseline | L1–L2 | before the migration, as part of the baseline |
+| Library bump | baseline | L1–L2 | existing tests pass; fill gaps found |
+| Refactor | baseline (tests as proxy) | L1–L2 | before, if coverage has gaps; behaviour 1:1 |
+| Infrastructure (network, storage, auth, DI) | spec / requirements | L1–L2 | after implementation |
+| UI / design | Figma / screenshots | L0–L1 | — ; visual match reviewed manually |
+| Performance | before/after numbers | L0–L2 | baseline before, measured delta after |
+| Research | research document | L1 if code produced | — |
+
+Below band 7 the "tests" column is dormant: verification is build + static analysis + quality gate.
+
+## Testability
+
+Tests are written when the coverage approach is clear (a natural boundary: pure function, API
+contract) **and** the cost fits the task (no building test infrastructure from scratch for a small
+change). Otherwise record the reason in the plan. This governs discretionary scope only; it does
+not lift the public-API floor — a prohibitive public symbol becomes a tracked exception
+(`@Ignore` with an issue), never a silent skip.
+
+Lower verification cost at planning time: a sample/sandbox app or harness for surfaces that are
+hard to reach; logic extracted to a unit boundary instead of driving it through UI; temporary
+simplifications that are removed or hardened before `finalize`.
+
+## Baseline
+
+A snapshot of current behaviour, taken **before** any change, detailed enough to prove the
+changed system behaves identically.
+- Passing tests already cover the behaviour → the suite is the baseline.
+- No coverage → capture one: API response shapes, or input → output pairs, in
+  `.claude/tasks/<slug>/baseline.md`. Writing tests for the behaviour first satisfies both the
+  baseline and the test step.
+- Sufficient if someone who has never seen the system could verify the change with it.
+- Not a baseline: "it should be fine", a code review, a green build.
 
 ## Flows
 
-**Non-trivial features:**
-1. Plan mode → **preparation gate** (above): gather + collect sources of truth (spec, Figma, AC list, before-state baseline for migrations), confirm knowledge sources, assess testability and decompose. Research-first for unknowns. In a project with a feature pipeline, its entry command drives this (requirements → architecture → confirmation gate); the confirmation gate is where you review the plan and complexity before code.
-2. Implement on a `feature/*` branch. Do **not** open a PR automatically — offer to open a draft PR and open it only when the user asks (`gh pr create --draft`).
-3. **Quality gate** (`/finalize`) → **acceptance gate** (`test-runner`: build + tests against the AC) → open the PR when the user asks → promote PR to ready (user confirmation required) → drive to merge.
-
-**Bug fixes:**
-1. Plan mode (debug + fix in the plan). Capture reproduction steps in `swarm-report/<slug>-debug.md` — this is the source of truth for acceptance.
-2. Write a failing test that reproduces the bug first, then implement the fix (red-green) → **quality gate** → **acceptance gate** (the regression test + suite pass via `test-runner`) → PR. The regression test is not optional unless the feasibility gate applies — then a tracked exception, never a silent skip (see § Task type routing below bug-fix row + the `v1rus-qa` skill §4).
-
----
-
-# Task Type Routing
-
-Routing matrix: task type → verification source of truth + testing pyramid target + when to write tests.
-
-## Test feasibility gate
-
-Tests are written when **both** conditions hold:
-1. The coverage approach is clear — there is a natural test boundary for the behavior (pure function, API contract).
-2. The effort is within reasonable budget relative to the task — writing the test does not cost more than the change itself for simple cases, and does not require building test infrastructure from scratch.
-
-When either condition is not met — document the reason in the plan and proceed without tests for that scope. "Not obvious how to test" and "setup cost is prohibitive" are valid; "didn't feel like it" is not.
-
-This gate governs **discretionary** scope — which pyramid levels, internal/non-public behavior. It does **not** override the public-API floor: a modified **public** symbol still must satisfy the `v1rus-qa` skill §1 (exercised by a test, or annotated trivial). When test cost is genuinely prohibitive on a public symbol, route it to a **tracked exception** (the the `v1rus-qa` skill §4 `@Ignore`-with-issue pattern) — the gap stays explicit and tracked, never a silent documented skip.
-
-### Testability assessment & simplifications (at planning time)
-
-Don't only decide *whether* to test — assess how hard verification will be and lower that cost **before** implementation (this is part of the preparation gate — see § Mandatory gates above):
-
-- Surface hard to drive (deep in a flow, needs a real backend, slow to reach) → build a **sample / sandbox app** or harness that exercises the changed behavior in isolation; prototype and debug there first, then port to the real app. Re-debugging only in the real app is the slow path.
-- Lower verification cost by extracting the changed logic to a **unit / integration boundary** (pure function, API contract) rather than driving it through the UI.
-- Temporary simplifications that make a verifiable prototype reachable sooner are valid (see the `v1rus-qa` skill § Disposable verification tests) — but remove or harden them before `/finalize`.
-
-The goal is the cheapest path to a *verifiable* prototype, not to defer testing. Decide the simplifications and what to collect (test baselines, sample data) here, at planning — not mid-implementation.
-
-## Routing matrix
-
-| Task type | Source of truth | Min pyramid | Write tests | Special |
-|---|---|---|---|---|
-| Feature | Spec / test plan / AC list | L1–L2 | After implementation; before if AC are clear (TDD) | — |
-| Bug fix | `swarm-report/<slug>-debug.md` — reproduction steps | L1–L2 | **Before fix** — write a failing test first, then fix | Red-green: test proves bug exists, then proves it's gone |
-| Tech migration | Before-state baseline | L1–L2 | Before migration — establish test coverage of migrated behavior as part of baseline | Capture before-state first |
-| Library version bump | Before-state baseline | L1–L2 | Verify existing tests pass; add where coverage gaps found | Capture before-state if tests absent |
-| Refactoring | Before-state baseline (tests as proxy if they exist) | L1–L2 | Before refactor if coverage gaps exist | Behavior must be 1:1 with before-state |
-| Infrastructure change (network / storage / auth / DI) | Spec / requirements | L1–L2 | After implementation | — |
-| UI / design task | Figma / screenshots | L0–L1 | — | Visual match reviewed **manually** against the mockup |
-| Performance optimization | Benchmark baseline — before/after numbers | L0–L2 where measurable | Capture baseline before; measure delta after | Win must be a measurable delta |
-| Investigation / research | Research output document | L1 only if code produced | N/A when no code changes | No pyramid when no code is written |
-
-**L0 (Build) is the implicit entry gate for every row** — the affected part (relevant app/module, not always the whole repo) must compile before any L1+ level runs. The "Min pyramid" column lists levels *above* L0; it never repeals it. No code change → no L0 (e.g. research). **Whether tests are written at all is set by the complexity band: only from complexity 7** (see the `v1rus-qa` skill §0). Below 7 the row's L2 / "Write tests" cell is dormant — verification is build + static analysis + the quality gate. The "Write tests" column describes the *timing* (TDD / red-green / baseline-first) for when the band does call for tests.
-
-## Before-state baseline
-
-A durable snapshot of the system's current behavior, created **before any changes**, detailed enough to verify the modified system behaves identically.
-
-### What qualifies
-
-1. **Passing tests cover the behavior being changed** → the test suite IS the baseline. No additional capture needed — green before = spec for after.
-2. **No test coverage** → capture a baseline before starting:
-   - API / backend: response shape snapshots for affected endpoints, saved to `swarm-report/<slug>-baseline.md`.
-   - Pure logic: input → output pairs for the behavior being changed.
-   - When capturing a direct baseline isn't practical, prefer the test-coverage shortcut below (write tests first).
-
-**Shortcut:** establishing test coverage of the migrated behavior before the migration satisfies both the baseline requirement and the `/write-tests` step in one move.
-
-**Sufficiency check:** "Could I hand this baseline to someone who has never seen this system and have them verify the migration succeeded?" If yes — the baseline is sufficient.
-
-### What is not a baseline
-
-- "It should be fine" — not a baseline.
-- Code review or static analysis of the change — these check intent, not actual behavior.
-- A passing build — proves compilation, not behavior.
+- **Feature:** preparation (a short plan in the session, or `/feature`, which triages) → implement on
+  a `feature/*` branch → quality → acceptance → push the branch; PR only when asked.
+- **Bug fix:** repro in `.claude/tasks/<slug>/debug.md` → failing test → fix → quality → acceptance
+  (regression test + suite) → push the branch; PR only when asked. The regression test is skipped only through the
+  testability rule, as a tracked exception.

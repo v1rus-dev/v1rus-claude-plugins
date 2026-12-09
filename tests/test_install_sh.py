@@ -51,6 +51,13 @@ class InstallShTest(unittest.TestCase):
         shutil.copy(cls.archive, cls.base / "latest" / "download" / "v1rus-opencode.tar.gz")
         (cls.base / "latest" / "download" / "v1rus-opencode.tar.gz.sha256").write_text(
             "%s  v1rus-opencode.tar.gz\n" % hashlib.sha256(cls.archive.read_bytes()).hexdigest())
+        cls.gl_base = cls.tmp / "gl-base"  # GitLab-like layout: <tag>/downloads, permalink/latest/downloads
+        (cls.gl_base / TAG / "downloads").mkdir(parents=True)
+        (cls.gl_base / "permalink" / "latest" / "downloads").mkdir(parents=True)
+        for f in (cls.archive, cls.sha):
+            shutil.copy(f, cls.gl_base / TAG / "downloads" / f.name)
+        for f in ("v1rus-opencode.tar.gz", "v1rus-opencode.tar.gz.sha256"):
+            shutil.copy(cls.base / "latest" / "download" / f, cls.gl_base / "permalink" / "latest" / "downloads" / f)
 
     @classmethod
     def tearDownClass(cls):
@@ -62,7 +69,8 @@ class InstallShTest(unittest.TestCase):
 
     def run_install(self, *args, base=None, stdin=subprocess.DEVNULL, shell=False, extra_env=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "V1RUS_"))}
-        env.update(HOME=str(self.home), V1RUS_RELEASE_BASE_URL=(base or self.base).as_uri())
+        env.update(HOME=str(self.home), V1RUS_RELEASE_BASE_URL=(base or self.base).as_uri(),
+                   V1RUS_RELEASE_LAYOUT="github")  # explicit: forks may change the default
         env.update(extra_env or {})
         cmd = ["sh", str(INSTALL), "opencode", *args]
         return subprocess.run(cmd, env=env, stdin=stdin, capture_output=True, text=True, cwd=str(self.home))
@@ -88,6 +96,19 @@ class InstallShTest(unittest.TestCase):
         cp = self.run_install()
         self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
         self.assertIn(TAG, self.installed().read_text())
+
+    def test_gitlab_layout_tag_and_latest(self):
+        for args in (("--version", TAG), ()):
+            self.setUp()
+            cp = self.run_install(*args, base=self.gl_base, extra_env={"V1RUS_RELEASE_LAYOUT": "gitlab"})
+            self.assertEqual(cp.returncode, 0, cp.stderr + cp.stdout)
+            self.assertIn(TAG, self.installed().read_text())
+
+    def test_unknown_layout_rejected(self):
+        cp = self.run_install("--version", TAG, extra_env={"V1RUS_RELEASE_LAYOUT": "bitbucket"})
+        self.assertNotEqual(cp.returncode, 0)
+        self.assertIn("V1RUS_RELEASE_LAYOUT", cp.stderr)
+        self.assertFalse(self.installed().exists())
 
     def test_idempotent(self):
         self.assertEqual(self.run_install("--version", TAG).returncode, 0)
@@ -175,7 +196,7 @@ class InstallShTest(unittest.TestCase):
 
     def test_pipe_mode_refuses_conflicts_and_installs_clean(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "V1RUS_"))}
-        env.update(HOME=str(self.home), V1RUS_RELEASE_BASE_URL=self.base.as_uri())
+        env.update(HOME=str(self.home), V1RUS_RELEASE_BASE_URL=self.base.as_uri(), V1RUS_RELEASE_LAYOUT="github")
         self.conflict_setup()
         before = snapshot(self.home)
         cp = subprocess.run("cat '%s' | sh -s opencode --version %s" % (INSTALL, TAG), shell=True, env=env,

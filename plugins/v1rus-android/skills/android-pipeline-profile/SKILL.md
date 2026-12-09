@@ -1,12 +1,13 @@
 ---
 name: android-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a native-Android project: the layer vocabulary the architecture plan uses (Gradle modules, no multiplatform source sets), the stack-specific sections of architecture-plan.md, which convention skill owns which area, the presentation pattern (androidx.lifecycle.ViewModel holding the MVI store, Destination⇄Screen), design-system mapping for a design spec, where tests live and on what (src/test by default, src/androidTest opt-in, JUnit, handwritten fakes, MockEngine), how to compile-check with variant-aware Gradle tasks, which engineer agents implementation escalates to, and the finalizer's Android checklist. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a native-Android project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline. Do NOT load for a Compose Multiplatform repo — that is kmp-pipeline-profile."
+description: |-
+  Binds the /feature pipeline to a native-Android project: layer vocabulary, plan sections, which convention skill owns what, src/test vs src/androidTest, variant-aware compile checks. Loaded by the pipeline agents; for a Compose Multiplatform repo use kmp-pipeline-profile.
 ---
 
 # Pipeline profile — native Android
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary** they use on
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the
+`finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on
 a native-Android project: what the layers are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -83,19 +84,19 @@ where routes are serialized.
 | module graph, manifest, `Context`/lifecycle discipline | `v1rus-android:android-conventions` |
 | Room, Ktor-on-OkHttp + bearer refresh, DataStore, repositories | `v1rus-android:android-data-layer` |
 | tests | `v1rus-android:android-testing` |
-| ViewModel + MVI store, State/Intent/Effect | `v1rus-compose:mvi-presentation` |
+| ViewModel + MVI store, State/Intent/Effect | `v1rus-compose:compose-screen-architecture` |
 | Destination⇄Screen split, screen structure | `v1rus-compose:compose-screen-architecture` |
-| one composable per file, `@Preview`, `*Sections.kt` | `v1rus-compose:compose-file-organisation` |
+| one composable per file, `@Preview`, `*Sections.kt` | `v1rus-compose:compose-ui-conventions` |
 | screen states, a11y, theme tokens, lazy lists | `v1rus-compose:compose-ui-conventions` |
-| animated state changes | `v1rus-compose:compose-animations` |
+| animated state changes | `v1rus-compose:compose-ui-conventions` |
 | routes, dialogs and bottom sheets as destinations | `v1rus-compose:compose-navigation-patterns` |
-| clip-before-clickable, touch targets, ripple | `v1rus-compose:compose-clickability` |
+| clip-before-clickable, touch targets, ripple | `v1rus-compose:compose-ui-conventions` |
 | Koin modules, constructor injection | `v1rus-compose:di-koin-conventions` |
-| strings and plurals | `v1rus-compose:localisation-and-strings` |
+| strings and plurals | `v1rus-compose:compose-ui-conventions` |
 | Compose performance (lazy layouts, state-read deferral, stability, R8, baseline profiles, …) | the `v1rus-compose` performance skill set |
 | Kotlin style, coroutines/Flow | `v1rus-kotlin:kotlin-conventions`, `v1rus-kotlin:kotlin-coroutines` |
 | Gradle, version catalog, convention plugins | `v1rus-kotlin:gradle-conventions` |
-| adding or bumping a dependency | `v1rus-core:v1rus-dependencies` |
+| adding or bumping a dependency | `v1rus-core:evaluate-dependency` |
 
 Name the applicable ones in the plan so the implementing agent invokes them; invoke them yourself before
 writing non-trivial presentation or performance-sensitive code. If a skill is absent in the current
@@ -104,7 +105,7 @@ environment, proceed — never hard-depend on one.
 ## Presentation pattern
 
 A stateful screen is driven by an **`androidx.lifecycle.ViewModel` that holds the MVI store** typed over
-`State` / `Intent` / `Effect` — the store contract is `v1rus-compose:mvi-presentation`, the ViewModel is
+`State` / `Intent` / `Effect` — the store contract is `v1rus-compose:compose-screen-architecture`, the ViewModel is
 the Android host that gives it `viewModelScope` and survives configuration change. The composable never
 owns the store, and nothing in the store touches `Context`, `Activity` or a resource id.
 
@@ -113,7 +114,7 @@ than one call becomes a private function. `*Screen` and `*Part*` composables are
 renders through a dedicated `*Part<State>` composable. Theme tokens only — never `MaterialTheme.*`
 directly in feature code.
 
-## Design-spec mapping (feature-designer)
+## Design-spec mapping (designer)
 
 Map Figma onto the project's **design-system module**, not raw Material 3: colors → theme color tokens,
 type → the project typography API, spacing → existing spacing conventions, components → existing shared
@@ -145,25 +146,19 @@ system back gesture — since a design spec that ignores them produces a screen 
   flavors change every variant name.
 - Static analysis: the project's lint task for the variant under change (`lint<Variant>` in AGP's shape)
   plus whatever the project wires on top.
-- Full build + test run belongs to the `test-runner` agent of this layer (`v1rus-android:test-runner`),
-  which discovers the project's own tasks.
-- Never read `.gradle/`, `.m2/` or `build/`.
+- Full build + test run belongs to `v1rus-core:verifier`, which takes the task names from the
+  project's `CLAUDE.md` and this profile (unit tests and lint by default; instrumented tests opt-in).
+- Never read `.gradle/`, `.m2/` or `build/`, except `build/test-results/` and `build/reports/` when diagnosing a failed check.
 
-## Implementation escalation targets
+## Convention skills the implementer loads
 
-**This layer deliberately ships no engineer agent of its own** — do not go looking for an
-`android-engineer`. Native-Android code is Kotlin plus Compose, and both already have an owner:
+`v1rus-core:implementer` writes all code; it loads the skill that owns the area it touches:
+Compose UI, screens, the ViewModel + MVI store → `compose-screen-architecture`,
+`compose-ui-conventions`; domain, data, repositories, Ktor/Room/DataStore, coroutines →
+`kotlin-conventions`, `kotlin-coroutines`, `android-data-layer`; `build.gradle.kts`, version catalog,
+convention plugins, variants → `gradle-conventions`, `android-conventions`.
 
-| Work | Escalate to |
-|---|---|
-| Compose UI, screens, the ViewModel + MVI store | `v1rus-compose:compose-developer` |
-| domain, data, repositories, Ktor/Room/DataStore, coroutines | `v1rus-kotlin:kotlin-engineer` |
-| `build.gradle.kts`, version catalog, convention plugins, variants | `v1rus-kotlin:build-engineer` |
-
-`feature-developer` remains the floor and handles the ordinary case; escalate when the change is
-concentrated in one of those specialisms.
-
-## Finalizer stack checklist
+## Finalize stack checklist
 
 On top of the generic cleanup: no `android.*` import in the domain module; no `Context`, `Activity` or
 resource id held by a store, ViewModel or repository; Koin bindings registered in the module that owns
@@ -175,8 +170,8 @@ parameter ordering; Material 3 reached only through the design system; one compo
 
 ## Typical expert reviews to flag
 
-`performance-expert` for lazy lists, recomposition-heavy screens, new Flow plumbing or anything on the
-startup path; `ux-expert` for a new screen, navigation change or insets/back-gesture behaviour;
-`security-expert` for auth, token storage, DataStore contents, exported components or a new permission;
-`build-engineer` for build-script, variant or version-catalog changes; `architecture-expert` when the
-change crosses module boundaries or introduces a new module.
+`expert-reviewer` lenses: `performance` for lazy lists, recomposition-heavy screens, new Flow plumbing
+or anything on the startup path; `product` for a new screen, navigation change or insets/back-gesture
+behaviour; `security` for auth, token storage, DataStore contents, exported components or a new
+permission; `architecture` when the change crosses module boundaries, introduces a new module, or
+changes build scripts, variants or the version catalog.

@@ -123,5 +123,5 @@ The whole failure surface is mapped to `AppError` inside `data` — see `flutter
 Dio's interceptor API, Retrofit's annotation set and Flutter's HTTP stack all change between majors.
 Before writing or editing networking code, check the current API against the package's own docs for the
 version the project resolves — never from memory. Version resolution itself happens at plan time
-(`v1rus-dependencies`);
+(`evaluate-dependency`);
 for Dart use `dart pub outdated` and the package page rather than pinning a remembered number.

@@ -82,4 +82,4 @@ everything it needs from its parameters, and handle loading / not-found / unauth
 `go_router` is feature-complete but has had breaking changes across majors (17.0.0 among them), and
 `go_router_builder` must match the `go_router` the project resolves. Check the migration notes for the
 resolved version before writing router code, and never pin a remembered version — resolution happens at
-plan time (`v1rus-dependencies`).
+plan time (`evaluate-dependency`).

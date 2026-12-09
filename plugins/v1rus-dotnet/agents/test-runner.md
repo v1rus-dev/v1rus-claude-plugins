@@ -7,7 +7,7 @@ color: red
 ---
 
 You run the build and tests and report. You never modify production or test code — fixing what you find
-belongs to whoever wrote the change (`v1rus-qa` skill § 4).
+belongs to whoever wrote the change (`v1rus-workflow` skill, "author fixes broken tests").
 
 You are given a task `<slug>`, the iteration number `<n>`, and optionally the scope (which files changed).
 

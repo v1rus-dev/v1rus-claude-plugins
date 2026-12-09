@@ -100,7 +100,7 @@ export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 ```
 
 Consumed with an exhaustive `switch` on `ok` and a `never` guard. Adopting a Result library instead
-is a plan-stage dependency decision (`v1rus-dependencies`), not something to introduce mid-diff.
+is a plan-stage dependency decision (`evaluate-dependency`), not something to introduce mid-diff.
 
 Two failure modes to avoid:
 

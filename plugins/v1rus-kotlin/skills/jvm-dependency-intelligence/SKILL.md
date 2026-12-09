@@ -1,6 +1,7 @@
 ---
 name: jvm-dependency-intelligence
-description: "How to establish ground truth about a JVM/Kotlin dependency instead of guessing: read the real source of the resolved version with ksrc rather than digging through the Gradle cache, resolve the latest stable version and check CVE/GHSA advisories through a Maven dependency-intelligence tool, and diff what actually changed between two versions before an upgrade. Load when you need a library's real API signature, when a version or changelog matters, before bumping a dependency in libs.versions.toml, or when a memorized signature might be stale."
+description: |-
+  Ground truth for a JVM/Kotlin dependency: read the resolved version's real source with ksrc, latest stable version and CVE/GHSA advisories via Maven tooling. Load before coding against a library API or choosing/upgrading a JVM dependency.
 ---
 
 # JVM Dependency Intelligence
@@ -17,8 +18,7 @@ truth** (see the `v1rus-sources` skill): what the code in front of you can actua
 - Run `ksrc --help` for the current syntax rather than guessing flags.
 - Use it for: exact signatures, whether a symbol exists in *this* version, what a class actually does,
   and confirming a remembered API shape.
-- Do **not** substitute a hand-search of `.gradle/` or `.m2/` — reading those directories is forbidden
-  (see `v1rus-code-search`), and the jars there are compiled anyway.
+- Do **not** substitute a hand-search of `.gradle/` or `.m2/` — reading those directories is forbidden, and the jars there are compiled anyway.
 - `ksrc` gives you source, not guidance. For "how is this meant to be used", pair it with the vendor's
   docs — the two channels answer different questions and are used together, not alternately.
 
@@ -42,7 +42,7 @@ repository — reduced confidence must be visible, not silent.
 - Writing code against a library already in the build → `ksrc` (T1) **and** the vendor docs for the
   same version, in parallel.
 - Bumping a version → latest-stable lookup + vulnerability check + a change report between the two
-  versions, surfaced *in the plan* before the build file is edited (`v1rus-dependencies` skill).
+  versions, surfaced *in the plan* before the build file is edited (`evaluate-dependency` skill).
 - Considering a brand-new library → the `evaluate-dependency` skill, which drives this plus a verdict.
 - Crossing a major version, or touching a fast-moving library (Ktor, Room, Compose, AGP, Hilt, Koin,
   kotlinx.*) → the change report is mandatory, not optional.

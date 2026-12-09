@@ -76,4 +76,4 @@ wiped, so the next account does not see the previous one's content.
 Drift, secure storage and preferences all changed APIs across majors (`shared_preferences` now has an
 async/cache-based API alongside the legacy one). Check the resolved version's own documentation before
 writing the code, never a remembered signature; version choice happens at plan time via
-`v1rus-dependencies`.
+`evaluate-dependency`.

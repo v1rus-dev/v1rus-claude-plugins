@@ -90,7 +90,7 @@ class BuildTargetsTest(unittest.TestCase):
             shutil.rmtree(tmp)
 
     def test_opencode_agent_translation(self):
-        text = (self.oc / "agents/code-reviewer.md").read_text(encoding="utf-8")
+        text = (self.oc / "agents/reviewer.md").read_text(encoding="utf-8")
         fm = self.bt.parse_fm(self.bt.split_fm(text)[0])
         self.assertEqual(fm["mode"], "subagent")
         self.assertTrue(fm["description"])
@@ -101,9 +101,17 @@ class BuildTargetsTest(unittest.TestCase):
         self.assertNotIn("  edit: allow", text)
 
     def test_colliding_agents_are_renamed(self):
-        self.assertTrue((self.oc / "agents/test-runner-kmp.md").exists())
+        self.assertTrue((self.oc / "agents/test-runner-flutter.md").exists())
         self.assertFalse((self.oc / "agents/test-runner.md").exists())
-        self.assertTrue((self.cx / "agents/test-runner-kmp.toml").exists())
+        self.assertTrue((self.cx / "agents/test-runner-flutter.toml").exists())
+
+    def test_tree_hash_matches_written_tree_for_file_and_dir_with_same_stem(self):
+        tree = self.bt.Tree()
+        tree.put("refs/x.md", "file")
+        tree.put("refs/x/y.md", "nested")
+        with tempfile.TemporaryDirectory() as tmp:
+            tree.write(pathlib.Path(tmp) / "t")
+            self.assertEqual(self.bt.tree_hash(tree), self.bt.tree_hash(pathlib.Path(tmp) / "t"))
 
     def test_codex_agent_toml(self):
         doc = tomllib.loads((self.cx / "agents/go-engineer.toml").read_text(encoding="utf-8"))

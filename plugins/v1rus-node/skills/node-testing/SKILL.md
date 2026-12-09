@@ -6,7 +6,7 @@ description: "How tests are written and run for a v1rus NestJS service: Vitest a
 # Testing a NestJS Service
 
 **Whether tests are written at all is the complexity band's call**, not this skill's — see
-`v1rus-core:v1rus-qa` (tests from complexity 7 upward; below that verification is build + static
+`v1rus-core:v1rus-workflow` (tests from complexity 7 upward; below that verification is build + static
 analysis + the quality gate). This covers *how* they are written when warranted.
 
 ## Runner
@@ -116,7 +116,7 @@ const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
   is rolled back). Re-running migrations per test is the slow way to the same place.
 - Containers need a container runtime; in CI that is a service or a mounted socket. When it is
   genuinely unavailable, say so and mark the gap explicitly — a repository suite quietly downgraded
-  to mocks tests nothing (`v1rus-core:v1rus-qa` § 4).
+  to mocks tests nothing (`v1rus-core:v1rus-workflow`, "author fixes broken tests").
 - **Every `schemaVersion`-changing migration gets a migration test**: seed the old schema, run the
   migration, assert the data survived and the new constraint holds. This is the one place where "it
   compiles" and "the new tests pass on an empty database" prove nothing.
@@ -136,7 +136,7 @@ const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
 
 Nest's own wiring, the ORM's query builder, `class-validator`'s decorators, and getters. A test that
 would only fail if a framework changed is maintenance with no signal. The public-API coverage floor
-and what counts as trivial are `v1rus-core:v1rus-qa` § 1.
+and what counts as trivial are `v1rus-core:v1rus-workflow`, "public-API coverage".
 
 ## Running
 
@@ -147,4 +147,4 @@ orchestrating session's context. Scope the run to the change (`v1rus-core:check`
 runs the affected suites, a rename or a comment edit needs a type-check only.
 
 Whoever breaks an existing test fixes it in the same change; a `.skip` without a tracked issue is
-forbidden (`v1rus-core:v1rus-qa` § 4).
+forbidden (`v1rus-core:v1rus-workflow`, "author fixes broken tests").

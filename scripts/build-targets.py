@@ -195,7 +195,9 @@ def tree_hash(tree_or_dir):
         items = sorted(tree_or_dir.files.items())
     else:
         base = Path(tree_or_dir)
-        items = [(p.relative_to(base).as_posix(), p.read_bytes()) for p in files_under(base)]
+        # sort by the posix string, as the in-memory branch does: Path ordering compares parts and puts
+        # "x/..." before "x.md", string ordering puts "x.md" first.
+        items = sorted((p.relative_to(base).as_posix(), p.read_bytes()) for p in files_under(base))
     for path, data in items:
         h.update(path.encode() + b"\0" + hashlib.sha256(data).digest())
     return h.hexdigest()
@@ -313,7 +315,7 @@ def build_opencode(plugins, agent_names, root_prefix, refs):
         for f in files_under(pdir / "skills") if (pdir / "skills").is_dir() else []:
             rel = f.relative_to(pdir).as_posix()
             t.copy(f, rel, Rewriter(mapper, name, relative_to=rel, refs=refs))
-        for sub in ("rules", "references"):
+        for sub in ("rules", "references", "scripts"):
             for f in files_under(pdir / sub) if (pdir / sub).is_dir() else []:
                 rel = f.relative_to(pdir).as_posix()
                 dest = "v1rus/%s/%s" % (name, rel)
@@ -386,11 +388,11 @@ def build_codex(plugins, agent_names, root_prefix, refs):
         # Bundle = this plugin + all its dependencies, merged into one flat plugin root.
         for layer in layers:
             ldir = plugins[layer]["dir"]
-            for sub in ("skills", "rules", "references", "commands"):
+            for sub in ("skills", "rules", "references", "commands", "scripts"):
                 for f in files_under(ldir / sub) if (ldir / sub).is_dir() else []:
                     rel = f.relative_to(ldir).as_posix()
                     dest = "%s/%s" % (base, rel)
-                    rewrite = None if sub == "rules" else Rewriter(ident, layer, relative_to=rel, refs=refs, ref_base=base + "/")
+                    rewrite = None if sub in ("rules", "scripts") else Rewriter(ident, layer, relative_to=rel, refs=refs, ref_base=base + "/")
                     try:
                         t.copy(f, dest, rewrite)
                     except BuildError:
@@ -417,11 +419,11 @@ def build_codex(plugins, agent_names, root_prefix, refs):
         }
         t.put("%s/plugin.json" % base, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
         # mirror (per single plugin, no merging) for agents, which Codex does not load from plugins
-        for sub in ("skills", "rules", "references", "commands"):
+        for sub in ("skills", "rules", "references", "commands", "scripts"):
             for f in files_under(p["dir"] / sub) if (p["dir"] / sub).is_dir() else []:
                 rel = f.relative_to(p["dir"]).as_posix()
                 dest = "v1rus/%s/%s" % (name, rel)
-                t.copy(f, dest, None if sub == "rules" else Rewriter(ident, name, relative_to=rel, refs=refs, ref_base="v1rus/%s/" % name))
+                t.copy(f, dest, None if sub in ("rules", "scripts") else Rewriter(ident, name, relative_to=rel, refs=refs, ref_base="v1rus/%s/" % name))
         for f in sorted((p["dir"] / "agents").glob("*.md")) if (p["dir"] / "agents").is_dir() else []:
             fm_text, body = split_fm(f.read_text(encoding="utf-8"))
             if fm_text is None:

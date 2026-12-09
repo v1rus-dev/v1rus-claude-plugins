@@ -26,7 +26,7 @@ TypeScript-level rules belong to `v1rus-typescript`.
 `searchParams` are promises, which caching defaults apply to `fetch` and to route handlers, how
 `unstable_cache` / `use cache` are spelled. Check the behaviour for the Next version the project actually
 resolves before writing a route file; never write from memory and never pin a remembered version
-(`v1rus-core:v1rus-sources`, `v1rus-core:v1rus-dependencies`).
+(`v1rus-core:v1rus-sources`, `v1rus-core:evaluate-dependency`).
 
 ## The server/client boundary
 

@@ -147,7 +147,7 @@ when (intent) {
 
 If the project has a token system (`AppDimens.spacingM`, `AppColors.primary`, `AppTypography.titleMedium`) — never emit raw `dp` literals or hex color values in screen code. Use the tokens.
 
-If the project does not have tokens and uses `MaterialTheme.colorScheme.x` directly — match that. Discovered in Step 1 of compose-developer.
+If the project does not have tokens and uses `MaterialTheme.colorScheme.x` directly — match that. Read it off the project's existing screens.
 
 ## Accessibility — Beyond `contentDescription`
 

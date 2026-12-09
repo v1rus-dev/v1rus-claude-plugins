@@ -1,0 +1,13 @@
+compose-performance
+
+The files under references/ are adapted from compose-performance-skills
+(https://github.com/skydoves/compose-performance-skills),
+Copyright Jaewoong Eum (skydoves), licensed under the Apache License, Version 2.0.
+You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+Changes made for the v1rus-compose plugin: the individual skills were merged into one
+skill with a router (SKILL.md), each former skill became references/<name>.md, cross-links
+were rewritten, frontmatter was removed, and the Compose HotSwan skills and mentions were
+dropped.
+
+Distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.

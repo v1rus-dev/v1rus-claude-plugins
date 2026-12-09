@@ -52,7 +52,7 @@ once the tree exists.
 | 3 | Tighten `tsconfig.json` | `v1rus-typescript:ts-project-config` |
 | 4 | Replace the ESLint config | `v1rus-typescript:ts-lint-and-format` + the React-hooks and import-boundary rules |
 | 5 | Create the `src/` tree | §3 — a folder only where a file already belongs in it |
-| 6 | Add the approved dependencies | §4, through `v1rus-core:v1rus-dependencies` |
+| 6 | Add the approved dependencies | §4, through `v1rus-core:evaluate-dependency` |
 | 7 | Skeleton (§6), then the slice (§7) | plumbing before feature code |
 | 8 | Verify | §9 |
 
@@ -88,7 +88,7 @@ e2e/                    browser specs (created with the first flow)
 
 ## 4. Baseline dependency set, by role
 
-Names only. **Every version is resolved at plan time through the `v1rus-core:v1rus-dependencies`
+Names only. **Every version is resolved at plan time through the `v1rus-core:evaluate-dependency`
 gate** and CVE-checked there — nothing is added from memory, and no version from this document.
 
 | Role | Package(s) | MVP |
@@ -104,7 +104,7 @@ gate** and CVE-checked there — nothing is added from memory, and no version fr
 | Localisation | `next-intl` | mandatory — strings are messages from day one |
 | Accessible primitives | a headless primitive library (dialog, menu, combobox) | with the first such widget — never hand-roll one |
 | Lint + format | `eslint` with the flat config set, `prettier` | mandatory |
-| Unit / component tests | `vitest`, `@testing-library/react`, `@testing-library/user-event`, `jsdom` or the browser runner, `msw` | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-core:v1rus-qa`) |
+| Unit / component tests | `vitest`, `@testing-library/react`, `@testing-library/user-event`, `jsdom` or the browser runner, `msw` | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-core:v1rus-workflow`) |
 | Browser tests | `@playwright/test` | with the first flow |
 | Accessibility assertions | an axe integration for the test runner | with the first component test |
 | Icons | one icon set, imported per icon | with the first icon |
@@ -172,7 +172,7 @@ boundary pattern exists from the first screen, and its filter value lives in the
 (`react-state-management`).
 
 Slice tests — a component test per state and one Playwright flow — are written when the complexity band
-calls for them (`v1rus-core:v1rus-qa`); the state coverage above is required either way.
+calls for them (`v1rus-core:v1rus-workflow`); the state coverage above is required either way.
 
 ## 8. Project `CLAUDE.md` inputs
 
@@ -218,7 +218,7 @@ command — never claiming a visual result it did not see. Full runs belong to `
 | Layout, providers, primitives, the slice's components and routes | `v1rus-react:web-developer` |
 | Verification runs | `v1rus-react:test-runner` |
 | Backend package in the same repo | `v1rus-node`'s engineer; the workspace itself is `v1rus-fullstack` |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 ## 11. Known first-run traps
 

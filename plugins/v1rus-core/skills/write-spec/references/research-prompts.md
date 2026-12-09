@@ -5,16 +5,15 @@ Referenced from: `plugins/developer-workflow/skills/write-spec/SKILL.md` (§Phas
 > they add integration-points and test-infra, plus the spec-only Business Analyst / Critical
 > Evaluation / Dependency Chain tracks). The two files are kept separate **on purpose** — each
 > skill stays self-contained per the toolbox model — so do not collapse them into one shared
-> file. This mirrors the `acceptance` ↔ `multiexpert-review` "same protocol, duplicated with a
-> note" idiom. **Web Research is the exception**: both skills route it through the shared
-> `source-researcher` agent + the `v1rus-sources` skill, so that method is genuinely shared,
+> file. **Web Research is the exception**: both skills route it through the shared
+> `researcher` agent + the `v1rus-sources` skill, so that method is genuinely shared,
 > not duplicated. (Note: the spec-only **Dependency Chain** track maps infrastructure
 > prerequisites — APIs, permissions, console setup — and is *not* the research skill's
-> version/CVE "Dependencies" track; it stays on general-purpose.)
+> version/CVE "Dependencies" track; it runs on `researcher` with its own prompt below.)
 
 # Research-Agent Prompt Templates
 
-## Codebase Expert (Explore subagent) — always include
+## Codebase Expert (`v1rus-core:explorer`) — always include
 
 ```
 Investigate the codebase for everything related to: {feature goal}
@@ -35,13 +34,14 @@ Report: overview paragraph, then findings grouped by category with file paths an
 class/function names.
 ```
 
-## Architecture Expert (architecture-expert agent)
+## Architecture (`v1rus-core:expert-reviewer`, `lens: architecture`)
 
 Include when: feature adds a new module, changes dependency direction, introduces new
 abstractions, or crosses more than one architectural layer.
 
 ```
-Evaluate the architectural implications of: {feature goal}
+lens: architecture
+Artifact: feature idea (no plan yet) — evaluate the architectural implications of: {feature goal}
 
 Analyze:
 1. Which modules and layers would be affected?
@@ -55,12 +55,12 @@ Analyze:
 Read the relevant module structure and build files before making judgments.
 ```
 
-## Web Research — via the `source-researcher` agent
+## Web Research — via the `v1rus-core:researcher` agent
 
 Include when: feature involves external protocols, non-trivial algorithms, third-party
 integration, or unfamiliar domain.
 
-Run on the **`source-researcher`** agent (`focus: web`) — it discovers the tools/MCP actually
+Run on the **`researcher`** agent (`focus: web`) — it discovers the tools/MCP actually
 reachable at runtime and queries every relevant channel, per the single method in
 the `v1rus-sources` skill § *Tool discovery & multi-channel use* (inherited by the agent, not
 restated here). Model/effort pinned in the agent (`sonnet` / `medium`). It gathers and reports
@@ -78,12 +78,13 @@ query all relevant → cross-check by tier → report without synthesizing. Resp
 language as the feature description.
 ```
 
-## Business Analyst (business-analyst agent)
+## Product (`v1rus-core:expert-reviewer`, `lens: product`)
 
 Include when: feature has user-facing impact, unclear scope, or comes from a vague idea.
 
 ```
-Analyze the scope and requirements of: {feature goal}
+lens: product
+Artifact: feature idea — analyze the scope and requirements of: {feature goal}
 
 Assess:
 1. Is the scope well-defined? What's ambiguous?
@@ -96,31 +97,22 @@ Assess:
 Be concrete — list specific scenarios, not abstract concerns.
 ```
 
-## Critical Evaluation (general-purpose subagent)
+## Critical Evaluation (`v1rus-core:challenger`, `mode: critic`)
 
 Include when: the user proposed a specific technical approach, OR the codebase has
 established patterns in this area that may be outdated or problematic.
 
 ```
-Critically evaluate the approach for: {feature goal}
+mode: critic
+Goal: {feature goal}
 User's proposed approach (if any): {what the user suggested}
-
-Investigate:
-1. Existing patterns in the codebase for this concern — are they good practice or
-   legacy/problematic? If problematic, explain why and what would be better.
-2. Is the user's proposed approach optimal? What are its trade-offs?
-3. What would a modern/industry-recommended approach look like?
-4. Prepare 3 concrete approach options for the user to choose from:
-   - **Radical**: most complete, modern, future-proof — higher upfront cost
-   - **Classic**: follows existing project patterns — familiar but may carry baggage
-   - **Conservative**: minimal change, quickest to ship — simplest but most limited
-5. For each option: trade-offs, estimated complexity, recommended when.
-
-Do NOT recommend blindly following project patterns if they are outdated or problematic.
-Flag bad patterns explicitly — the user should know before committing to them.
+Area of the codebase: {modules / paths from the codebase track, if already known}
 ```
 
-## Dependency Chain (general-purpose subagent)
+The agent owns the method (pattern audit, three options Radical / Classic / Conservative, a
+recommendation); the prompt only supplies the inputs.
+
+## Dependency Chain (`v1rus-core:researcher`)
 
 Include when: feature integrates with external services, requires OS-level capabilities,
 touches infrastructure, or the user's request implies a setup phase.

@@ -79,7 +79,7 @@ abstract class OrderApi {
 - `baseUrl` is configured on the `Dio` instance, **not** repeated in `@RestApi(...)` per client
   (`flutter-networking`).
 - Verify the annotation set against the resolved version's own documentation before writing a client;
-  version choice happens at plan time (`v1rus-dependencies`).
+  version choice happens at plan time (`evaluate-dependency`).
 
 ## Hard rules
 

@@ -1,43 +1,18 @@
-# Research Consortium — Expert Prompt Templates
+# Research Consortium — launch prompts
 
-Phase 2 launches each expert in one parallel message. Each agent runs independently — never share one agent's findings with another. Two **codebase-bound** tracks (Codebase, Architecture) use the verbatim prompts below on Explore / architecture-expert; the three **external** tracks (Web, Docs, Dependencies) run on the `source-researcher` agent (see *External tracks* below).
+Phase 2 launches every selected track in one parallel message. Tracks never see each other's
+findings. Every prompt carries: *"Respond in the same language as the research topic description."*
 
-> **Intentional overlap with the `write-spec` skill.** The Codebase / Architecture prompts
-> here overlap with `../../write-spec/references/research-prompts.md`, where they appear as an
-> enriched superset. The two files are kept separate **on purpose** so each skill stays
-> self-contained — do not merge them into a shared file. (Both skills route external-source
-> gathering through the same `source-researcher` agent + the `v1rus-sources` skill, so that
-> method *is* shared — only the codebase prompts are intentionally duplicated.)
+> Intentional overlap with `../../write-spec/references/research-prompts.md`, which holds an
+> enriched superset of the Codebase / Architecture prompts. Kept separate so each skill stays
+> self-contained. External-source method is shared via the `researcher` agent and the
+> `v1rus-sources` skill (§ *Tool discovery & multi-channel use*), not restated here.
 
-All prompts must include this line: *"Respond in the same language as the research topic description."*
+## External tracks — `v1rus-core:researcher`
 
----
-
-## Tool discovery & multi-channel use — single source
-
-The method for discovering reachable tools/MCP, querying **all** relevant channels of a class,
-and cross-checking by trust tier is **not duplicated here**. It lives in one place:
-the `v1rus-sources` skill § *Tool discovery & multi-channel use* (+ § *Verify library API
-before code* for stack composition, § *Trust assessment* for tiers). That rule is unconditional
-and is inherited by every subagent, so the `source-researcher` agent and the Explore /
-architecture tracks all apply the same discipline without restating it.
-
-The three **external** tracks (Web / Docs / Dependencies) do not get a hardcoded tool in their
-prompt — they run on the **`source-researcher`** agent, which does its own runtime discovery.
-The two **codebase-bound** tracks keep their own prompts (Explore and architecture-expert have
-different jobs and toolchains).
-
----
-
-## External tracks — launch via the `source-researcher` agent
-
-Web, Docs, and Dependencies are three **independent** instances of `source-researcher`, each
-with a different `focus` (independence per instance preserves the synthesis-bias invariant —
-do not collapse them into one call). The agent already knows its method and report structure;
-the launch prompt only supplies focus + topic + constraints. Model/effort are pinned in the
-agent definition (`sonnet` / `medium`) — do not override unless the topic clearly needs more.
-
-Launch each selected external track with `agentType: source-researcher` and this prompt:
+Web, Docs and Dependencies are three **independent** `researcher` calls, one `focus` each (never
+merge them into one call: independence is the synthesis-bias guard). Model and effort are pinned in
+the agent.
 
 ```
 focus: {web | library-docs | dependency-intelligence}
@@ -49,22 +24,13 @@ Investigate only your focus class for this topic, per your standing instructions
 without synthesizing). Respond in the same language as the topic description.
 ```
 
-Track → focus mapping:
-
 | Track | `focus` | Covers |
 |---|---|---|
-| Web | `web` | industry practice, trade-offs, pitfalls, real-world examples, ≤12-mo developments, consensus |
-| Docs | `library-docs` | API reference, guides, changelogs, migration/compat, version-specific behavior |
-| Dependencies | `dependency-intelligence` | current vs latest versions, CVEs, KMP/AGP compat, health, breaking changes, alternatives |
+| Web | `web` | industry practice, trade-offs, pitfalls, real-world examples, last-12-month developments |
+| Docs | `library-docs` | API reference, guides, changelogs, migration/compat, version-specific behaviour |
+| Dependencies | `dependency-intelligence` | current vs latest versions, CVEs, platform compat, health, alternatives |
 
-The detailed per-class angles that used to live here now live in the agent's system prompt
-(`agents/source-researcher.md`) and in the `v1rus-sources` skill — single source, no restating.
-
----
-
-## Codebase Expert (Explore subagent)
-
-Use a structured code-index tool when available (resolves classes, usages, dependencies, API by symbol). Fall back to `Grep` + `Read` if no index — same report structure either way.
+## Codebase — `v1rus-core:explorer`
 
 ```
 Investigate the codebase for everything related to: {topic}
@@ -76,19 +42,16 @@ Find and report:
 4. Module boundaries and layers that would be affected
 5. Any existing TODO/FIXME comments related to this topic
 
-Use a code-index tool for symbol resolution when one is available; fall back to
-Grep + Read otherwise. Check build files, configuration, and test code too.
-
+Check build files, configuration and test code too.
 Respond in the same language as the research topic description. Structure: overview,
-then findings grouped by category.
+then findings grouped by category, with path:line evidence.
 ```
 
----
-
-## Architecture Expert (architecture-expert agent)
+## Architecture — `v1rus-core:expert-reviewer`, lens `architecture`
 
 ```
-Evaluate the architectural implications of: {topic}
+lens: architecture
+Artifact: research topic (no plan yet) — evaluate the architectural implications of: {topic}
 
 Analyze:
 1. Which modules and layers would be affected?

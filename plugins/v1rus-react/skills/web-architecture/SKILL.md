@@ -102,7 +102,7 @@ Practical consequences:
 5. Routes under `app/` with `loading` and `error` beside the page, and `not-found` for a fetched detail
    (`web-routing`).
 6. Message keys added to **every** locale in the same change (`web-localisation`).
-7. Tests when the complexity band calls for them (`v1rus-core:v1rus-qa`, `web-testing`).
+7. Tests when the complexity band calls for them (`v1rus-core:v1rus-workflow`, `web-testing`).
 
 ## Where this layer stops
 

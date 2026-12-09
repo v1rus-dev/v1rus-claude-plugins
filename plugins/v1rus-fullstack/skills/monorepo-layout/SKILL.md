@@ -120,7 +120,7 @@ TypeScript, the linter, the formatter, the test runner and the package manager e
 the workspace, referenced by every package rather than versioned per package. Two TypeScript
 versions in one repo produce errors that reproduce in one package and not the other, and a review
 cannot see it. The runtime version (Node) and the package-manager version are pinned in the repo so
-CI and every laptop agree; which versions those are is resolved through the `v1rus-dependencies`
+CI and every laptop agree; which versions those are is resolved through the `evaluate-dependency`
 gate, never copied from a template.
 
 The language-level configuration of those tools — what the compiler flags should be, how strict the

@@ -19,23 +19,19 @@ Compose-for-Web surface.
 
 | Skill | Covers |
 |---|---|
-| `compose-ui-conventions` | The pre-review checklist: screen states, back navigation in every state, touch targets, `contentDescription`, theme tokens only, no raw enum in UI, list keys, `@Immutable` |
-| `compose-screen-architecture` | The reference screen: Destination ⇄ Screen ⇄ Part split, state hoisting, sections, previews (+ five reference documents) |
-| `compose-file-organisation` | One composable per file with a preview; the `ModelUi` exception |
-| `mvi-presentation` | Store-style ViewModel over State/Intent/Effect, single `ModelUi` file |
+| `compose-ui-conventions` | The pre-review checklist: screen states, back navigation in every state, accessibility, theme tokens only, one composable per file, animated state changes, clip-before-clickable and interaction sources, string resources and locales |
+| `compose-screen-architecture` | The reference screen: Destination ⇄ Screen ⇄ Part split, the MVI store with State/Intent/Effect in one `ModelUi` file, sections, previews (+ five reference documents) |
 | `compose-navigation-patterns` | Typed routes, serializer registration, feature isolation, dialogs and bottom sheets as destinations, result passing |
-| `compose-animations` | Every state-driven change is animated; API mapping, `transitionSpec` recipes, `contentKey`, the text-field-in-`AnimatedContent` trap |
-| `compose-clickability` | Clip before clickable, ripple containment, touch-target sizing, interaction sources, accessibility roles |
 | `di-koin-conventions` | Initialisation, where a binding goes, constructor injection, `getAll` + `bind` |
-| `localisation-and-strings` | Resources for everything user-visible including fallbacks; server text verbatim; closed sets mapped to localised labels; locales kept in sync |
 
 ### Compose performance and stability
 
-Twenty-six deep-dive skills: stability inference and strong skipping, recomposition tracing and
-debugging, lazy-layout optimisation and prefetch, deferred state reads, effect usage, modifier-chain
-ordering, `Modifier.Node` migration, subcomposition pitfalls, `derivedStateOf`, flow collection,
-baseline profiles, R8 configuration, release-mode measurement, hot reload, and CI stability
-enforcement. `auditing-compose-performance` is the entry point that sequences the rest.
+One skill, `compose-performance`: a router plus one reference per topic — stability inference and
+strong skipping, recomposition tracing and debugging, lazy-layout optimisation and prefetch, deferred
+state reads, effect usage, modifier-chain ordering, `Modifier.Node` migration, subcomposition
+pitfalls, `derivedStateOf`, flow collection, baseline profiles, R8 configuration, release-mode
+measurement, and CI stability enforcement. Adapted from `skydoves/compose-performance-skills`
+(Apache-2.0); see the skill's `NOTICE`.
 
 These are shared deliberately. R8, Baseline Profiles, Macrobenchmark and Layout Inspector all act on
 an Android application — and a Compose Multiplatform project ships one too, so none of them is
@@ -48,9 +44,8 @@ Delivered by `hooks/path-rules.py`.
 
 ### Agents
 
-| Agent | Role |
-|---|---|
-| `compose-developer` | Writes Compose UI and the MVI presentation layer — screens, composables, previews, theme usage, navigation, animation, the store ViewModel. Not the logic layer, which is `v1rus-kotlin:kotlin-engineer`. |
+This layer ships no agents: Compose code is written by the main session or `v1rus-core:implementer`,
+which load the skills above.
 
 `references/compose-rules.md` is the deep material that agent reads, addressed as
 `${CLAUDE_PLUGIN_ROOT}/references/compose-rules.md`. Its multiplatform-only addendum is the Compose

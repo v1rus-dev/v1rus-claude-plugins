@@ -1,12 +1,13 @@
 ---
 name: android-testing
-description: "How tests are written and run in a native-Android v1rus project: src/test is the default home (JVM unit tests, no device), src/androidTest is instrumented and opt-in because it needs a device or emulator, JUnit is the framework and the project's own build files decide which generation, handwritten fakes instead of a mocking library, Ktor MockEngine for API tests, an in-memory Room database for DAO tests, Robolectric only where a JVM test genuinely needs the framework, Compose UI tests through createComposeRule / createAndroidComposeRule, one test class per production class, and variant-aware Gradle task names read from the project. Load when writing, fixing or running tests in an Android app project, when deciding between src/test and src/androidTest, or when tempted to add a mocking library. Not for Compose Multiplatform — that is kmp-testing."
+description: |-
+  Tests in a native-Android project: src/test by default, src/androidTest opt-in, JUnit with handwritten fakes, MockEngine, Robolectric and Compose test rules, how to run them. Load when writing, running or reviewing Android tests.
 ---
 
 # Android Testing
 
 **Whether tests are written at all is decided by the task's complexity band, not here** — see the
-`v1rus-qa` skill (tests from complexity 7 upward; below that, verification is build + static analysis
+`v1rus-workflow` skill (tests from complexity 7 upward; below that, verification is build + static analysis
 + the quality gate). This skill covers *how* they are written once they are warranted.
 
 ## Where a test lives
@@ -33,7 +34,7 @@ Consequences to hold on to:
 - **Which JUnit generation is the project's decision, not this skill's.** Read the module's build files
   and the version catalog and use what is already wired; a project that runs on JUnit 4 stays on JUnit 4.
   Never add a second test framework, a runner, or a Gradle plugin to a module to bring in the generation
-  you personally prefer — that is a dependency change and goes through the `v1rus-dependencies` gate.
+  you personally prefer — that is a dependency change and goes through the `evaluate-dependency` gate.
 - **One test class per production class**, named `<ProductionClass>Test`, in the mirrored package.
 
 ## No mocking libraries — handwritten fakes
@@ -85,7 +86,7 @@ wired.
 **When a Compose UI test is worth it** — narrowly:
 
 - A screen's state machine is not reachable from a unit test because the logic lives in the composable.
-  Usually the right fix is to move that logic into the MVI store (`v1rus-compose:mvi-presentation`) and
+  Usually the right fix is to move that logic into the MVI store (`v1rus-compose:compose-screen-architecture`) and
   test it on the JVM.
 - A component with real interaction semantics — a custom control, a gesture, a selection/focus rule —
   where the assertion *is* the semantics tree.
@@ -111,7 +112,7 @@ from this paragraph.
 
 Scope the run to the change (`check` skill): a logic change runs the affected module's unit tests, while
 an annotation-only or pure-move change needs a compile, not a suite. Long runs are dispatched to
-`v1rus-android:test-runner` so a multi-minute Gradle build does not consume the orchestrating session's
+`v1rus-core:verifier` so a multi-minute Gradle build does not consume the orchestrating session's
 context.
 
 ## Out of scope
@@ -127,4 +128,4 @@ context.
 ## Non-negotiable
 
 Whoever breaks an existing test fixes it in the same change. `@Ignore` without a tracked-issue link in
-the annotation is forbidden, and a red suite is never merged — see the `v1rus-qa` skill § 4.
+the annotation is forbidden, and a red suite is never merged — see the `v1rus-workflow` skill § 4.

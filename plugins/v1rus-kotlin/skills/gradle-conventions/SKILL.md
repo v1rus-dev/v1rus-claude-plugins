@@ -1,6 +1,7 @@
 ---
 name: gradle-conventions
-description: "v1rus Gradle build-script conventions: pick the narrowest dependency configuration (implementation by default, api only when a dependency's types appear in this module's public surface, compileOnly/runtimeOnly for plugin-classpath and host-provided cases), how to decide api vs implementation and why the cost of getting it wrong is asymmetric, new coordinates go into the version catalog rather than a module build script, and repeated configuration belongs in convention plugins. Load when editing build.gradle.kts, settings.gradle.kts, libs.versions.toml, a convention plugin, or when adding a dependency to a module."
+description: |-
+  v1rus Gradle conventions: implementation vs api, version catalogs, convention plugins, build-logic pitfalls (lazy tasks, configuration cache, KSP over kapt). Load when reviewing or planning build scripts outside an edit (the rule is injected on edit).
 ---
 
 # Gradle Conventions
@@ -16,12 +17,11 @@ every consumer that relied on the leak; widening the other way is trivial. When 
 
 Two things to check before you edit:
 
-- **Adding a new dependency is a plan-stage decision, not an implementation detail** — the identity,
-  latest-stable version, vulnerability scan and API study must already be approved. See the
-  `v1rus-dependencies` skill; if the library has not been vetted, use `evaluate-dependency` first.
+- **Adding a new dependency is a plan-stage decision, not an implementation detail** — the gate's
+  outputs (identity, latest-stable version, vulnerability scan, API study) must already exist. See the
+  `evaluate-dependency` skill; if the library has not been vetted, use `evaluate-dependency` first.
 - **A convention plugin or an upstream module may already provide it transitively.** Check before
   adding a coordinate to a leaf module.
 
 For reading a dependency's real source instead of guessing its API, use `ksrc` (`ksrc --help`) rather
-than digging through the Gradle cache — reading `.gradle/` and `.m2/` is forbidden (see the
-`v1rus-code-search` skill).
+than digging through the Gradle cache — reading `.gradle/` and `.m2/` is forbidden.

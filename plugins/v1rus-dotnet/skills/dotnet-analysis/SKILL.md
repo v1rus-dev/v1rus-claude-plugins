@@ -70,7 +70,7 @@ A project file then references the package **without a version**:
 - One version per package for the whole solution. Without this, two projects drift onto two versions of
   the same package, the build picks one, and the mismatch surfaces at runtime as a missing method.
 - A version in a `.csproj` alongside central management is an error by design — that is the point.
-- **Every version here is resolved and CVE-checked at plan time through the `v1rus-dependencies` gate.**
+- **Every version here is resolved and CVE-checked at plan time through the `evaluate-dependency` gate.**
   Nothing is added from memory, and a bump is a decision with a changelog behind it, not a tidy-up.
 - Transitive pinning turns a vulnerable transitive dependency into something you can fix in one place.
 

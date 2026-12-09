@@ -1,6 +1,7 @@
 ---
 name: write-tests
-description: "Write retroactive tests for existing code — classes, modules, or directories lacking coverage — and write a focused regression test for a specific bug fix. Discovers test infrastructure, plans test cases, delegates generation to platform engineer agents (kotlin-engineer, swift-engineer), verifies tests pass. Use when: \"write tests for\", \"add tests to\", \"test this class\", \"increase coverage\", \"add unit tests\", \"this code has no tests\", \"cover with tests\", \"retroactive tests\", \"add regression test for this fix\", \"write a test that catches this bug\", \"regression test after fixing\", \"test to verify the fix\". Do NOT use when: user wants a test plan document (use generate-test-plan), or tests are part of a new feature (engineer agent handles inline). Running tests on a live app and exploratory QA are out of scope; device/UI tests are not written."
+description: |-
+  Writes tests for existing code that lacks coverage, or a focused regression test for a bug fix: discovers the test infrastructure, plans cases, delegates to implementer, verifies they pass. Use for "write tests for", "increase coverage", "add a regression test". Not for test-plan documents.
 ---
 
 # Write Tests
@@ -10,11 +11,11 @@ discovers what needs testing, understands the project's test infrastructure, pla
 delegates code generation to the appropriate agent, verifies the tests, and reports results.
 
 **Key principle:** this skill is an orchestrator. It never writes test code directly — it
-delegates to a platform engineer agent: `kotlin-engineer` for Kotlin/Android logic targets,
-or `swift-engineer` for Swift/iOS logic targets. UI targets (Compose / SwiftUI) are out of
+delegates to the `v1rus-core:test-writer` agent, which loads the stack's convention skills
+(Kotlin or Swift). UI targets (Compose / SwiftUI) are out of
 scope — no device/UI tests. The skill's job is discovery, planning, delegation, and verification.
 
-**Author-fixes-broken-tests rule** — see the `v1rus-qa` skill § 4. Skipping or `@Ignore`-ing without a tracked follow-up issue is not allowed.
+**Author-fixes-broken-tests rule** — see the `v1rus-workflow` skill, *author fixes broken tests*. Skipping or `@Ignore`-ing without a tracked follow-up issue is not allowed.
 
 **Disambiguation:**
 - *Intentional behaviour change* — your new test asserts a different (intentional) outcome from a pre-existing test → update the older test in the same run, with a one-line comment explaining the new contract.
@@ -29,11 +30,11 @@ scope — no device/UI tests. The skill's job is discovery, planning, delegation
 
 Target may be a file path, class/type name, module or directory, or a vague reference ("the auth module"). Resolve vague references via a code-index tool when available; fall back to `Grep` / `Glob` + `Read`. If still ambiguous, ask **one clarifying question** before proceeding.
 
-**Regression Mode:** the caller may pass a `regression-scenario` — root cause, reproduction steps, expected vs actual behaviour (typically from `swarm-report/<slug>-debug.md`). When present, the skill skips the broad coverage sweep (1.4), uses the scenario as the sole test case (3.1), and skips prioritization (3.2). Output is one focused test that fails on the original buggy code and passes with the fix.
+**Regression Mode:** the caller may pass a `regression-scenario` — root cause, reproduction steps, expected vs actual behaviour (typically from `.claude/tasks/<slug>/debug.md`). When present, the skill skips the broad coverage sweep (1.4), uses the scenario as the sole test case (3.1), and skips prioritization (3.2). Output is one focused test that fails on the original buggy code and passes with the fix.
 
 ### 1.1.1 Generate slug
 
-Short kebab-case slug from the target name (e.g. `user-repository`, `auth-module`). Used in `swarm-report/<slug>-test-findings.md`.
+Short kebab-case slug from the target name (e.g. `user-repository`, `auth-module`). Used in `.claude/tasks/<slug>/test-findings.md`.
 
 ### 1.2 Read target code
 
@@ -47,7 +48,7 @@ Check standard test locations — Kotlin: `src/test/`, `src/androidTest/`, `src/
 
 **Skip in Regression Mode.** Compare the public API surface against existing test coverage: no references → fully untested; partial references missing edge cases → partially tested; comprehensive coverage → skip.
 
-Public-API coverage gate — see the `v1rus-qa` skill § 1.
+Public-API coverage gate — see the `v1rus-workflow` skill, *public-API coverage*.
 
 ### 1.5 Check for existing test plan
 
@@ -57,7 +58,7 @@ Look for a test plan in `docs/testplans/` covering the target. If found, read it
 
 ## Phase 2: Discover Test Infrastructure
 
-Testing infra detection — see the `v1rus-qa` skill § 5 for project-marker files. Inspect 3-5 existing test files plus the relevant build configuration to discover the framework, assertion library, mocking / test-double approach, async-testing helpers, and naming / file-placement conventions. Compile results into a structured **Test Infrastructure Summary** that the Phase 4 engineer agent consumes verbatim.
+Testing infra detection — see the `v1rus-workflow` skill, *test infrastructure*, for project-marker files. Inspect 3-5 existing test files plus the relevant build configuration to discover the framework, assertion library, mocking / test-double approach, async-testing helpers, and naming / file-placement conventions. Compile results into a structured **Test Infrastructure Summary** that the Phase 4 `test-writer` consumes verbatim.
 
 The goal is simple: generated tests must look hand-written. Never introduce a new framework or style that isn't already present in the project.
 
@@ -71,9 +72,9 @@ Other ecosystems (Java-only, JS/TS, Rust, etc.) are out of scope for `write-test
 
 #### Escalation rules
 
-- **More than one framework in existing tests** → engineer picks by majority of files in the affected module; if the split is even, asks one clarifying question before generating.
+- **More than one framework in existing tests** → `test-writer` picks by majority of files in the affected module; if the split is even, asks one clarifying question before generating.
 - **Detected framework is unavailable in the toolchain** (e.g. `swift-testing` on toolchain < 5.9) → fall back to the older platform default; record the fallback in the Test Infrastructure Summary and in a header comment of the generated test.
-- **Required framework dependency is missing entirely** → engineer stops and asks the user before adding the dependency. `write-tests` does not auto-add dependencies.
+- **Required framework dependency is missing entirely** → `test-writer` stops and asks the user before adding the dependency. `write-tests` does not auto-add dependencies.
 
 ---
 
@@ -102,7 +103,7 @@ For each untested or partially tested class/function, determine:
 
 **Skip this phase in Regression Mode** — a regression scenario is always a single focused test case; no prioritization is needed.
 
-Test priority — see the `v1rus-qa` skill § 2. If the target is large (more than 5 classes to test), present the list with a one-line note on each (complexity, risk surface) and ask the user which to prioritize; recommend starting with the highest-complexity / highest-risk subset. If the target is small (5 or fewer classes), proceed without asking.
+Test priority — see the `v1rus-workflow` skill, *test priority framework*. If the target is large (more than 5 classes to test), present the list with a one-line note on each (complexity, risk surface) and ask the user which to prioritize; recommend starting with the highest-complexity / highest-risk subset. If the target is small (5 or fewer classes), proceed without asking.
 
 ### 3.3 Lightweight plan
 
@@ -119,18 +120,19 @@ Create an internal (not saved to file) plan listing:
 Delegate test code generation to the appropriate agent. The skill provides all context;
 the agent writes the code.
 
-### 4.1 Select agent
+### 4.1 Select skills
 
-| Target code type | Agent |
+The agent is always `v1rus-core:test-writer` (it never changes production code). Name the
+convention skills it must load, by target language:
+
+| Target code type | Skills to load |
 |-----------------|-------|
-| Kotlin business logic, data layer, domain, ViewModel | `kotlin-engineer` |
-| Swift business logic, data layer, services, models, repositories | `swift-engineer` |
+| Kotlin business logic, data layer, domain, ViewModel | `v1rus-kotlin:kotlin-conventions`, `v1rus-kotlin:kotlin-coroutines`, plus the stack's testing skill (`v1rus-kmp:kmp-testing` or `v1rus-android:android-testing`) |
+| Swift business logic, data layer, services, models, repositories | `v1rus-kmp:swift-conventions` |
 
-Route by language: Kotlin/Android logic targets go to `kotlin-engineer`; Swift/iOS/macOS
-logic targets go to `swift-engineer`. **UI targets (Compose / SwiftUI) are out of scope** —
-no device/UI tests are written; note them and skip. If the required platform plugin is not
-installed, the Agent call will fail with a clear message — report it and ask the user to
-install the matching platform plugin.
+**UI targets (Compose / SwiftUI) are out of scope** — no device/UI tests are written; note them
+and skip. If a named skill is not installed, say so and continue with the project's own tests as
+the style reference.
 
 ### 4.2 Agent prompt
 
@@ -138,8 +140,8 @@ Every delegation prompt must include: target code paths, the Phase 2 Test Infras
 Summary, the Phase 3 test cases, a style-reference test file, and the Phase 1.5 test plan
 if one exists.
 
-See [`references/agent-prompts.md`](references/agent-prompts.md) for the full prompt templates for `kotlin-engineer`
-and `swift-engineer`. Fill in the `{…}` placeholders and keep the section headings intact.
+See [`references/agent-prompts.md`](references/agent-prompts.md) for the prompt template and the
+per-language requirements. Fill in the `{…}` placeholders and keep the section headings intact.
 
 ---
 
@@ -184,7 +186,7 @@ Steps:
    ```bash
    git reset --hard HEAD
    ```
-   Record the verification in the write-tests receipt (`swarm-report/<slug>-write-tests.md`,
+   Record the verification in the write-tests receipt (`.claude/tasks/<slug>/write-tests.md`,
    append one line):
    `Regression contract: VERIFIED — test RED on revert of fix commits (<hash-1>…<hash-N>), GREEN with fix.`
    Proceed to Phase 5.1 (full test suite).
@@ -223,7 +225,7 @@ If tests fail, classify each failure:
 
 | Failure type | Action |
 |-------------|--------|
-| **Test bug** — incorrect assertion, wrong setup, missing mock | Fix via the same engineer agent that wrote the test (max 3 attempts) |
+| **Test bug** — incorrect assertion, wrong setup, missing mock | Fix via `test-writer` (max 3 attempts) |
 | **Production bug** — test correctly exposes a real bug in the target code | Do NOT fix. Record as a finding. |
 
 **How to distinguish:**
@@ -237,8 +239,7 @@ If tests fail, classify each failure:
 ### 5.3 Fix cycle
 
 For test bugs:
-1. Delegate the fix to the engineer agent that wrote the test (`kotlin-engineer` /
-   `swift-engineer`) with the failure output and the test file path
+1. Delegate the fix to `test-writer` with the failure output and the test file path
 2. Re-run the tests
 3. Repeat up to 3 times total
 
@@ -272,7 +273,7 @@ Present a concise report covering:
 - **6.1 Files created** — list of new test files with their paths and per-file test counts.
 - **6.2 Coverage summary** — what is now tested that wasn't before; for partial coverage, list what was skipped and why.
 - **6.3 Test results** — pass/fail counts; for failures after 3 fix attempts, name each failing test with a one-line reason.
-- **6.4 Findings (production bugs)** — list real bugs the tests exposed (do NOT fix). Save to `swarm-report/<slug>-test-findings.md` only when production bugs are discovered. Schema:
+- **6.4 Findings (production bugs)** — list real bugs the tests exposed (do NOT fix). Save to `.claude/tasks/<slug>/test-findings.md` only when production bugs are discovered. Schema:
 
 ```markdown
 # Test Findings: {target description}
@@ -307,7 +308,7 @@ The diagnosis must answer three questions concisely:
 3. **What would make it testable** — what change to the code or test setup would
    allow a reliable regression test in the future
 
-Save to `swarm-report/<slug>-regression-coverage.md`:
+Save to `.claude/tasks/<slug>/regression-coverage.md`:
 
 ```markdown
 # Regression Coverage Diagnosis: {bug slug}
@@ -333,5 +334,5 @@ Reference this file in the PR body.
 
 - **Test plans are optional input** — this skill consumes test plans from
   `generate-test-plan` when they exist, but works independently without one.
-- **No swarm-report artifact for tests** — the test files themselves are the artifact.
-  Only create `swarm-report/<slug>-test-findings.md` if production bugs are found.
+- **No task-folder artifact for tests** — the test files themselves are the artifact.
+  Only create `.claude/tasks/<slug>/test-findings.md` if production bugs are found.

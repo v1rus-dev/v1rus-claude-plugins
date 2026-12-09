@@ -12,7 +12,7 @@ when they are retired.
 | Artifact | Path | Lifetime |
 |----------|------|----------|
 | Spec | `docs/specs/YYYY-MM-DD-<slug>.md` | Permanent — version controlled |
-| State file | `./swarm-report/spec-<slug>-state.md` | Temporary — delete after save |
+| State file | `.claude/tasks/<slug>/spec-state.md` | Temporary — delete after save |
 
 ---
 
@@ -21,14 +21,13 @@ when they are retired.
 - **Spec filename**: `YYYY-MM-DD-<slug>.md` at the project root under
   `docs/specs/`. The date prefix is the day the spec was created (not merged,
   not approved). The `<slug>` is the same kebab-case slug generated in Phase 0.
-- **State filename**: `spec-<slug>-state.md` under `./swarm-report/`. The
-  state file is operational — it tracks round numbers, research progress, and
-  open gaps. It is not committed; `swarm-report/` must be in the project's
-  `.gitignore`.
+- **State filename**: `.claude/tasks/<slug>/spec-state.md`. The state file is
+  operational — it tracks round numbers, research progress, and open gaps — and
+  is deleted once the spec is saved; never commit it.
 
 Example: feature goal *"push notifications"* on 2026-04-20 →
 - `docs/specs/2026-04-20-push-notifications.md`
-- `./swarm-report/spec-push-notifications-state.md`
+- `.claude/tasks/push-notifications/spec-state.md`
 
 ---
 
@@ -53,8 +52,8 @@ of the caller — it is no longer needed once the spec is saved.
 ```
 Spec saved: docs/specs/{filename}
 
-This document is self-sufficient for implementation. When you're ready,
-plan mode (or any structured implementation pass) can pick it up.
+This document is self-sufficient for implementation. Next: `/feature` or
+`write-plan` with --from-spec docs/specs/{filename}.
 ```
 
 Do not auto-invoke any other skill. The spec is the deliverable. The user

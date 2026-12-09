@@ -1,6 +1,7 @@
 ---
 name: kmp-conventions
-description: "Kotlin Multiplatform structure conventions for v1rus projects: what belongs in commonMain versus a platform source set, the expect/actual discipline (narrow interfaces for platform capabilities, business logic never duplicated per platform), preferring kotlinx.* over JVM-only libraries, module-graph rules (feature modules must not depend on each other, contracts in core/domain, presentation-only feature modules), convention plugins over re-declared plugin stacks, the iOS framework boundary, the multiplatform-only Compose rules (UI logic in commonMain, the shifting compose-resources API, verifying a dependency publishes KMP artifacts, platform-specific UI), and how to verify version alignment for Compose Multiplatform artifacts. Load when adding a KMP module, writing expect/actual, deciding where code belongs across source sets, writing shared Compose UI in commonMain, or reviewing a KMP module graph."
+description: |-
+  Kotlin Multiplatform structure: commonMain vs platform source sets, narrow expect/actual, module graph, the iOS framework boundary, CMP version alignment. Load when adding modules or source-set code in a KMP project, or reviewing its structure.
 ---
 
 # KMP Conventions

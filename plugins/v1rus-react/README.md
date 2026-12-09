@@ -26,7 +26,7 @@ corporate baseline with it.
 | Verification | typecheck → lint → tests → production build; the build is a gate, not an afterthought |
 
 **No versions are pinned anywhere in this plugin.** Package names only; the version is resolved at plan
-time through the `v1rus-core:v1rus-dependencies` gate (`npm view` / the registry for npm packages).
+time through the `v1rus-core:evaluate-dependency` gate (`npm view` / the registry for npm packages).
 
 ## Contents
 

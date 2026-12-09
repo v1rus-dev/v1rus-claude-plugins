@@ -1,12 +1,12 @@
 ---
 name: flutter-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a Flutter/Dart project: the layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the presentation pattern (Bloc for screens, Cubit for components, effects on a separate stream), design-system mapping via ThemeExtension tokens for a design spec, where tests live and on what (test/ mirroring lib/, bloc_test, mocktail, handwritten fakes), which codegen must run, how to analyse and compile-check, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a Flutter project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a Flutter/Dart project: the layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the presentation pattern (Bloc for screens, Cubit for components, effects on a separate stream), design-system mapping via ThemeExtension tokens for a design spec, where tests live and on what (test/ mirroring lib/, bloc_test, mocktail, handwritten fakes), which codegen must run, how to analyse and compile-check, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a Flutter project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
 ---
 
 # Pipeline profile — Flutter / Dart
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary** they use on
+The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
+`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on
 a Flutter project: what the layers are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -94,7 +94,7 @@ loading / content / empty / error. One-shot side effects go on a **separate effe
 stored in state. A Bloc never holds a `BuildContext` and never imports a widget. Screens consume the
 Bloc: dispatch events, render state, perform effects.
 
-## Design-spec mapping (feature-designer)
+## Design-spec mapping (designer)
 
 Map Figma onto the project's **`design_system`**, not raw Material widgets: colours and typography →
 `ThemeExtension` tokens (never `Colors.*`, never a raw `Color(0x…)`), spacing → existing spacing
@@ -132,7 +132,7 @@ Available on this stack, per the pipeline's executor-escalation rule: `flutter-u
 screens, design system, routes, widget tests) and `flutter-engineer` (domain, data, networking,
 persistence, DI, and the Bloc's state/event/effect definitions and handlers). The split is: anything
 that builds a widget tree → `flutter-ui-developer`; the Bloc itself and everything below it →
-`flutter-engineer`. `feature-developer` remains the floor.
+`flutter-engineer`. `v1rus-core:implementer` remains the floor.
 
 ## Finalizer stack checklist
 
@@ -144,7 +144,7 @@ generated files regenerated and never hand-edited; no `BuildContext` reaching a 
 
 ## Typical expert reviews to flag
 
-`ux-expert` for a new screen or navigation change; `security-expert` for auth, token storage or
-anything touching `flutter_secure_storage`; `performance-expert` for long lists, heavy rebuilds or new
-stream plumbing; `architecture-expert` when the change crosses layer boundaries or adds a new
+Lenses for `v1rus-core:expert-reviewer`: `product` for a new screen or navigation change; `security` for auth, token storage or
+anything touching `flutter_secure_storage`; `performance` for long lists, heavy rebuilds or new
+stream plumbing; `architecture` when the change crosses layer boundaries or adds a new
 `import_lint` rule.

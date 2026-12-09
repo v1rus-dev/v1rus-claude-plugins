@@ -8,7 +8,7 @@ installing this one pulls in all three.
 ```
 
 Everything Compose — UI conventions, MVI, navigation, Koin, localisation, the performance and
-stability set, the `compose-developer` agent — lives in `v1rus-compose` and applies here unchanged.
+stability set — lives in `v1rus-compose` and applies here unchanged.
 This layer carries only what is genuinely multiplatform.
 
 ## What it contains
@@ -28,18 +28,17 @@ This layer carries only what is genuinely multiplatform.
 `rules/commonmain.md` fires on any `commonMain` / `commonTest` edit. Delivered by
 `hooks/path-rules.py`.
 
-### Agents
+### Swift side
 
-| Agent | Role |
+| Skill | Covers |
 |---|---|
-| `swift-engineer` | Swift logic for the iOS side: services, models, platform code, Swift concurrency, unit tests. Not SwiftUI. |
-| `swiftui-developer` | SwiftUI views, navigation, animation, accessibility. |
-| `test-runner` | Discovers the project's build/test tasks, runs them against the desktop/JVM target, reports PASS/FAIL. Never edits code. |
+| `swift-conventions` | Non-UI Swift on the iOS side: SKIE interop, layers and error mapping, actors and `@MainActor`, Swift Testing |
+| `swiftui-conventions` | SwiftUI screens: `@Observable` state ownership, navigation, identity, previews, design tokens, accessibility |
 
-Compose UI on a KMP project is written by `v1rus-compose:compose-developer`; the logic side by
-`v1rus-kotlin:kotlin-engineer`.
+This layer ships no agents: code is written by the main session or `v1rus-core:implementer`, builds and
+tests run in `v1rus-core:verifier`.
 
-`references/` holds the deep material the Swift agents read: `swift-concurrency.md`,
+`references/` holds the deep material those two skills point to: `swift-concurrency.md`,
 `swift-testing.md`, `swiftui-state.md`, `swiftui-patterns.md`, `swiftui-performance.md`,
 `swiftui-design-system.md`, addressed as `${CLAUDE_PLUGIN_ROOT}/references/…`.
 

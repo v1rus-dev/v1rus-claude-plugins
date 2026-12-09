@@ -8,25 +8,25 @@
     {
       "name": "v1rus-core",
       "source": "./plugins/v1rus-core",
-      "description": "Corporate baseline: communication style, non-negotiable engineering rules, quality/acceptance gates, testing strategy, source-trust tiers, review agents and planning skills. Stack-agnostic — every v1rus project starts here.",
+      "description": "Corporate baseline: communication style, non-negotiable engineering rules, quality/acceptance gates, testing strategy, source-trust tiers, a stage-based worker set (explorer, planner, implementer, test-writer, verifier, reviewer, expert-reviewer, challenger, researcher, designer, jira-fetcher) and planning skills. Stack-agnostic — every v1rus project starts here.",
       "category": "conventions"
     },
     {
       "name": "v1rus-kotlin",
       "source": "./plugins/v1rus-kotlin",
-      "description": "Kotlin, JVM and Gradle conventions plus the kotlin-engineer, build-engineer and performance-expert agents. Pulls in v1rus-core.",
+      "description": "Kotlin, JVM and Gradle conventions: path-scoped style, coroutine and Gradle rules, Ktor bearer auth, JVM dependency vetting. Pulls in v1rus-core.",
       "category": "language"
     },
     {
       "name": "v1rus-compose",
       "source": "./plugins/v1rus-compose",
-      "description": "Compose application layer shared by Compose Multiplatform and native Android: the Destination-Screen split and MVI store, screen-state and accessibility checklist, typed routes with dialogs and bottom sheets as destinations, Koin modules, localisation, and the full Compose performance and stability skill set. Pulls in v1rus-kotlin and v1rus-core.",
+      "description": "Compose application layer shared by Compose Multiplatform and native Android: the Destination-Screen split and MVI store, screen-state and accessibility checklist, typed routes with dialogs and bottom sheets as destinations, Koin modules, localisation, and the compose-performance skill. Pulls in v1rus-kotlin and v1rus-core.",
       "category": "platform"
     },
     {
       "name": "v1rus-kmp",
       "source": "./plugins/v1rus-kmp",
-      "description": "Kotlin Multiplatform layer on top of v1rus-compose: commonMain constraints and expect/actual discipline, the KMP module graph, the KMP data layer (Room builder and Ktor client as expect/actual per platform), commonTest conventions, the KMP pipeline profile, and the iOS/Swift agents. Pulls in v1rus-compose, v1rus-kotlin and v1rus-core.",
+      "description": "Kotlin Multiplatform layer on top of v1rus-compose: commonMain constraints and expect/actual discipline, the KMP module graph, the KMP data layer (Room builder and Ktor client as expect/actual per platform), commonTest conventions, the KMP pipeline profile, and Swift/SwiftUI conventions for the iOS side. Pulls in v1rus-compose, v1rus-kotlin and v1rus-core.",
       "category": "platform"
     },
     {

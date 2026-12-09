@@ -1,6 +1,7 @@
 ---
 name: kmp-mvp-blueprint
-description: "The /mvp-init MVP blueprint for a Kotlin Multiplatform / Compose Multiplatform project: which brief answers select the KMP stack, how an empty KMP project is brought into existence and how the Gradle wrapper is obtained, the MVP-sized module graph and when each deferred module appears, the baseline dependency set by role, build configuration, the app skeleton (entry point per target, Koin start order, theme seed, nav display, Ktor client, Room, compose-resources), the first working vertical slice with its loading/empty/error states, the facts the generated project CLAUDE.md must record, the verification commands, the escalation agents and the traps that break a fresh KMP project. Load when creating a new KMP or CMP project, laying out the module graph for a fresh KMP app, scaffolding commonMain/androidMain/iosMain, or building the first vertical slice of a new app. Do NOT load to add a feature to an existing KMP project — that is kmp-pipeline-profile."
+description: |-
+  The /mvp-init blueprint for a Kotlin/Compose Multiplatform app: which briefs pick KMP, project creation, MVP module graph, baseline dependencies, first vertical slice, facts for the generated CLAUDE.md. Loaded by /mvp-init.
 ---
 
 # MVP blueprint — KMP + Compose Multiplatform
@@ -9,8 +10,8 @@ The stack-shaped half of `/mvp-init` for Kotlin Multiplatform: the command owns 
 file owns what a KMP project *is* on day one. **`kmp-pipeline-profile` is the sibling for an
 existing project** — read it for anything that outlives the scaffold. Conventions are not duplicated
 here either: this blueprint names the artifacts to create; `kmp-conventions`, `kmp-data-layer`,
-`kmp-testing` and the `v1rus-compose` skills (`mvi-presentation`, `compose-screen-architecture`,
-`compose-navigation-patterns`, `di-koin-conventions`, `localisation-and-strings`) say how each one
+`kmp-testing` and the `v1rus-compose` skills (`compose-screen-architecture`,
+`compose-navigation-patterns`, `di-koin-conventions`, `compose-ui-conventions`) say how each one
 is written.
 
 ## 1. Stack identity
@@ -27,7 +28,7 @@ boundary) and removes Compose from `iosMain`.
 
 Anti-signals — send the brief elsewhere: Android only → `v1rus-android:android-mvp-blueprint`;
 widest reach with one small team, or a Dart-shaped team → `v1rus-flutter`; iOS only → scaffold
-natively with `swift-engineer` / `swiftui-developer`; web or backend → no blueprint, say so per the
+natively, following `swift-conventions` / `swiftui-conventions`; web or backend → no blueprint, say so per the
 fallback rule in `/mvp-init`.
 
 ## 2. Bootstrap route
@@ -100,7 +101,7 @@ depends on nothing; `composeApp` is the only module that sees them all.
 ## 4. Baseline dependency set, by role
 
 Names only. **Every version — library and Gradle plugin alike — is resolved at plan time through the
-`v1rus-dependencies` gate** (identity, latest stable, vulnerability scan, current-API study) and
+`evaluate-dependency` gate** (identity, latest stable, vulnerability scan, current-API study) and
 lands in `gradle/libs.versions.toml`. A version copied from memory or a document is a defect.
 
 **Mandatory for the MVP** — *build plugins:* Kotlin Multiplatform, Android Gradle Plugin, Compose
@@ -212,15 +213,15 @@ from Xcode. Only the desktop run needs no device; Android and iOS go to the deve
 mobile-automation MCP is bound. On a non-macOS host the iOS rows are recorded as *not verified
 here*, never as passed.
 
-## 10. Escalation targets
+## 10. Who does what
 
-Build configuration — wrapper, settings, version catalog, convention plugins, module scripts →
-`v1rus-kotlin:build-engineer`. Logic — domain, data, Ktor, Room, mappers, Koin bindings,
-`expect`/`actual` → `v1rus-kotlin:kotlin-engineer`. UI — theme, design system, nav display,
-screens, the store view model → `v1rus-compose:compose-developer`. iOS entry point, Swift glue and
-a native SwiftUI shell → `v1rus-kmp:swift-engineer` and `v1rus-kmp:swiftui-developer`. Build and
-test runs → `v1rus-kmp:test-runner`. `feature-developer` is the floor when a layer is not
-installed; agents touching the same files run sequentially.
+Code is written by the main session or `v1rus-core:implementer`, loading the skill that owns the
+area. Build configuration — wrapper, settings, version catalog, convention plugins, module scripts →
+`gradle-conventions`. Logic — domain, data, Ktor, Room, mappers, Koin bindings, `expect`/`actual` →
+`kotlin-conventions`, `kmp-conventions`, `kmp-data-layer`. UI — theme, design system, nav display,
+screens, the store view model → `compose-screen-architecture`, `compose-ui-conventions`. iOS entry
+point, Swift glue and a native SwiftUI shell → `swift-conventions`, `swiftui-conventions`. Build and
+test runs → agent `v1rus-core:verifier`. Work touching the same files runs sequentially.
 
 ## 11. Known first-run traps
 

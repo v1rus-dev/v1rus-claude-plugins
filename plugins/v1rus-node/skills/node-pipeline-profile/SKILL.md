@@ -1,12 +1,12 @@
 ---
 name: node-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a NestJS / Node backend project: the module and layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md and the self-questions the plan must answer, which convention skill owns which area, the presentation pattern (controller over application service over domain port, DTOs in and explicit response DTOs out), how an API contract stands in for a design spec, where tests live and on what (colocated spec files, e2e with supertest, Testcontainers Postgres), how to type-check, lint, migrate and verify, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a Node backend project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a NestJS / Node backend project: the module and layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md and the self-questions the plan must answer, which convention skill owns which area, the presentation pattern (controller over application service over domain port, DTOs in and explicit response DTOs out), how an API contract stands in for a design spec, where tests live and on what (colocated spec files, e2e with supertest, Testcontainers Postgres), how to type-check, lint, migrate and verify, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a Node backend project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
 ---
 
 # Pipeline profile — NestJS / Node backend
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary** they use
+The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
+`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use
 on a Node backend: what the layers are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -114,7 +114,7 @@ controller → application service → domain port, with the controller owning o
   `application/problem+json` body with a machine-readable `code` and the correlation id.
 - Business rules live in the application service or the domain entity, never in the controller.
 
-## Design-spec mapping (feature-designer)
+## Design-spec mapping (designer)
 
 A backend feature usually has no visual design, so the designer phase is normally **skipped** — the
 orchestrator records why. When it does run, what it produces is an **API contract**, not a screen
@@ -140,7 +140,7 @@ them with `ast-index` rather than assuming.
   requires a migration test.
 - Determinism: inject the clock and id generator; never `sleep` to wait for async work.
 - Detail: `node-testing`. Whether tests are written at all is the complexity band's call
-  (`v1rus-core:v1rus-qa`).
+  (`v1rus-core:v1rus-workflow`).
 
 ## Verification
 
@@ -165,7 +165,7 @@ Commands come from the project's `CLAUDE.md` and `package.json`; the usual shape
 |---|---|
 | Modules, controllers, services, repositories, Prisma schema and migrations, config, jobs, tests | `v1rus-node:node-engineer` |
 | Verification runs | `v1rus-node:test-runner` |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 There is no separate UI agent on this layer; a change that also touches a web frontend is two
 agents and two plans — `v1rus-react` owns the client, and the seam between them belongs to
@@ -184,9 +184,9 @@ edited after being applied; new environment variables present in the env schema 
 
 ## Typical expert reviews to flag
 
-`security-expert` for auth, tokens, permissions, anything touching secrets, a new public endpoint or
-a change to what an error response reveals; `performance-expert` for a new query on a large table, a
+Lenses for `v1rus-core:expert-reviewer`: `security` for auth, tokens, permissions, anything touching secrets, a new public endpoint or
+a change to what an error response reveals; `performance` for a new query on a large table, a
 loop of awaits, a transaction that grew, new queue plumbing or anything on a hot path;
-`architecture-expert` when the change crosses module boundaries, adds a `forwardRef`, or introduces a
-new cross-feature dependency; `business-analyst` when a status code or an error contract changes in
+`architecture` when the change crosses module boundaries, adds a `forwardRef`, or introduces a
+new cross-feature dependency; `product` when a status code or an error contract changes in
 a way existing clients can see.

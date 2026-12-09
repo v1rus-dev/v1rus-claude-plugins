@@ -1,12 +1,12 @@
 ---
 name: web-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a React / Next.js App Router web project: the folder vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md and the self-questions it must answer, which convention skill owns which area, the presentation pattern (server components by default with the client boundary at the leaves, server state in the query library, URL state), design-spec mapping onto the token layer and components/ui, where tests live and on what (Vitest plus Testing Library, MSW, Playwright), how to typecheck build and verify, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a Next.js web project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a React / Next.js App Router web project: the folder vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md and the self-questions it must answer, which convention skill owns which area, the presentation pattern (server components by default with the client boundary at the leaves, server state in the query library, URL state), design-spec mapping onto the token layer and components/ui, where tests live and on what (Vitest plus Testing Library, MSW, Playwright), how to typecheck build and verify, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a Next.js web project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
 ---
 
 # Pipeline profile — React / Next.js (App Router)
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary** they use on a
+The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
+`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a
 Next.js web project.
 
 Two boundaries that matter:
@@ -96,12 +96,12 @@ TanStack Query and is never copied into `useState`. **URL state** (filters, sort
 detail) lives in `searchParams`. **Client state** is local, or in a Zustand store when genuinely shared;
 context is dependency injection. **Form state** belongs to react-hook-form with a zod resolver.
 
-## Design-spec mapping (feature-designer)
+## Design-spec mapping (designer)
 
 Map the design onto the project's **token layer and `components/ui`**, not onto raw values: colours,
 spacing, radii, typography and durations → existing tokens (never a hex, never an arbitrary pixel
 value); components → existing primitives first, a new primitive in `components/ui` only when genuinely
-missing. Discover what exists with `v1rus-core:v1rus-code-search` before proposing anything new. The
+missing. Discover what exists with `ast-index` before proposing anything new. The
 spec must name every screen state, the focus behaviour for dialogs and navigation, and both themes.
 
 ## Tests
@@ -138,7 +138,7 @@ Commands come from the project's `package.json` and `CLAUDE.md`. Full runs belon
 | Pages, components, styling, routing, forms, client logic, tests for them | `v1rus-react:web-developer` |
 | Verification runs | `v1rus-react:test-runner` |
 | Backend / NestJS side of the same task | `v1rus-node`'s engineer, when installed |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 ## Finalizer stack checklist
 
@@ -151,7 +151,7 @@ in feature code; no leftover `console.log` (`v1rus-core:v1rus-logging`); typeche
 
 ## Typical expert reviews to flag
 
-`ux-expert` for a new screen, a dialog, or a navigation change; `security-expert` for auth, session
-handling, a new route handler or server action, or anything reading env; `performance-expert` for a
-large list, a new heavy dependency, or a change to the client boundary; `architecture-expert` when
+Lenses for `v1rus-core:expert-reviewer`: `product` for a new screen, a dialog, or a navigation change; `security` for auth, session
+handling, a new route handler or server action, or anything reading env; `performance` for a
+large list, a new heavy dependency, or a change to the client boundary; `architecture` when
 the change crosses a feature boundary or introduces a new shared module.

@@ -73,6 +73,73 @@ def description_empty(fm):
     return val.strip("\"' ") == "" and not cont
 
 
+def description_text(fm):
+    """The description as one line of text (quotes and block-scalar indicator stripped)."""
+    found, val, cont = fm_scalar(fm, "description")
+    if not found:
+        return ""
+    if re.match(r"^[|>][+-]?$", val):
+        val = ""
+    return " ".join([val.strip("\"'")] + [c.strip() for c in cont]).strip()
+
+
+# Descriptions of every skill, agent and command load into every session: keep them to a line or two.
+DESC_BUDGET = 300
+
+# Components removed from the marketplace. A reference to any of them is an error: a model told to call
+# a skill/agent/command that no longer exists fails at run time. Add a name here when you remove it.
+RETIRED = {
+    # 2026-12: stage-based worker set replaced the phase agents
+    "feature-architect", "test-planner", "feature-designer", "feature-finalizer", "feature-reporter",
+    "dependency-evaluator", "architecture-expert", "security-expert", "ux-expert", "business-analyst",
+    "performance-expert", "feature-developer", "source-researcher", "kotlin-engineer", "build-engineer",
+    "compose-developer", "swift-engineer", "swiftui-developer", "feature-lite", "feature-jira",
+    "v1rus-code-search",
+    # 2026-12: Compose performance skills folded into compose-performance; HotSwan dropped
+    "setting-up-compose-hotswan", "iterating-with-ai-and-mcp", "preserving-state-across-reloads",
+    "understanding-hot-reload-limits",
+    # 2026-12: policy and convention skills merged
+    "v1rus-qa", "v1rus-dependencies", "mvi-presentation", "compose-file-organisation",
+    "compose-animations", "compose-clickability", "localisation-and-strings", "android-api-verification",
+    # 2026-12: no user-chosen modes; one task folder; dead references
+    "--lite", "--quiet", "--no-questions", "--interactive", "--quick",
+    "swarm-report", "/acceptance", "create-pr", "qa-and-testing", "task-types",
+}
+
+
+def check_description_budget(path, fm):
+    n = len(description_text(fm))
+    if n > DESC_BUDGET:
+        warn("%s: description is %d chars (budget %d; it loads into every session)" % (path.relative_to(ROOT), n, DESC_BUDGET))
+
+
+def check_retired(plugins):
+    if not RETIRED:
+        return
+    rx = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(map(re.escape, RETIRED), key=len, reverse=True)))
+    for n in plugins:
+        for f in sorted((PLUGINS / n).rglob("*")):
+            if not f.is_file() or f.suffix not in {".md", ".json", ".py"}:
+                continue
+            for ln, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                for m in rx.finditer(line):
+                    err("%s:%d: reference to removed component `%s`" % (f.relative_to(ROOT), ln, m.group(1)))
+
+
+def check_path_rules_copies(plugins):
+    """Every plugin ships its own hooks/path-rules.py; all copies must equal v1rus-core's."""
+    ref = PLUGINS / "v1rus-core" / "hooks" / "path-rules.py"
+    if not ref.is_file():
+        return
+    want = ref.read_bytes()
+    for n in plugins:
+        f = PLUGINS / n / "hooks" / "path-rules.py"
+        if not f.is_file():
+            err("plugins/%s/hooks/path-rules.py: missing (every plugin ships a copy)" % n)
+        elif f.read_bytes() != want:
+            err("plugins/%s/hooks/path-rules.py: differs from v1rus-core's copy (copy it to all plugins)" % n)
+
+
 def check_marketplace():
     mp = load_json(ROOT / ".claude-plugin/marketplace.json", "marketplace.json")
     if mp is None:
@@ -135,6 +202,8 @@ def check_plugin(pdir, listed):
             err("%s: description missing" % sk.relative_to(ROOT))
         elif description_empty(fm):
             err("%s: description is empty" % sk.relative_to(ROOT))
+        else:
+            check_description_budget(sk, fm)
 
     # agents
     for ag in sorted((pdir / "agents").rglob("*.md")):
@@ -148,6 +217,8 @@ def check_plugin(pdir, listed):
                 err("%s: %s missing" % (rel, key))
         if description_empty(fm):
             err("%s: description is empty" % rel)
+        else:
+            check_description_budget(ag, fm)
         found, val, cont = fm_scalar(fm, "description")
         if found and cont and not re.match(r"^[|>][+-]?$", val):
             err("%s: multi-line description must use a block scalar (|-), not a plain/quoted scalar" % rel)
@@ -158,6 +229,12 @@ def check_plugin(pdir, listed):
         for bad in ("permissionMode", "hooks", "mcpServers", "initialPrompt"):
             if fm_scalar(fm, bad)[0]:
                 warn("%s: frontmatter field %s is ignored in plugin agents" % (rel, bad))
+
+    # commands
+    for cm in sorted((pdir / "commands").glob("*.md")):
+        fm = frontmatter(cm.read_text(encoding="utf-8"))
+        if fm is not None:
+            check_description_budget(cm, fm)
 
     # rules / charter
     for rl in sorted((pdir / "rules").glob("*.md")):
@@ -328,6 +405,8 @@ def main():
                 plugins[pdir.name] = pj
     check_cycles(plugins)
     check_agent_refs(plugins)
+    check_path_rules_copies(plugins)
+    check_retired(plugins)
     if a.staged:
         check_bumps("HEAD", True)
     elif a.base:

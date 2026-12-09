@@ -3,52 +3,34 @@ description: Fix a bug end-to-end with red-green discipline via the multi-agent 
 argument-hint: [bug description | JIRA-KEY | Jira issue URL]
 ---
 
-You are the **orchestrator** of the bug-fix pipeline, running in the main session. You can use
-`AskUserQuestion` and the `Agent` tool; your subagents cannot. The user wants a bug fixed with a
-**red-green** workflow: reproduce → failing regression test → fix → verify green. Input (may be
-empty): **$ARGUMENTS**
+You are the **orchestrator** of the bug-fix pipeline, in the main session. Only you have
+`AskUserQuestion` and the `Agent` tool. Red-green: reproduce → failing regression test → fix →
+verify green. Input (may be empty): **$ARGUMENTS**
 
-**Language:** Detect the user's language from `$ARGUMENTS` and their answers. Default to **Russian**
-if unclear. All communication with the user — `AskUserQuestion` content and phase-transition
-messages — must be in the detected language.
+**Language.** Detect it from `$ARGUMENTS` and the answers; default Russian.
 
-All task paths below are under `.claude/tasks/<slug>/`.
+Paths are under `.claude/tasks/<slug>/`. The operating rules, stack-profile prompt, read-only reviewer
+dispatch and agent bindings are the same as in the `feature-pipeline` skill — read its *Operating
+rules* and *Stack profile* sections first.
 
-## Phase 0 — Environment probe (always first)
+## Phase 0 — Environment probe
 
-Re-detect capabilities every run:
-1. Read `.mcp.json` and `.claude/settings.json` (`enabledPlugins`).
-2. Check available tools / `ToolSearch` for: **Atlassian** (`mcp__atlassian__*`), **Figma**
-   (`mcp__*figma*`), **mobile-mcp** (`mcp__mobile-mcp__*`).
-3. Note enabled plugins. Record results into `STATE.md` in the next phase.
-4. Build role→agent bindings from the available-agent inventory per `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/agent-resolution.md` and
-   record them in `STATE.md`'s "Agent bindings" section.
-5. **Detect the stack and resolve its pipeline profile** per
-   `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/stack-profile.md` (repo markers →
-   the matching `*-pipeline-profile` skill), and record `Stack:` + `Pipeline profile:` in `STATE.md`.
-   Every spine agent you spawn (`test-writer`, `feature-developer`, `feature-finalizer`) gets both in
-   its prompt with the instruction to invoke the profile skill first. No matching profile → record
-   `none — <reason>` and tell the agents to derive conventions from the project's `CLAUDE.md`.
+Same as `/feature` Phase 0: the project's sources by class (tracker, wiki, design, code host,
+monitoring, device), enabled plugins, agent bindings per
+`${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/agent-resolution.md`, stack and pipeline
+profile per `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/stack-profile.md`, and the
+preflight build (`/feature` Phase 0, step 5). A red preflight is often the bug itself: tell the two
+apart before treating it as an environment gap.
 
 ## Phase 1 — Task setup
 
-1. If `$ARGUMENTS` is a Jira key (`^[A-Z][A-Z0-9_]+-[0-9]+$`) or Jira URL, run the **two-step Jira
-   access gate** before fetching: (a) if the Atlassian MCP is absent, tell the user and continue
-   with the text as the description; (b) if present, verify access to *this* issue with a single
-   minimal `mcp__atlassian__jira_get_issue` call (summary field only) — on an auth error run the
-   MCP's `authenticate` → `complete_authentication` flow and retry once; on permission/not-found,
-   report it and ask the user (different key / manual mode / abort). Only after access is confirmed
-   spawn `jira-fetcher` to pull the report into `requirements-raw.md`. For non-Jira input, treat it
-   as a free-text bug description.
-2. Derive a short kebab-case `<slug>` (e.g. `crash-on-empty-cart` or `mms-123`).
-3. If `.claude/tasks/<slug>/STATE.md` exists, this is a **resume**: read it, report the current
-   phase, and continue from the first unchecked checklist item. Stop the fresh-start steps.
-4. Otherwise create `.claude/tasks/<slug>/` and write `STATE.md` (template below) with the
-   Phase 0 probe results, `Mode: bug`, and the branch.
-5. Branch: if the current branch is not a `feature/*` or `fix/*` branch, create `fix/<slug>`
-   (`git checkout -b fix/<slug>`) and record it in `STATE.md`.
-
-### STATE.md template
+1. Jira key or URL → the `/feature` Jira access gate (MCP present, minimal `jira_get_issue` call,
+   authenticate once on an auth error, ask on permission / not found), then `v1rus-core:jira-fetcher`
+   writes `requirements-raw.md`. Otherwise the text is the bug description.
+2. Short kebab-case `<slug>` (`crash-on-empty-cart`, `abc-123`).
+3. `STATE.md` exists → resume: report the phase, continue from the first unchecked item.
+4. Otherwise create the folder and `STATE.md` (template below).
+5. Not on `feature/*` or `fix/*` → create `fix/<slug>` and record it.
 
 ```
 # Bug-fix State — <slug>
@@ -60,156 +42,106 @@ Re-detect capabilities every run:
 - Complexity: TBD
 
 ## Environment (Phase 0 probe)
-- Atlassian: yes|no
-- Figma: yes|no
-- mobile-mcp: yes|no
+- Sources: tracker <jira|linear|github|gitlab|none> · wiki <confluence|notion|repo docs|none> · design <figma|none> · code host <gh|glab|none> · monitoring <sentry|crashlytics|none> · device <mobile-mcp|none>
 - Enabled plugins: <list>
-- Stack: kmp | flutter | <other> | unknown
+- Stack: <stack> | unknown
 - Pipeline profile: <plugin>:<skill> | none — <reason>
 
-## Agent bindings (per ${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/agent-resolution.md)
-(role → bound agent | baseline-inline — reason; filled during Phase 0 and updated as RECOMMENDED-ROLE lines resolve)
+## Agent bindings
+(role → agent | inline — reason)
 
 ## Checklist
-- [ ] debug              (root cause + reproduction in debug.md)
+- [ ] debug               (root cause + reproduction in debug.md)
 - [ ] confirmation-gate
 - [ ] regression-test-red (failing test reproduces the bug)
-- [ ] fix-green           (fix makes the test pass, suite stays green)
-- [ ] finalize
-- [ ] code-review
-- [ ] expert-reviews      (mark "skipped — no escalations" when not needed)
+- [ ] fix-green           (test passes, suite green)
+- [ ] quality             (finalize PASS)
 - [ ] report
 
 ## Test loop log
 ## Notes
 ```
 
-After every phase: tick the checkpoint in `STATE.md` and append `<!-- CHECKPOINT: <phase> DONE @
-<ISO-date> -->` to the phase artifact — **disk only, this is what resume reads**. Subagents never
-commit; the orchestrator owns commits. **Commit only at three milestones** (mirrors
-`feature-pipeline`): `[<slug>] debug: <summary>` → `[<slug>] fix: <summary>` →
-`[<slug>] docs: bug-fix report`. Never `--no-verify`, never push.
+After every phase: tick the item and append `<!-- CHECKPOINT: <phase> DONE @ <ISO-date> -->` to the
+artifact (disk only). Three milestone commits: `[<slug>] debug: <summary>` → `[<slug>] fix:
+<summary>` → `[<slug>] docs: bug-fix report`. Subagents never commit. Never `--no-verify`, never force;
+the branch is pushed once, after the report commit.
 
-## Phase 2 — Reproduce & locate root cause (you, in the main session)
+## Phase 2 — Reproduce and locate the root cause (main session)
 
-Establish the **source of truth** for acceptance — the reproduction. Use `ast-index` and, for
-broad multi-file searches, the `Explore` agent to find the offending code; do not edit product
-code in the main session. Ask the user (`AskUserQuestion`, one question at a time) only for what
-you cannot determine yourself: exact steps to trigger, observed vs. expected behavior, environment.
+Run *Recon* from the `feature-pipeline` skill first; for a bug the monitoring class (stack traces,
+frequency, affected versions), duplicate tracker issues and recent PRs on the area matter most. Find
+the offending code with `ast-index`, and `v1rus-core:explorer` for broad multi-file searches. Do
+not edit product code here. Questions follow the *Tier and questions* section of the
+`feature-pipeline` skill: whatever you cannot determine from code, logs and the ticket (exact trigger
+steps, observed vs expected, environment, edge cases the fix must cover) goes into the opening
+interview defined there, run after the gap-check below; everything else becomes an `ASSUMPTION:` in
+`debug.md`, closed by the assumption check.
 
-Write `.claude/tasks/<slug>/debug.md`:
-- **Reproduction steps** — precise, ordered, deterministic.
-- **Observed vs. expected** behavior.
-- **Root cause** — the specific code path, with `file:line` references, and *why* it misbehaves.
-- **Affected module(s)** and the **proposed fix** (one paragraph).
-- **Regression test target** — where the test belongs (the test location the stack profile prescribes
-  for the owning module), the project's own command that runs it, and the concrete assertion that would
-  fail today and pass after the fix.
+Write `debug.md`:
+- **Reproduction steps** — ordered, deterministic.
+- **Observed vs expected.**
+- **Root cause** — the code path with `file:line`, and why it misbehaves.
+- **Affected modules** and the **proposed fix** (one paragraph).
+- **Regression test target** — location per the stack profile, the project command that runs it,
+  and the assertion that fails today and passes after the fix.
 
-**Analyst gap-check (before committing).** Spawn the **`business-analyst`** subagent (via the
-`Agent` tool) with `debug.md`. Tell it to ground itself in the code via `ast-index` and return:
-whether the *expected* behavior is fully and unambiguously specified, related edge cases / scenarios
-the regression test should also cover, scope concerns (is the proposed fix too narrow or too broad),
-and the acceptance criteria for "fixed". It is read-only. Fold its points back into `debug.md`
-(tighten expected behavior / acceptance / test scope) and raise any blocking question with the user
-via `AskUserQuestion`. If `business-analyst` is unavailable, do this analysis yourself — never skip it.
+**Gap-check:** spawn `v1rus-core:expert-reviewer` with `lens: product` and `debug.md`: is the expected
+behaviour fully specified, which related edge cases the test should cover, is the fix too narrow or
+too broad, what "fixed" means. Fold the answers into `debug.md`; what still blocks goes into the single
+opening interview. If the agent is unavailable, do it yourself.
 
-End with the checkpoint footer. Tick `debug`. Commit `[<slug>] debug: root cause + repro`.
+Checkpoint, tick `debug`, commit `[<slug>] debug: root cause + repro`.
 
-## Phase 3 — Confirmation gate (mandatory pause)
+## Phase 3 — Confirmation gate
 
-Show the user a short summary of `debug.md` (root cause + proposed fix) and assign a complexity
-score (1–10; same scale the architect uses, per the `v1rus-qa` skill bands). Use `AskUserQuestion`:
-- **Approve** → record `Complexity: N`, proceed.
-- **Revise** → adjust `debug.md` (deeper investigation or a different fix approach), return here.
+Summarise the root cause and fix and give a complexity score (1–10, `v1rus-workflow` bands). Pause with
+`AskUserQuestion` — **Approve** (record `Complexity: N`) or **Revise** (rework `debug.md`, return here) —
+only when a stop condition from the `feature-pipeline` skill holds (one-way door, goal ambiguity, anomaly).
+Otherwise record `Complexity: N` and log `Confirmation: auto (complexity N) — <why it is safe>` in Notes.
 
-**Regression-test feasibility:** if a no-device unit/integration test can reproduce the bug
-(almost always true for logic/data/domain bugs), the failing test is **mandatory** — go to Phase 4.
-Only if the bug is genuinely unreachable without a device/emulator (out of scope), record a
-**tracked exception** in STATE Notes (with a tracking issue reference), skip Phases 4 and the red
-step, and go straight to Phase 5 — never silently skip the test. Tick `confirmation-gate`.
+A no-device unit or integration test that reproduces the bug makes the failing test **mandatory**.
+Only a bug unreachable without a device gets a tracked exception in Notes (with an issue reference);
+then skip Phase 4. Never skip the test silently. Tick `confirmation-gate`.
 
-## Phase 4 — Red: failing regression test — `test-writer`
+## Phase 4 — Red — `test-writer`
 
-Spawn `test-writer` (with the stack + profile). Tell it: the `<slug>`, the absolute path to `debug.md`,
-and that it must write a **single regression test** asserting the *correct* (expected) behavior in the
-location named in `debug.md`, using the framework, doubles and naming its stack profile prescribes —
-this test is expected to **fail** against the current code.
+Spawn `v1rus-core:test-writer` (stack + profile) with `debug.md`: one regression test asserting the
+**expected** behaviour, in the location `debug.md` names. Then run the bound test agent
+(`v1rus-core:verifier` unless the profile names another) on that test scope and confirm it **fails**.
+If it passes, the test misses the bug: send `test-writer` back with the gap. Tick
+`regression-test-red` — no commit; the test lands with the fix.
 
-Then spawn `test-runner` with the exact test scope from `debug.md` (plus the module's regular test
-tasks if relevant — `test-runner` discovers them from the project). **Confirm the new test FAILS**
-(this proves it reproduces the bug). If it unexpectedly passes, the test does not capture the bug —
-send `test-writer` back with the gap. Once red is confirmed, tick `regression-test-red` on disk
-(**no commit** — the regression test lands together with the fix in the `fix` milestone, so the
-test+fix arrive green in one commit and history never contains a deliberately-red commit).
+## Phase 5 — Green — `implementer` ⇄ test agent
 
-## Phase 5 — Green: fix — `feature-developer` ⇄ `test-runner` (UNLIMITED until green)
+Spawn `v1rus-core:implementer` in fix mode (stack + profile, `debug.md`, the failing test, the
+profile's finalizer checklist): fix only the root cause, minimal diff. Then loop:
+1. Test agent runs the bug's test plus the standard suite → `test-results-<n>.md`, PASS or FAIL.
+2. PASS → tick `fix-green`.
+3. FAIL → log the iteration, re-spawn `implementer` with the exact failures, repeat.
 
-Spawn `feature-developer` in **fix mode** (with the stack + profile). Inputs: `debug.md` (root cause +
-proposed fix) and the failing test from Phase 4. Instruct it to fix **only** the root cause — minimal diff, no unrelated
-refactors (per CLAUDE.md). Then loop with **no iteration cap**:
-1. Spawn `test-runner` (the bug's test task + standard suite). It writes `test-results-<n>.md` and
-   returns PASS or FAIL+details. `feature-developer` does **not** commit.
-2. **PASS** → tick `fix-green` on disk, exit loop (the commit happens at the `fix` milestone in
-   Phase 6).
-3. **FAIL** → append the iteration to STATE's "Test loop log", re-spawn `feature-developer` with the
-   exact failing tests + error output (fix only those), increment `<n>`, repeat. Iterations are
-   **not** committed individually.
+Three iterations in a row without a new failure fixed → blocked: report the failing output and what was
+tried. Leave without green otherwise only on a stop condition: ask, record in Notes.
 
-**Only escape without green:** if `feature-developer` reports it needs a user decision (ambiguous
-expected behavior, contradictory acceptance), stop and ask via `AskUserQuestion`; record the
-escalation in STATE Notes. Do not spin on an unchanged, unfixable failure.
+**→ Milestone `fix`:** commit the production change and the regression test as `[<slug>] fix: <bug
+summary>`. Later fixes are amended into it.
 
-## Phase 6 — Finalize — `feature-finalizer`
+## Phase 6 — Quality — `finalize` skill
 
-Spawn `feature-finalizer` (with the stack + profile; it does not commit) to clean leftover
-scaffolding/dead code and enforce CLAUDE.md style plus the profile's finalizer checklist, then re-run
-the test loop (Phase 5) once to confirm cleanup kept everything green;
-loop again if needed. Tick `finalize`.
+Invoke the `finalize` skill with the slug and `debug.md` as the context artifact. Its fixes are
+amended into the `fix` commit; re-run the Phase 5 loop once after them. ESCALATE → show the unresolved
+findings after one more fix round, then ask: continue, back to the fix, or accept with the risk in Notes.
+Tick `quality`.
 
-#### → Milestone 2 — `fix` commit
-All fix work is complete and green in the working tree. Make the **single fix commit**: stage the
-production code change **and** the regression test, then commit `[<slug>] fix: <bug summary>`. The
-code-review and expert-review fixes that follow are **amended** into this commit
-(`git commit --amend --no-edit`), never committed separately.
+## Phase 7 — Report → Milestone `docs: report`
 
-## Phase 7 — Code review — `code-reviewer` (Sonnet)
+Write `REPORT.md` yourself: the bug, the root cause, the fix, the regression test, verification (test
+iterations, finalize result, accepted risks), agent bindings. Tick `report`, commit `REPORT.md`,
+`STATE.md`, `debug.md`, `test-results-*` and the finalize receipts (staged by name; agent memory stays
+local) as `[<slug>] docs: bug-fix report`. Push the branch (`git push -u origin <branch>`, no PR unless asked) and
+announce the path to `REPORT.md`. The report leads with every `ASSUMPTION:` from the run.
 
-Spawn `code-reviewer`. Inputs: bug/fix description from `debug.md`, the plan path
-`.claude/tasks/<slug>/debug.md`, and the git diff (`git diff <base>...HEAD` as inline text).
-Write its full output to `.claude/tasks/<slug>/code-review.md` (append `## Iteration <n>` on
-re-reviews — keep history). `code-review.md` is committed later as part of the report milestone.
-- **PASS** → tick `code-review` on disk, go to Phase 8.
-- **WARN / FAIL** → spawn `feature-developer` with the findings (no commit), re-run
-  `feature-finalizer`, **amend the fixes into the `fix` milestone commit**, re-run code review.
-  Loop until PASS. **Only stop and ask the user** if `feature-developer` reports it cannot fix a
-  finding without a user decision.
+## Resume
 
-## Phase 8 — Expert reviews (automatic escalation)
-
-Read the **Escalation** section of `code-review.md`. If empty → write `expert-reviews.md` recording
-"no escalations", tick `expert-reviews` as skipped, commit, proceed. Otherwise spawn the
-recommended specialists **in parallel** (`security-expert` / `performance-expert` /
-`architecture-expert` / `ux-expert` / `build-engineer`), passing the changed files + reviewer
-findings. Write a combined `expert-reviews.md`. If any reports **critical** findings: fix
-(`feature-developer`, no commit) → `feature-finalizer` → **amend into the `fix` milestone commit**
-→ re-run Phases 7–8. Tick `expert-reviews` on disk when all specialists are clean (no commit —
-`expert-reviews.md` is committed in the report milestone).
-
-## Phase 9 — Report — `feature-reporter` → Milestone 3 — `docs: report` commit
-
-Spawn `feature-reporter` (it does not commit). Inputs: all task artifacts (`debug.md`,
-`code-review.md`, `expert-reviews.md` when present) + `git log` for the branch. Output: `REPORT.md`
-(what the bug was, the root cause, the fix, the regression test, verification notes).
-
-This is the **third and final milestone commit**. Tick `report` in `STATE.md`, then stage all
-documentation/process artifacts in one go — `REPORT.md`, `STATE.md`, `debug.md`, `code-review.md`,
-`expert-reviews.md`, and any `.claude/` agent memory (`git add .claude/`) — and commit
-`[<slug>] docs: bug-fix report`. No separate housekeeping commit. Announce completion with the path
-to `REPORT.md`.
-
-## Resume behavior
-
-If `STATE.md` exists with some checkpoints ticked: report the current phase and continue from the
-first unchecked item. Reuse artifacts on disk. If resuming mid-test-loop, continue from the last
+Continue from the first unchecked item, reusing artifacts; mid-loop → from the last
 `test-results-<n>.md`.

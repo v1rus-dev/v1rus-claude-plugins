@@ -33,7 +33,7 @@ hint so detection is deterministic for an inline file path:
 ```
 profile: implementation-plan
 ---
-docs/plans/<slug>/plan.md
+.claude/tasks/<slug>/plan.md
 ```
 
 Why the hint: inline-arg callsites lack the frontmatter the detector classifies on; the prefix
@@ -42,7 +42,7 @@ short-circuits detection. The plan is already on disk, so the engine classifies 
 frontmatter via the profile's `receipt`.
 
 The profile selects 2–3 reviewers by tech-match from the plan content (do not pad the panel; do not
-drop a genuinely-triggered reviewer). `--quick` permits a single reviewer.
+drop a genuinely-triggered reviewer). A small, low-risk plan may pass with a single reviewer.
 
 **Loop** — 3 review cycles total: 1 initial review + up to 2 re-reviews (same cap as `finalize`):
 
@@ -54,34 +54,30 @@ drop a genuinely-triggered reviewer). `--quick` permits a single reviewer.
 
 After the 3rd cycle with blockers remaining → `review_verdict: escalate`, write blockers into
 `## Open Questions` (tagged blocking), retire (delete) the state file
-`./swarm-report/plan-<slug>-state.md`, and surface. This is the only autonomous stop, and only for
+`.claude/tasks/<slug>/plan-state.md`, and surface. This is the only autonomous stop, and only for
 genuine blockers.
 
 ---
 
 ## Phase 3.5 — Adversarial red-team pass (the skeptic)
 
-Run **one** Agent (general-purpose, sonnet) as a hostile implementer. It does not grade the plan
-against a rubric — it tries to build from it and reports every place it would have to guess:
+Run **one** `v1rus-core:challenger` as a hostile implementer. It does not grade the plan against a
+rubric — it tries to build from it and reports every place it would have to guess. Prompt:
 
-> You are the engineer ordered to implement `docs/plans/<slug>/plan.md` exactly as written, with no
-> further questions allowed. Do not praise or summarize it. Pick the riskiest task in `tasks.md` and
-> mentally implement it end-to-end: inputs → state changes → outputs → error paths → cleanup. Every
-> time the plan forces you to GUESS a detail, invent a contract, or fill a gap, record it as:
-> "I'd have to guess X because the plan doesn't specify Y (file/section)". Also flag any acceptance
-> that is not actually checkable, any "handle/wire/update appropriately" hand-waving, any missing
-> failure mode, and any task that secretly hides two days of work. Be strict but fair: only real
-> gaps, no invented blockers. Cap 15 items, ordered by how badly each would derail implementation.
+> mode: red-team
+> Plan: `.claude/tasks/<slug>/plan.md`, tasks: `.claude/tasks/<slug>/tasks.md`.
+
+The agent owns the brief (riskiest task, end-to-end walk, «I'd have to guess X because…», cap 15).
 
 For each item:
 
 - **Trivially fillable** (one-line clarification) → edit the plan inline, move on.
-- **Real design gap** → fix the plan; if it needs a user decision, surface it subject to the
-  **Headless mode** contract in `SKILL.md` (`AskUserQuestion` only when interactive / a user is
-  present; otherwise record as a `[blocking]` Open Question, set `review_verdict: escalate`, stop).
+- **Real design gap** → fix the plan. If it needs the developer and is a stop condition, ask it in
+  one round (or, with no developer present, record it as a `[blocking]` Open Question, set
+  `review_verdict: escalate`, stop); otherwise decide and log an `ASSUMPTION:`.
 - **Already specified, agent missed it** → no action.
 
-Skip only with `--quick` on a small, well-bounded change with no risky tasks.
+Skip only on a small, well-bounded change with no risky tasks.
 
 ---
 

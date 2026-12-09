@@ -1,6 +1,7 @@
 ---
 name: compose-screen-architecture
-description: Use this skill when creating, refactoring, or reviewing Compose screens that follow Destination, Screen, StateUi, IntentUi, EffectUi, Section composables, separate UI files, and Preview coverage.
+description: |-
+  The v1rus Compose screen architecture: Destination/Screen split, the MVI store (State/Intent/Effect in one ModelUi file), sections, file layout, Scaffold rules, previews, Koin registration. Load when creating, refactoring or reviewing a screen or its ViewModel.
 ---
 
 
@@ -96,6 +97,24 @@ For full responsibilities and examples → read `references/destination.md` and 
 **EffectUi** — one-time commands emitted by the ViewModel and collected only in `Destination` via `CollectEffectsUiEvent`. Use for navigation, opening links, clipboard, toast, showing bottom sheet. Never put one-time commands into `StateUi`.
 
 For sealed interface examples, StateUi patterns, and EffectUi examples → read `references/state-intent-effect.md`.
+
+## The store (MVI)
+
+A stateful screen is driven by a store-style ViewModel typed over `State` / `Intent` / `Effect`; the
+UI talks to it only through `onIntent(...)`.
+
+- `StateUi`, `IntentUi` and `EffectUi` of one screen live **together** in one `<Feature>ModelUi.kt` —
+  the screen's contract is one file open, not three. (The one-composable-per-file rule applies to
+  composables, not to this contract.)
+- Keep `init { }` minimal — move orchestration into named functions.
+- In `onIntent`, a `when` branch needing more than one call becomes a private function; the `when`
+  stays a dispatcher.
+- `viewModelScope` / `lifecycleScope` belong to the presentation layer only — never in use cases or
+  repositories.
+- A plain MVI store without a ViewModel is fine for narrowly scoped behaviour with no lifecycle of its
+  own.
+- `*Screen` and every `*Part*` are `internal`: a feature module's surface is its destinations, which
+  is what keeps "features never depend on each other" enforceable.
 
 ## Sections and Components (summary)
 

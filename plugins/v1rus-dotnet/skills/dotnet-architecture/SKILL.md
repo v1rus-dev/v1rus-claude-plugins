@@ -116,7 +116,7 @@ public void Domain_has_no_dependency_on_infrastructure_or_framework()
 ```
 
 Written with reflection over the assemblies as above, or with an architecture-testing package resolved
-through the `v1rus-dependencies` gate — either way the rule fails the build rather than a review. Add one
+through the `evaluate-dependency` gate — either way the rule fails the build rather than a review. Add one
 test per rule in this skill's *Dependency direction* section, and add a test whenever a new rule is agreed.
 
 ## Adding a feature slice — checklist
@@ -131,5 +131,5 @@ test per rule in this skill's *Dependency direction* section, and add a test whe
 5. Registration: the `AddXxx` extension for the area, called from `Program.cs` (`dotnet-di`).
 6. Configuration: the options class, bound and validated at startup, if the slice added settings
    (`dotnet-configuration`).
-7. Tests, when the complexity band calls for them (`v1rus-qa`): the use case in unit tests, the endpoint
+7. Tests, when the complexity band calls for them (`v1rus-workflow`): the use case in unit tests, the endpoint
    in integration tests (`dotnet-testing`).

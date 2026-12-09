@@ -7,7 +7,7 @@ description: "The UI and accessibility checklist a v1rus web screen must satisfy
 
 The high-frequency miss-list an implementer satisfies up front and a reviewer checks. It pre-empts the
 predictable UX and accessibility findings that otherwise surface in a late review or from a screen
-reader. Not exhaustive — for a non-trivial screen still run a `v1rus-core:ux-expert` review, and prefer
+reader. Not exhaustive — for a non-trivial screen still run a `v1rus-core:expert-reviewer` (lens `product`) review, and prefer
 reviewing the design before the code.
 
 ## Screen states and navigation

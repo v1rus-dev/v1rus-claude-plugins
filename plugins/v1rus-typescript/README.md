@@ -48,7 +48,7 @@ service or an application. Adding an agent here would force it to guess, which i
 the layering exists to prevent.
 
 **No test rules here either.** Test frameworks and their conventions belong to the layers above; the
-complexity bands that decide whether tests are written at all come from `v1rus-qa` in the core.
+complexity bands that decide whether tests are written at all come from `v1rus-workflow` in the core.
 
 **What deliberately is not here.** Anything React, JSX or Next — components, hooks, rendering,
 routing, the server/client boundary — belongs to `v1rus-react`. Anything NestJS, Prisma, HTTP-server
@@ -57,6 +57,6 @@ build orchestration belong to `v1rus-fullstack`. A rule that holds for every Typ
 backend and browser alike, belongs here.
 
 **No pinned versions.** Package names only, TypeScript included. Versions are resolved at plan time
-through the `v1rus-dependencies` gate. The two version numbers that do appear are minimum
+through the `evaluate-dependency` gate. The two version numbers that do appear are minimum
 requirements for mechanisms that do not exist below them (`isolatedDeclarations`, `await using`),
 and they are stated as such.

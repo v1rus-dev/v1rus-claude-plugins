@@ -5,7 +5,7 @@ description: "How tests are written and run in a v1rus Flutter project: bloc_tes
 
 # Flutter Testing
 
-**Whether tests are written at all is decided by the complexity band, not here** — see the `v1rus-qa`
+**Whether tests are written at all is decided by the complexity band, not here** — see the `v1rus-workflow`
 skill (tests from complexity 7 upward; below that verification is build + static analysis + the quality
 gate). This skill covers *how* they are written when warranted.
 
@@ -94,4 +94,4 @@ the orchestrating session's context.
 ## Non-negotiable
 
 Whoever breaks an existing test fixes it in the same change. A `skip:` without a tracked-issue reference is
-forbidden, and a red suite is never merged — `v1rus-qa` § 4.
+forbidden, and a red suite is never merged — `v1rus-workflow`, "author fixes broken tests".

@@ -1,12 +1,12 @@
 ---
 name: dotnet-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a C# / ASP.NET Core backend project: the project vocabulary the architecture plan uses (Api, Application, Domain, Infrastructure) and the dependency direction, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the request-handling pattern (endpoint module, use-case handler, Result to ProblemDetails), how an API contract stands in for a design spec, where tests live and on what (xUnit, WebApplicationFactory, Testcontainers), how to build and analyse, which engineer agent implementation escalates to, and the finalizer's stack checklist. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a .NET backend project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a C# / ASP.NET Core backend project: the project vocabulary the architecture plan uses (Api, Application, Domain, Infrastructure) and the dependency direction, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the request-handling pattern (endpoint module, use-case handler, Result to ProblemDetails), how an API contract stands in for a design spec, where tests live and on what (xUnit, WebApplicationFactory, Testcontainers), how to build and analyse, which engineer agent implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a .NET backend project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
 ---
 
 # Pipeline profile — C# / ASP.NET Core
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary** they use on a
+The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
+`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a
 .NET backend project: what the projects are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -101,7 +101,7 @@ faults and are mapped once by the global `IExceptionHandler`.
 
 ## API-contract mapping (in place of a design spec)
 
-There is no UI here, so `feature-designer` normally does not run. The equivalent artifact is the **API
+There is no UI here, so `v1rus-core:designer` normally does not run. The equivalent artifact is the **API
 contract**: route, method, request and response records, status codes per outcome, the `code` value of
 every `DomainError` the endpoint can return, the auth policy, and paging defaults. Map it onto the
 project's existing conventions — the existing route prefix and version, the existing envelope for a
@@ -137,7 +137,7 @@ collection, the existing `ProblemDetails` extensions — before proposing a new 
 
 Available on this stack, per the pipeline's executor-escalation rule: `v1rus-dotnet:dotnet-engineer`
 (all four projects — domain, use cases, EF Core, endpoints, DI, configuration, and their tests). There is
-no UI agent in this layer and none is needed; `feature-developer` remains the floor.
+no UI agent in this layer and none is needed; `v1rus-core:implementer` remains the floor.
 
 ## Finalizer stack checklist
 
@@ -153,8 +153,8 @@ warnings as errors.
 
 ## Typical expert reviews to flag
 
-`security-expert` for auth, tokens, a new public endpoint, anything touching secrets, raw SQL or file
-upload; `performance-expert` for a new query on a large table, an N+1 risk, a new outbound call in a hot
-path or new background work; `architecture-expert` when the change crosses project boundaries, adds a
-project reference or introduces a new port. There is no UI surface, so `ux-expert` does not apply —
-the API contract review is part of `architecture-expert`'s scope here.
+Lenses for `v1rus-core:expert-reviewer`: `security` for auth, tokens, a new public endpoint, anything touching secrets, raw SQL or file
+upload; `performance` for a new query on a large table, an N+1 risk, a new outbound call in a hot
+path or new background work; `architecture` when the change crosses project boundaries, adds a
+project reference or introduces a new port. There is no UI surface, so the UX half of `product` does not apply —
+the API contract review is part of the `architecture` lens here.
