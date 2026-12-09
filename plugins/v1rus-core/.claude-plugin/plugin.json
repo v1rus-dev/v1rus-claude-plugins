@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-core",
   "displayName": "v1rus Core",
-  "version": "6.2.4",
+  "version": "6.3.0",
   "description": "Corporate baseline for v1rus: communication style, non-negotiable engineering rules, the mandatory quality/acceptance gate discipline, testing strategy by complexity band, source-trust tiers, and the stack-agnostic review agents and planning skills every v1rus project shares.",
   "author": {
     "name": "v1rus"
