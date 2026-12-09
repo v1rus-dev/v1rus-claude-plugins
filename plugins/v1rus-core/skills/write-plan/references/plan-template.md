@@ -1,13 +1,13 @@
 # Plan templates
 
-Copy each block verbatim into the matching file under `docs/plans/<slug>/` and fill every
+Copy each block verbatim into the matching file under `.claude/tasks/<slug>/` and fill every
 placeholder. Three files, split by lifetime: `plan.md` and `tasks.md` are the stable design;
 `progress.md` is the volatile execution ledger (Cline-style split — execution churn must never
 rewrite the design).
 
 ---
 
-## `docs/plans/<slug>/plan.md`
+## `.claude/tasks/<slug>/plan.md`
 
 ```markdown
 ---
@@ -16,7 +16,7 @@ slug: <kebab-case>
 date: <YYYY-MM-DD>
 status: draft           # draft → approved (set by Phase 4 on PASS/CONDITIONAL); stays draft on escalate (review_verdict carries escalate, not this field)
 spec: docs/specs/<YYYY-MM-DD>-<slug>.md    # real path if a spec exists (date is the spec's own date, format matches write-spec output); if no spec exists, write: none — do NOT invent a path
-risk_areas: []          # subset of [auth, payment, pii, data-migration, perf-critical] — advisory only; reviewer selection is driven by the plan's prose (Technical Approach / Risks), so risks must also be described there for the matching expert (e.g. security-expert) to be triggered
+risk_areas: []          # subset of [auth, payment, pii, data-migration, perf-critical] — advisory only; reviewer selection is driven by the plan's prose (Technical Approach / Risks), so risks must also be described there for the matching lens (e.g. security) to be triggered
 review_verdict: pending # pending → pass | conditional | escalate (set by Phase 3)
 review_blockers: []     # filled by the review loop when blockers remain
 ---
@@ -43,7 +43,7 @@ need to re-research.>
 | <what we chose> | <because…> | <X because…> |
 
 ## Dependencies
-<!-- Only if this change ADDS or BUMPS a dependency / plugin. The the v1rus-dependencies skill plan-stage gate —
+<!-- Only if this change ADDS or BUMPS a dependency / plugin. The evaluate-dependency skill plan-stage gate —
      a plan that introduces a library without these four outputs is not approvable. Delete this whole
      section if no dependency changes. -->
 For each new / bumped dependency:
@@ -58,27 +58,27 @@ For each new / bumped dependency:
 | <risk> | critical / major / minor | <how the plan handles it> |
 
 ## Verification & Sources
-<How the FINISHED implementation is verified — the contract `/acceptance` checks against. Distinct
+<How the FINISHED implementation is verified — the contract the final verification and `finalize` check against. Distinct
 from the per-task `check` in tasks.md: that proves each task; this proves the whole change is done
-and correct. Mandatory output — a plan without it cannot be approved (qa-and-testing §6, §0).>
+and correct. Mandatory output — a plan without it cannot be approved (`v1rus-workflow` § Source of truth).>
 
 | Source of truth | Type | Status | Sufficient for verification? |
 |---|---|---|---|
-| <path / link / "baseline captured at swarm-report/<slug>-baseline.md"> | spec / test-plan / requirements / before-state baseline / Figma-or-screenshots / debug-repro | present / to-capture-before-impl / absent | yes — <why it lets someone who's never seen the system confirm "done"> / no — <gap + how it's closed before implementation> |
+| <path / link / "baseline captured at .claude/tasks/<slug>/baseline.md"> | spec / test-plan / requirements / before-state baseline / Figma-or-screenshots / debug-repro | present / to-capture-before-impl / absent | yes — <why it lets someone who's never seen the system confirm "done"> / no — <gap + how it's closed before implementation> |
 
 **Complexity score (1–10):** <N> — band: <build-only (1–6) | tested (7–8) | critical (9–10)>
-(qa-and-testing §0). The user confirms or overrides this at the gate.
+(`v1rus-workflow` § Bands).
 
 **Testing strategy (pyramid levels):** L0 build always + <levels that apply: L1 static, L2 unit /
 integration> — <one line: why these levels for this change>. The ladder tops out at L2. Tests are
-written only from complexity 7 (qa-and-testing §0); below that, verification is build + static
+written only from complexity 7 (`v1rus-workflow` § Bands); below that, verification is build + static
 analysis + the quality gate — no tests. If a level the routing matrix marks mandatory is skipped,
-name it and the tracked exception (qa-and-testing §1/§4) — never a silent skip.
+name it and the tracked exception (`v1rus-workflow` § Testability) — never a silent skip.
 
 > The frontmatter `spec:` field carries only the spec link for tooling; this section is the full,
 > human-readable verification contract — list every source, not just the spec. For a bug fix the
-> source is `swarm-report/<slug>-debug.md`; for a migration / "shouldn't change behavior" task it is
-> the before-state baseline, captured **before** any edit (task-types § Before-state baseline).
+> source is `.claude/tasks/<slug>/debug.md`; for a migration / "shouldn't change behavior" task it is
+> the before-state baseline, captured **before** any edit (`v1rus-workflow` § Baseline).
 
 ## Out of Scope
 - <explicitly NOT done by this plan, with owner / deferral target if relevant>
@@ -90,7 +90,7 @@ name it and the tracked exception (qa-and-testing §1/§4) — never a silent sk
 
 ---
 
-## `docs/plans/<slug>/tasks.md`
+## `.claude/tasks/<slug>/tasks.md`
 
 Ordered, dependency-aware checklist. Each task is small enough to implement AND verify in one
 focused pass, and carries an acceptance condition that is checkable without human judgement — this
@@ -120,7 +120,7 @@ build/lint target — never "looks right".
 
 ---
 
-## `docs/plans/<slug>/progress.md`
+## `.claude/tasks/<slug>/progress.md`
 
 Initialize with one unchecked box per task and an empty learnings log. The implementer updates this
 as work proceeds; it carries state across sessions and fresh-context runs (so a stop/resume or an

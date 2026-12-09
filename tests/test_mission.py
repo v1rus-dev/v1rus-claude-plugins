@@ -1,0 +1,566 @@
+"""Tests for plugins/v1rus-core/bin/v1rus-mission and hooks/mission-hooks.py, with a fake `claude`."""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNNER = ROOT / "plugins" / "v1rus-core" / "scripts" / "v1rus-mission"
+HOOKS = ROOT / "plugins" / "v1rus-core" / "hooks" / "mission-hooks.py"
+
+
+def load_runner():
+    loader = importlib.machinery.SourceFileLoader("v1rus_mission", str(RUNNER))
+    spec = importlib.util.spec_from_loader("v1rus_mission", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+vm = load_runner()
+
+FAKE_CLAUDE = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    """Fake claude -p: pops the next action from $FAKE_SCENARIO and acts it out."""
+    import json, os, subprocess, sys
+    scen = os.environ["FAKE_SCENARIO"]
+    with open(scen) as f:
+        actions = json.load(f)
+    action = actions.pop(0) if actions else "silent"
+    with open(scen, "w") as f:
+        json.dump(actions, f)
+    with open(os.environ["FAKE_ARGV_LOG"], "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:], "step": os.environ.get("V1RUS_MISSION_STEP"),
+                            "action": action, "tool_home": os.environ.get("FAKE_TOOL_HOME")}) + "\\n")
+    slug, step, n = os.environ["V1RUS_MISSION"], os.environ["V1RUS_MISSION_STEP"], os.environ["V1RUS_MISSION_SESSION"]
+    mark = [sys.executable, os.environ["V1RUS_MISSION_BIN"], "mark", slug, step]
+    def commit():
+        with open("work-%s.txt" % step, "a") as f:
+            f.write("session %s\\n" % n)
+        subprocess.run(["git", "add", "-A"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "[%s] %s" % (slug, step)], check=True)
+    def ok():
+        print(json.dumps({"session_id": "sess-" + n, "is_error": False, "subtype": "success", "result": "ok"}))
+        sys.exit(0)
+    if action == "done":
+        commit(); subprocess.run(mark + ["done"], check=True); ok()
+    if action == "done_and_stop":
+        commit(); subprocess.run(mark + ["done"], check=True)
+        open(os.path.join(os.environ["V1RUS_MISSION_DIR"], "runtime", "stop.request"), "w").close(); ok()
+    if action == "replan":
+        subprocess.run(mark + ["replan", "--note", "S1 needs a schema step first"], check=True); ok()
+    if action in ("replan_ok", "replan_bad"):
+        mf = os.path.join(os.environ["V1RUS_MISSION_DIR"], "mission.json")
+        with open(mf) as f:
+            d = json.load(f)
+        target = step.split(":", 1)[1]
+        if action == "replan_ok":
+            i = [s["id"] for s in d["steps"]].index(target)
+            pre = dict(d["steps"][i], id=target + "a", title="prerequisite", after=list(d["steps"][i].get("after", [])))
+            d["steps"][i]["after"] = [target + "a"]
+            d["steps"].insert(i, pre)
+        else:
+            d["goal"] = "something else"
+        with open(mf, "w") as f:
+            json.dump(d, f)
+        subprocess.run(["git", "add", "-A"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "replan"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "denied":
+        subprocess.run(mark + ["retry", "--note", "could not run the tool"], check=True)
+        print(json.dumps({"session_id": "sess-" + n, "is_error": False, "result": "ok",
+                          "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "x"}}]}))
+        sys.exit(0)
+    if action == "sleep":
+        import time
+        time.sleep(60)
+        ok()
+    if action == "interrupted_by_stop":
+        open(os.path.join(os.environ["V1RUS_MISSION_DIR"], "runtime", "stop.request"), "w").close()
+        print(json.dumps({"session_id": "sess-" + n, "is_error": True, "result": "interrupted"}))
+        sys.exit(130)
+    if action == "done_nocommit":
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "retry":
+        subprocess.run(mark + ["retry", "--note", "tried X, failed with Y"], check=True); ok()
+    if action == "blocked":
+        subprocess.run(mark + ["blocked", "--note", "need an API key"], check=True); ok()
+    if action == "limit":
+        print(json.dumps({"session_id": "sess-" + n, "is_error": True, "subtype": "error_during_execution",
+                          "result": "You've hit your session limit · resets 3:45pm"}))
+        sys.exit(1)
+    if action == "network":
+        print("API Error: Unable to connect to API (ECONNREFUSED)")
+        sys.exit(1)
+    if action == "auth":
+        print(json.dumps({"session_id": "sess-" + n, "is_error": True, "result": "authentication_failed: please log in again"}))
+        sys.exit(1)
+    ok()  # silent: ends without an outcome
+''')
+
+
+class MissionCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.proj = base / "proj"
+        self.remote = base / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
+        self.proj.mkdir()
+        g = lambda *a: subprocess.run(["git", "-C", str(self.proj)] + list(a), check=True, capture_output=True)
+        g("init", "-q", "-b", "main")
+        g("config", "user.email", "t@example.com")
+        g("config", "user.name", "t")
+        (self.proj / "README.md").write_text("x\n")
+        g("add", "-A")
+        g("commit", "-q", "-m", "init")
+        g("remote", "add", "origin", str(self.remote))
+        g("checkout", "-q", "-b", "feature/demo")
+        self.fake = base / "claude"
+        self.fake.write_text(FAKE_CLAUDE)
+        self.fake.chmod(0o755)
+        self.scenario = base / "scenario.json"
+        self.argv_log = base / "argv.log"
+        self.argv_log.write_text("")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mission(self, steps, budget=None, **extra):
+        d = self.proj / ".claude" / "tasks" / "demo"
+        d.mkdir(parents=True, exist_ok=True)
+        data = {"version": 1, "slug": "demo", "branch": "feature/demo", "goal": "demo", "steps": steps}
+        if budget:
+            data["budget"] = budget
+        data.update(extra)
+        (d / "mission.json").write_text(json.dumps(data))
+        subprocess.run(["git", "-C", str(self.proj), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-q", "-m", "plan"], check=True)
+        return d
+
+    def run_mission(self, actions, net="up"):
+        self.scenario.write_text(json.dumps(actions))
+        env = dict(os.environ, V1RUS_MISSION_CLAUDE="%s %s" % (sys.executable, self.fake),
+                   FAKE_SCENARIO=str(self.scenario), FAKE_ARGV_LOG=str(self.argv_log),
+                   V1RUS_MISSION_FAKE_TIME="1765000000", V1RUS_MISSION_NET_PROBE=net, V1RUS_MISSION_NO_NOTIFY="1")
+        for k in ("V1RUS_MISSION", "V1RUS_MISSION_DIR", "V1RUS_MISSION_STEP", "V1RUS_MISSION_SESSION"):
+            env.pop(k, None)
+        env.pop("FAKE_TOOL_HOME", None)
+        r = subprocess.run([sys.executable, str(RUNNER), "run", "demo", "--project", str(self.proj)],
+                           env=env, capture_output=True, text=True, timeout=120)
+        return r
+
+    def calls(self):
+        return [json.loads(l) for l in self.argv_log.read_text().splitlines() if l.strip()]
+
+    def data(self):
+        return json.loads((self.proj / ".claude/tasks/demo/mission.json").read_text())
+
+    def log(self):
+        return (self.proj / ".claude/tasks/demo/runtime/runner.log").read_text()
+
+
+def step(sid, after=(), check="true"):
+    return {"id": sid, "title": "do " + sid, "acceptance": sid + " works", "after": list(after), "check": check}
+
+
+class TestRunner(MissionCase):
+    def test_happy_path_runs_steps_in_order_then_final_and_pushes(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S2", "final"])
+        self.assertTrue(all(s["status"] == "done" for s in self.data()["steps"]))
+        self.assertEqual(self.data()["final"]["status"], "done")
+        self.assertIn("pushed feature/demo", self.log())
+        heads = subprocess.run(["git", "-C", str(self.remote), "branch"], capture_output=True, text=True).stdout
+        self.assertIn("feature/demo", heads)
+        argv = self.calls()[0]["argv"]
+        self.assertIn("/v1rus-core:mission-step demo", argv)
+        self.assertIn("auto", argv)
+
+    def test_usage_limit_waits_then_resumes_the_same_session(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["limit", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("usage limit: waiting", self.log())
+        second = self.calls()[1]["argv"]
+        self.assertIn("--resume", second)
+        self.assertEqual(second[second.index("--resume") + 1], "sess-1")
+        self.assertEqual(json.loads((self.proj / ".claude/tasks/demo/runtime/runner.json").read_text())["sessions"], 2)
+
+    def test_network_error_resumes_after_network_returns(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["network", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ended with network", self.log())
+        self.assertEqual(self.data()["steps"][0]["status"], "done")
+
+    def test_auth_error_blocks_for_a_human(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["auth"])
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("auth", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+
+    def test_done_without_commit_three_times_blocks_the_step(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["done_nocommit"] * 3)
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.data()["steps"][0]["status"], "blocked")
+        self.assertIn("without a new commit", (self.proj / ".claude/tasks/demo/failed.md").read_text())
+
+    def test_runner_check_overrides_a_false_done(self):
+        self.mission([step("S1", check="false")], budget={"attempts_per_step": 2})
+        r = self.run_mission(["done", "retry", "retry"])
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("runner check failed", (self.proj / ".claude/tasks/demo/failed.md").read_text())
+
+    def test_session_marked_blocked_stops_the_mission(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["blocked"])
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("need an API key", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_retry_then_done_continues(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["retry", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("tried X", (self.proj / ".claude/tasks/demo/failed.md").read_text())
+
+    def test_bookkeeping_is_committed_and_runtime_ignored(self):
+        self.mission([step("S1")])
+        self.run_mission(["done", "done"])
+        status = subprocess.run(["git", "-C", str(self.proj), "status", "--porcelain"], capture_output=True, text=True).stdout
+        self.assertEqual(status.strip(), "")
+
+    def test_stop_request_stops_before_next_session(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["done_and_stop", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("mission demo: stopped", self.log())
+        self.assertEqual(self.data()["steps"][0]["status"], "done")
+        r = self.run_mission(["done", "done"])  # resume picks up at S2
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()][1:], ["S2", "final"])
+
+
+    def test_replan_inserts_a_step_and_continues(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["replan", "replan_ok", "done", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "replan:S1", "S1a", "S1", "S2", "final"])
+        self.assertEqual([s["id"] for s in self.data()["steps"]], ["S1a", "S1", "S2"])
+        self.assertIn("replan of S1 accepted", self.log())
+
+    def test_replan_that_changes_the_goal_is_rejected_and_restored(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["replan", "replan_bad"])
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.data()["goal"], "demo")
+        self.assertIn("goal was changed", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+
+    def test_replan_budget(self):
+        self.mission([step("S1")], budget={"max_replans": 1})
+        r = self.run_mission(["replan", "replan_ok", "done", "replan"])
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("replan budget used", self.log())
+
+    def test_red_preflight_blocks_before_any_session(self):
+        self.mission([step("S1")], preflight="exit 1")
+        r = self.run_mission(["done"])
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.calls(), [])
+        self.assertIn("preflight", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+
+    def test_env_sh_reaches_sessions_and_checks(self):
+        d = self.mission([step("S1", check='test "$FAKE_TOOL_HOME" = /opt/jdk')], preflight='test -n "$FAKE_TOOL_HOME"')
+        (d / "env.sh").write_text("export FAKE_TOOL_HOME=/opt/jdk\n")
+        r = self.run_mission(["done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.calls()[0]["tool_home"], "/opt/jdk")
+
+    def test_permission_denials_are_recorded(self):
+        self.mission([step("S1")])
+        self.run_mission(["denied", "done", "done"])
+        self.assertIn("denied 1 tool call(s): Bash", (self.proj / ".claude/tasks/demo/failed.md").read_text())
+
+
+class TestWatch(MissionCase):
+    def watch(self, *extra):
+        r = subprocess.run([sys.executable, str(RUNNER), "watch", "demo", "--project", str(self.proj),
+                            "--interval", "0.05"] + list(extra), capture_output=True, text=True, timeout=30)
+        return r.returncode, r.stdout
+
+    def write_log(self, lines, status="running", pid=None):
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True, exist_ok=True)
+        (rt / "runner.log").write_text("".join("[2026-12-09 10:00] %s\n" % l for l in lines))
+        (rt / "runner.json").write_text(json.dumps({"status": status, "pid": pid or os.getpid(), "sessions": 1}))
+
+    def test_reports_each_step_then_the_end_without_repeats(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        self.write_log(["session 1: step S1", "check S1: true", "step S1 done", "session 2: step S2"])
+        rc, out = self.watch()
+        self.assertEqual(rc, 0)
+        self.assertIn("step S1 done", out)
+        self.assertIn("WATCH step:", out)
+        self.assertTrue(out.rstrip().endswith("WATCH next: rearm"))
+        self.write_log(["session 1: step S1", "check S1: true", "step S1 done", "session 2: step S2",
+                        "step S2 done", "mission demo: done — all steps done"], status="done")
+        rc, out = self.watch()
+        self.assertNotIn("step S1 done", out)
+        self.assertIn("WATCH end:", out)
+        self.assertTrue(out.rstrip().endswith("WATCH next: finished"))
+
+    def test_problems_only_skips_steps_and_reports_a_wait_once(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        self.write_log(["step S1 done", "network down: retry in 1 min"])
+        rc, out = self.watch("--problems-only")
+        self.assertIn("WATCH wait:", out)
+        self.write_log(["step S1 done", "network down: retry in 1 min", "network down: retry in 2 min",
+                        "step S2 blocked: need an API key"])
+        rc, out = self.watch("--problems-only")
+        self.assertIn("WATCH problem:", out)
+        self.assertIn("need an API key", out)
+
+    def test_worst_kind_wins_and_dead_runner_is_reported(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        self.write_log(["step S1 blocked: x", "step S2 done"])
+        self.assertIn("WATCH problem:", self.watch()[1])
+        dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
+        self.write_log(["step S1 blocked: x", "step S2 done"], pid=dead.pid)
+        rc, out = self.watch()
+        self.assertEqual(rc, 1)
+        self.assertIn("runner (pid %d) is gone" % dead.pid, out)
+
+    def test_after_a_real_run(self):
+        self.mission([step("S1")])
+        self.run_mission(["done", "done"])
+        rc, out = self.watch()
+        self.assertIn("WATCH end:", out)
+        self.assertIn("1/1 steps done", out)
+
+
+class TestRestart(MissionCase):
+    def dead_pid(self):
+        p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()
+        return p.pid
+
+    def test_fresh_sessions_get_an_id_and_a_restart_resumes_the_cut_off_one(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True)
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": self.dead_pid(), "sessions": 1,
+                                                    "child_session": {"id": "cut-off", "step": "S1", "n": 1}}))
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        argv = [c["argv"] for c in self.calls()]
+        self.assertEqual(argv[0][argv[0].index("--resume") + 1], "cut-off")
+        self.assertIn("--session-id", argv[1])
+        self.assertIn("resuming that session", self.log())
+        self.assertNotIn("child_session", json.loads((rt / "runner.json").read_text()))
+
+    def test_stop_mid_step_then_resume_continues_the_same_session(self):
+        self.mission([step("S1")])
+        r = self.run_mission(["interrupted_by_stop"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("interrupted by a stop request", self.log())
+        first = self.calls()[0]["argv"]
+        sid = first[first.index("--session-id") + 1]
+        self.run_mission(["done", "done"])
+        second = self.calls()[1]["argv"]
+        self.assertEqual(second[second.index("--resume") + 1], sid)
+
+    @unittest.skipIf(os.name == "nt", "SIGTERM handling is POSIX")
+    def test_sigterm_on_the_runner_interrupts_the_session_and_stops(self):
+        import signal, time
+        self.mission([step("S1")])
+        self.scenario.write_text(json.dumps(["sleep"]))
+        env = dict(os.environ, V1RUS_MISSION_CLAUDE="%s %s" % (sys.executable, self.fake),
+                   FAKE_SCENARIO=str(self.scenario), FAKE_ARGV_LOG=str(self.argv_log),
+                   V1RUS_MISSION_NET_PROBE="up", V1RUS_MISSION_NO_NOTIFY="1")
+        for k in ("V1RUS_MISSION", "V1RUS_MISSION_DIR", "V1RUS_MISSION_STEP", "V1RUS_MISSION_SESSION"):
+            env.pop(k, None)
+        proc = subprocess.Popen([sys.executable, str(RUNNER), "run", "demo", "--project", str(self.proj)],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        for _ in range(100):
+            if self.argv_log.read_text().strip() and "child_pid" in (rt / "runner.json").read_text():
+                break
+            time.sleep(0.1)
+        child = json.loads((rt / "runner.json").read_text())["child_pid"]
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=20), 0)
+        self.assertFalse(vm.pid_alive(child))
+        self.assertEqual(json.loads((rt / "runner.json").read_text())["status"], "stopped")
+
+    def test_step_model_and_mcp_reach_the_session(self):
+        self.mission([step("S1"), dict(step("S2", ["S1"]), mcp=True, model="session")], model="sonnet")
+        self.run_mission(["done", "done", "done"])
+        s1, s2, final = (c["argv"] for c in self.calls())
+        self.assertEqual(s1[s1.index("--model") + 1], "sonnet")
+        self.assertIn("--strict-mcp-config", s1)
+        self.assertNotIn("--model", s2)
+        self.assertNotIn("--model", final)
+        self.assertNotIn("--strict-mcp-config", s2)
+        self.assertIn("--strict-mcp-config", final)
+        self.assertTrue(any("model must be" in e for e in vm.validate(
+            {"version": 1, "slug": "s", "goal": "g", "branch": "b", "steps": [dict(step("A"), model="")]})))
+
+    def test_a_step_without_progress_escalates_to_the_session_model(self):
+        self.mission([step("S1")], model="sonnet")
+        self.run_mission(["done_nocommit", "done", "done"])
+        first, second = self.calls()[0]["argv"], self.calls()[1]["argv"]
+        self.assertIn("--model", first)
+        self.assertNotIn("--model", second)
+        self.assertIn("runs on the session's model", self.log())
+
+    def test_stale_session_of_a_finished_step_is_not_resumed(self):
+        self.mission([dict(step("S1"), status="done"), step("S2", ["S1"])])
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True)
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": self.dead_pid(), "sessions": 1,
+                                                    "child_session": {"id": "old", "step": "S1", "n": 1}}))
+        self.run_mission(["done", "done"])
+        self.assertNotIn("--resume", self.calls()[0]["argv"])
+
+    def test_stop_without_a_runner_marks_stopped_and_status_says_interrupted(self):
+        self.mission([step("S1")])
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True)
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": self.dead_pid(), "sessions": 1}))
+        r = subprocess.run([sys.executable, str(RUNNER), "status", "demo", "--project", str(self.proj)],
+                           capture_output=True, text=True)
+        self.assertIn("interrupted", r.stdout)
+        subprocess.run([sys.executable, str(RUNNER), "stop", "demo", "--project", str(self.proj)], check=True,
+                       capture_output=True)
+        self.assertEqual(json.loads((rt / "runner.json").read_text())["status"], "stopped")
+
+    def test_second_session_does_not_take_over_the_watch(self):
+        self.mission([step("S1")])
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True)
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": os.getpid(), "sessions": 1}))
+        (rt / "watch.owner.json").write_text(json.dumps({"pid": os.getpid()}))
+        env = dict(os.environ, V1RUS_WATCH_OWNER_PID="999999")
+        r = subprocess.run([sys.executable, str(RUNNER), "watch", "demo", "--project", str(self.proj)],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertIn("WATCH owned", r.stdout)
+
+    def session_start(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("V1RUS_MISSION")}
+        r = subprocess.run([sys.executable, str(HOOKS)], input=json.dumps(
+            {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(self.proj)}),
+            capture_output=True, text=True, env=env)
+        return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout.strip() else ""
+
+    def test_session_start_tells_an_ordinary_session_what_needs_attention(self):
+        self.assertEqual(self.session_start(), "")
+        self.mission([step("S1")])
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True)
+        state = lambda **kw: (rt / "runner.json").write_text(json.dumps(dict({"sessions": 1}, **kw)))
+        state(status="running", pid=os.getpid())
+        self.assertIn("no session watches it", self.session_start())
+        (rt / "watch.owner.json").write_text(json.dumps({"pid": os.getpid()}))
+        self.assertEqual(self.session_start(), "")
+        state(status="running", pid=self.dead_pid())
+        ctx = self.session_start()
+        self.assertIn("was interrupted", ctx)
+        self.assertIn("/v1rus-core:mission resume demo", ctx)
+        state(status="done", pid=self.dead_pid())
+        self.assertEqual(self.session_start(), "")
+
+
+class TestUnits(unittest.TestCase):
+    def test_looks_like_claude(self):
+        for cmd in ("claude --plugin-dir x", "/Users/a/.local/bin/claude", "claude.exe",
+                    "node /usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+                    "node /opt/homebrew/bin/claude -p", "C:\\Users\\a\\claude.exe --resume x"):
+            self.assertTrue(vm.looks_like_claude(cmd), cmd)
+        for cmd in ("zsh", "/bin/bash -c claude", "node server.js", "python3 v1rus-mission watch"):
+            self.assertFalse(vm.looks_like_claude(cmd), cmd)
+
+    def test_pid_alive(self):
+        self.assertTrue(vm.pid_alive(os.getpid()))
+        self.assertFalse(vm.pid_alive(None))
+        self.assertFalse(vm.pid_alive("x"))
+
+    def test_validate(self):
+        good = {"version": 1, "slug": "s", "goal": "g", "branch": "b", "steps": [step("A"), step("B", ["A"])]}
+        self.assertEqual(vm.validate(good), [])
+        cyc = dict(good, steps=[step("A", ["B"]), step("B", ["A"])])
+        self.assertIn("step dependencies form a cycle", vm.validate(cyc))
+        bad = dict(good, steps=[{"id": "A"}, step("A")])
+        self.assertTrue(any("unique" in e for e in vm.validate(bad)))
+        self.assertTrue(any("unknown dependency" in e for e in vm.validate(dict(good, steps=[step("A", ["Z"])]))))
+
+    def test_classify(self):
+        self.assertEqual(vm.classify("You've hit your session limit · resets 3:45pm"), "rate_limit")
+        self.assertEqual(vm.classify("anything", "rate_limit"), "rate_limit")
+        self.assertEqual(vm.classify("API Error: Unable to connect to API"), "network")
+        self.assertEqual(vm.classify("x", "server_error"), "network")
+        self.assertEqual(vm.classify("Your credit balance is too low"), "billing")
+        self.assertEqual(vm.classify("authentication_failed"), "auth")
+        self.assertEqual(vm.classify("something else entirely"), "other")
+
+    def test_parse_reset(self):
+        import datetime as dt
+        now = dt.datetime(2026, 12, 9, 14, 0).timestamp()  # Wednesday 14:00 local
+        r = dt.datetime.fromtimestamp(vm.parse_reset("limit · resets 3:45pm", now))
+        self.assertEqual((r.day, r.hour, r.minute), (9, 15, 45))
+        r = dt.datetime.fromtimestamp(vm.parse_reset("resets 9am", now))
+        self.assertEqual((r.day, r.hour), (10, 9))
+        r = dt.datetime.fromtimestamp(vm.parse_reset("weekly limit · resets Mon 12:00am", now))
+        self.assertEqual((r.weekday(), r.hour, r.day), (0, 0, 14))
+        self.assertIsNone(vm.parse_reset("no time here", now))
+
+    def test_next_step_respects_dependencies(self):
+        data = {"steps": [dict(step("A"), status="done"), step("C", ["B"]), step("B", ["A"])]}
+        self.assertEqual(vm.next_step(data)["id"], "B")
+
+
+class TestHooks(unittest.TestCase):
+    def run_hook(self, event, env_extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("V1RUS_MISSION")}
+        env.update(env_extra)
+        r = subprocess.run([sys.executable, str(HOOKS)], input=json.dumps(event), env=env,
+                           capture_output=True, text=True)
+        return r
+
+    def test_noop_outside_a_mission(self):
+        r = self.run_hook({"hook_event_name": "Stop"}, {})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_stop_blocks_until_outcome_and_guard_protects_mission_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {"V1RUS_MISSION": "m", "V1RUS_MISSION_DIR": d, "V1RUS_MISSION_SESSION": "1", "V1RUS_MISSION_STEP": "S1"}
+            r = self.run_hook({"hook_event_name": "Stop"}, env)
+            self.assertEqual(json.loads(r.stdout)["decision"], "block")
+            self.assertEqual(self.run_hook({"hook_event_name": "Stop", "stop_hook_active": True}, env).stdout, "")
+            os.makedirs(os.path.join(d, "runtime", "outcomes"))
+            Path(d, "runtime", "outcomes", "1.json").write_text("{}")
+            self.assertEqual(self.run_hook({"hook_event_name": "Stop"}, env).stdout, "")
+            r = self.run_hook({"hook_event_name": "PreToolUse",
+                               "tool_input": {"file_path": os.path.join(d, "mission.json")}}, env)
+            self.assertEqual(r.returncode, 2)
+            replan = dict(env, V1RUS_MISSION_STEP="replan:S1")
+            self.assertEqual(self.run_hook({"hook_event_name": "PreToolUse",
+                                            "tool_input": {"file_path": os.path.join(d, "mission.json")}}, replan).returncode, 0)
+            self.assertEqual(self.run_hook({"hook_event_name": "PreToolUse",
+                                            "tool_input": {"file_path": os.path.join(d, "requirements.md")}}, replan).returncode, 2)
+            r = self.run_hook({"hook_event_name": "StopFailure", "error": "rate_limit"}, env)
+            self.assertEqual(json.loads(Path(d, "runtime", "failures", "1.json").read_text())["error"], "rate_limit")
+
+
+if __name__ == "__main__":
+    unittest.main()

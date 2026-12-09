@@ -1,13 +1,14 @@
 ---
 name: check
-description: "Verification gate — run the project's build, its static analysis, and only the tests the current change can actually affect, then report one PASS or FAIL with the real failing output. This is the 'does it work' gate (L0 build + L1 static analysis + L2 scoped tests), distinct from finalize (how the code is written) and acceptance (what the code does). Load when asked to check, verify, or validate a change, between finalize rounds, after applying fixes, or before offering a PR. Never edits code."
+description: |-
+  Verification gate: runs the project's build, static analysis and only the tests the change can affect, then reports one PASS or FAIL with the real failing output. Use after a change and before finalize or acceptance; long runs go to the verifier agent.
 ---
 
 # Check
 
 Run the verification levels the change requires and report a single verdict. This skill **executes
 and diagnoses — it never edits code.** A failure is reported back to whoever wrote the change; the
-author fixes it (see the `v1rus-qa` skill § 4).
+author fixes it (`v1rus-workflow` skill, *author fixes broken tests*).
 
 `check` owns **whether it works**. `finalize` owns **how it is written**. The acceptance gate owns
 **what it does**. Running one does not close another.
@@ -15,7 +16,7 @@ author fixes it (see the `v1rus-qa` skill § 4).
 ## Scope the run to the change — do not reflexively run everything
 
 A full multi-minute suite after every edit is waste. Pick the level from what the change can
-affect (the rule is defined once in the `v1rus-qa` skill § "Test re-run scope"):
+affect (the rule is defined once in the `v1rus-workflow` skill, *test re-run scope*):
 
 | Change | What to run |
 |---|---|
@@ -51,11 +52,10 @@ Run the tests covering the changed behaviour. Below complexity 7 no tests were w
 change, so L2 here means "the existing suite for the affected module still passes", not "new tests
 exist".
 
-**Delegate long runs.** If the project provides a `test-runner` agent, dispatch the run to it — a
-multi-minute build must not consume the orchestrating session's context. Otherwise run it directly
-and keep the output out of context by capturing failures only.
+**Delegate long runs.** Dispatch a multi-minute build or test run to `v1rus-core:verifier` — it must
+not consume the orchestrating session's context. A short run may go directly; capture failures only.
 
-A skipped or `@Ignore`d test without a tracked-issue link is a FAIL, not a pass (`v1rus-qa` § 4).
+A skipped or `@Ignore`d test without a tracked-issue link is a FAIL, not a pass (`v1rus-workflow`, *author fixes broken tests*).
 
 ## Report
 

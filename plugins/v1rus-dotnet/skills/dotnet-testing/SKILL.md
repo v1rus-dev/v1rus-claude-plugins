@@ -5,7 +5,7 @@ description: "How tests are written and run in a v1rus ASP.NET Core project: xUn
 
 # .NET Testing
 
-**Whether tests are written at all is decided by the complexity band, not here** — see the `v1rus-qa`
+**Whether tests are written at all is decided by the complexity band, not here** — see the `v1rus-workflow`
 skill (tests from complexity 7 upward; below that verification is build + static analysis + the quality
 gate). This skill covers *how* they are written when warranted.
 
@@ -121,7 +121,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 - No test depends on the machine's time zone, culture or environment variables. Pin the culture in the
   test when the code under test formats anything.
 - A flaky test is a failing test. Quarantining one needs a tracked issue in the skip reason; a bare
-  `Skip = "flaky"` is forbidden (`v1rus-qa` § 4).
+  `Skip = "flaky"` is forbidden (`v1rus-workflow`, "author fixes broken tests").
 
 ## Running
 
@@ -138,4 +138,4 @@ agent so a full suite does not consume the orchestrating session's context.
 ## Non-negotiable
 
 Whoever breaks an existing test fixes it in the same change. A `Skip` without a tracked-issue reference is
-forbidden, and a red suite is never merged — `v1rus-qa` § 4.
+forbidden, and a red suite is never merged — `v1rus-workflow`, "author fixes broken tests".

@@ -27,5 +27,5 @@ The four that cause production bugs:
 Depth lives in the sibling skills: `ts-project-config` (tsconfig, ESM, build vs typecheck),
 `ts-type-modelling`, `ts-boundaries-validation`, `ts-error-handling`, `ts-async`,
 `ts-package-structure`, `ts-lint-and-format`. Process, gates and complexity bands come from
-`v1rus-workflow` and `v1rus-qa`; logging from `v1rus-logging`; adding any package from
-`v1rus-dependencies`.
+`v1rus-workflow`; logging from `v1rus-logging`; adding any package from
+`evaluate-dependency`.

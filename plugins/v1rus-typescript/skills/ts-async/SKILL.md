@@ -56,7 +56,7 @@ Sequential awaiting is a decision, and the reader must be able to tell that it w
 For concurrency over **unbounded** input, do not map the whole array into promises — firing ten
 thousand requests at once is a different failure. Bound it: a fixed-size worker loop over a shared
 iterator, a chunked loop, or the project's existing concurrency limiter (a new one is a dependency
-decision, `v1rus-dependencies`).
+decision, `evaluate-dependency`).
 
 ## Choosing the combinator
 

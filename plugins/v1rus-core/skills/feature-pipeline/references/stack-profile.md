@@ -1,7 +1,7 @@
 # Stack profiles — how the pipeline learns the stack
 
-The pipeline's spine agents (`feature-architect`, `feature-designer`, `feature-developer`,
-`test-planner`, `test-writer`, `feature-finalizer`) are **stack-agnostic**: they own the phase, the
+The pipeline's spine agents (`planner`, `designer`, `implementer`, `test-writer`) are
+**stack-agnostic**: they own the phase, the
 artifact and the gate, not the technology. Everything technology-shaped — the layer names, the
 sections of `architecture-plan.md`, which convention skill owns which rule, where tests live and on
 what, how to compile-check — comes from a **stack profile** shipped by the technology layer.
@@ -66,8 +66,8 @@ carries the profile explicitly:
 > must use, which convention skills apply, where tests live, how to verify. Then read the project's
 > `CLAUDE.md` for the concrete names.
 
-Reviewers and the reporter do not need it: `code-reviewer` and the `*-expert` agents review against
-the project's own conventions, and `feature-reporter` summarises artifacts.
+Reviewers do not need it: `reviewer` and `expert-reviewer` review against the project's own
+conventions.
 
 ## Fallback — no profile available
 
@@ -95,11 +95,13 @@ A new stack layer's profile is complete when it answers all of these — nothing
 5. **Presentation pattern** — the state-holder shape and its rules.
 6. **Design-spec mapping** — how a design maps onto the project's design system.
 7. **Tests** — location, framework, doubles policy, naming, what is out of scope.
-8. **Verification** — codegen/compile-check steps, which `test-runner` owns the full run, what never to read.
-9. **Implementation escalation targets** — the engineer agents this stack provides (`feature-developer`
-   stays the floor).
-10. **Finalizer stack checklist** — the stack-specific cleanup items.
-11. **Typical expert reviews** — which specialists this stack's changes usually warrant.
+8. **Verification** — codegen/compile-check steps, which agent runs the build and tests (default
+   `v1rus-core:verifier`; name the stack's own agent only if it ships one), what never to read.
+9. **Implementation escalation targets** — the engineer agents this stack provides, if any
+   (`implementer` stays the floor; KMP and Android ship none).
+10. **Finalizer stack checklist** — the stack-specific cleanup items; the orchestrator passes them to
+    the `implementer`, which applies them before returning.
+11. **Typical expert reviews** — which `expert-reviewer` lenses this stack's changes usually warrant.
 
 What a profile must **not** contain: phase order, gates, complexity bands, artifact names, commit
 discipline, the return contract or the language rule — those are the pipeline's, and duplicating them

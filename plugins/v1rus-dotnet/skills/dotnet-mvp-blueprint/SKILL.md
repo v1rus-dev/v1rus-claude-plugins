@@ -62,7 +62,7 @@ plan, `CLAUDE.md`, the file contents to write once the tree exists.
 | 1 | Delete the sample | the `/` minimal endpoint in `Program.cs`, `Class1.cs` in each classlib, `UnitTest1.cs` in each test project |
 | 2 | Add `Directory.Build.props` + `Directory.Packages.props` | §5 — before adding any package, or the versions land in the `.csproj` files |
 | 3 | Wire the project references | §3 — the direction is the architecture (`dotnet-architecture`) |
-| 4 | Add packages by role | §4, each version resolved through the `v1rus-dependencies` gate |
+| 4 | Add packages by role | §4, each version resolved through the `evaluate-dependency` gate |
 | 5 | Skeleton (§6), then slice (§7) | inside-out: domain → application → infrastructure → endpoint |
 | 6 | Verify | §9 |
 
@@ -96,7 +96,7 @@ tests/<Product>.ArchitectureTests/ one fact per dependency rule
 
 ## 4. Baseline dependency set, by role
 
-Names only. **Every version is resolved at plan time through the `v1rus-dependencies` gate** and
+Names only. **Every version is resolved at plan time through the `evaluate-dependency` gate** and
 CVE-checked there — nothing is added from memory. Add approved packages with `dotnet add package`, which
 writes to `Directory.Packages.props` under central package management.
 
@@ -110,7 +110,7 @@ writes to `Directory.Packages.props` under central package management.
 | Observability | `OpenTelemetry.Extensions.Hosting` + the ASP.NET Core, `HttpClient` and EF Core instrumentations + the OTLP exporter | mandatory |
 | Health | `Microsoft.Extensions.Diagnostics.HealthChecks` + the provider-specific check | mandatory |
 | Auth | `Microsoft.AspNetCore.Authentication.JwtBearer` | with the first protected endpoint |
-| Testing | `xunit`, the runner, `Microsoft.AspNetCore.Mvc.Testing`, `Testcontainers.<provider>`, a fake time provider package, an assertion library if the team uses one | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-qa`) |
+| Testing | `xunit`, the runner, `Microsoft.AspNetCore.Mvc.Testing`, `Testcontainers.<provider>`, a fake time provider package, an assertion library if the team uses one | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-workflow`) |
 | Architecture tests | reflection over assembly references, or an architecture-testing package | mandatory |
 | Mediator | **none by default** — see the plugin README's design notes | — |
 | Mapping library | **none by default** — mapping is a hand-written `ToDomain()` / `From()` method, which is greppable, debuggable and fails at compile time | — |
@@ -172,7 +172,7 @@ success and 400 `ValidationProblem` on bad input; `GET /{id}` returns 200 or 404
 `AsNoTracking` and projects to the response DTO — so the default is right in the file everyone copies.
 
 Slice tests — a unit test per handler outcome and an integration test per status code — are written when
-the complexity band calls for them (`v1rus-qa`); the status-code coverage above is required either way.
+the complexity band calls for them (`v1rus-workflow`); the status-code coverage above is required either way.
 
 ## 8. Project `CLAUDE.md` inputs
 
@@ -215,10 +215,10 @@ the exact command for anything it could not run — never claiming a level it sk
 
 | Scaffold role | Agent |
 |---|---|
-| `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`, `global.json`, project references, Dockerfile | `v1rus-dotnet:dotnet-engineer` — there is no separate build agent here (`v1rus-kotlin:build-engineer` is JVM/Gradle and does not apply) |
+| `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`, `global.json`, project references, Dockerfile | `v1rus-dotnet:dotnet-engineer` — there is no separate build agent here |
 | `Domain`, `Application`, `Infrastructure`, `Api`, DI, configuration | `v1rus-dotnet:dotnet-engineer` |
 | Verification runs | `v1rus-dotnet:test-runner` |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 There is no UI implementer in this layer and none is needed.
 

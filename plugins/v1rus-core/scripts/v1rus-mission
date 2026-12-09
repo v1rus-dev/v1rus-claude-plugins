@@ -1,0 +1,1196 @@
+#!/usr/bin/env python3
+"""v1rus-mission: drive a planned mission one step per fresh Claude Code session.
+
+    v1rus-mission run <slug> [--project DIR] [--detach]   start or resume the mission
+    v1rus-mission status [<slug>] [--project DIR]          show progress
+    v1rus-mission stop <slug> [--project DIR]              interrupt the session and stop (or kill the runner)
+    v1rus-mission validate <slug> [--project DIR]          check mission.json
+    v1rus-mission watch <slug> [--project DIR] [--problems-only] block until the next event, print it, exit
+    v1rus-mission mark <slug> <step> done|retry|blocked|replan [--note TEXT]
+                                                           record a step outcome (used by the step session)
+
+State lives in <project>/.claude/tasks/<slug>/: mission.json (steps), progress.md, decisions.md,
+failed.md, blocker.md (committed) and runtime/ (runner state, logs, locks; never committed).
+
+Each step runs as `claude -p "/v1rus-core:mission-step <slug>"` in a new session. After it the runner
+verifies the result itself (a new commit and the step's check command), then picks the next step,
+retries, waits out a usage limit or a network outage and resumes the interrupted session, or stops for
+a human. Standard library only; Linux and macOS, Windows best effort (no desktop notification).
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import uuid
+
+try:
+    import fcntl
+except ImportError:  # Windows: no advisory locks; the pid file still guards
+    fcntl = None
+
+WINDOWS = os.name == "nt"
+VERSION = 1
+STEP_STATUSES = ("todo", "done", "blocked")
+DEFAULT_BUDGET = {
+    "attempts_per_step": 3,       # sessions on one step without a new commit before it is blocked
+    "session_factor": 3,          # total sessions <= factor * steps + 2
+    "session_timeout_min": 180,   # a single session is interrupted after this
+    "check_timeout_min": 60,      # the runner's own run of a step's check command
+    "long_wait_notify_h": 24,     # notify once when waiting for a limit or the network this long
+    "max_replans": 3,             # replan sessions per mission
+    "growth_factor": 2,           # steps after replans <= factor * steps planned at the start
+}
+NET_BACKOFF = [60, 120, 300, 600, 1800]
+LIMIT_POLL = 900                  # retry interval when a limit's reset time cannot be parsed
+RESET_MARGIN = 120
+
+RATE_RX = re.compile(r"usage limit|session limit|weekly limit|rate.?limit|limit reached|hit your .{0,20}limit", re.I)
+NET_RX = re.compile(
+    r"unable to connect|no response from api|socket|timed? ?out|timeout|econn|enotfound|eai_again|"
+    r"network|overloaded|stream idle|stalled|server_error|\b5\d\d\b|connection (?:reset|refused|error)", re.I)
+AUTH_RX = re.compile(r"authenticat|oauth|not logged in|log ?in again|account_on_hold|invalid api key|\b401\b|\b403\b", re.I)
+BILLING_RX = re.compile(r"billing|credit balance|out of credits|payment", re.I)
+RESET_RX = re.compile(
+    r"resets?(?:\s+at)?\s+(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?"
+    r"(?:\s*\(([^)]+)\))?", re.I)
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+# --------------------------------------------------------------------------- clock (fakeable in tests)
+
+class Clock:
+    """Real time, or virtual time when V1RUS_MISSION_FAKE_TIME is set (tests never sleep)."""
+
+    def __init__(self):
+        self.fake = os.environ.get("V1RUS_MISSION_FAKE_TIME")
+        self.t = float(self.fake) if self.fake not in (None, "", "1") else time.time()
+
+    def now(self):
+        return self.t if self.fake else time.time()
+
+    def sleep(self, seconds):
+        if self.fake:
+            self.t += max(0.0, seconds)
+        else:
+            time.sleep(max(0.0, seconds))
+
+
+# --------------------------------------------------------------------------- paths and files
+
+class Mission:
+    def __init__(self, project, slug):
+        self.project = os.path.abspath(project)
+        self.slug = slug
+        self.dir = os.path.join(self.project, ".claude", "tasks", slug)
+        self.rt = os.path.join(self.dir, "runtime")
+        self.file = os.path.join(self.dir, "mission.json")
+
+    def p(self, *parts):
+        return os.path.join(self.dir, *parts)
+
+    def r(self, *parts):
+        return os.path.join(self.rt, *parts)
+
+    def ensure_runtime(self):
+        for d in (self.rt, self.r("outcomes"), self.r("failures"), self.r("sessions")):
+            os.makedirs(d, exist_ok=True)
+        gi = self.r(".gitignore")
+        if not os.path.exists(gi):
+            with open(gi, "w") as f:
+                f.write("*\n")
+
+    def load(self):
+        with open(self.file, encoding="utf-8") as f:
+            return json.load(f)
+
+    def save(self, data):
+        write_json(self.file, data)
+
+    def state(self):
+        try:
+            with open(self.r("runner.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"sessions": 0, "events": []}
+
+    def save_state(self, st):
+        write_json(self.r("runner.json"), st)
+
+
+def write_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def append(path, text):
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+
+
+def stamp(clock):
+    return dt.datetime.fromtimestamp(clock.now()).strftime("%Y-%m-%d %H:%M")
+
+
+# --------------------------------------------------------------------------- validation
+
+def validate(data):
+    errs = []
+    if data.get("version") != VERSION:
+        errs.append("version must be %d" % VERSION)
+    for k in ("slug", "goal", "branch"):
+        if not isinstance(data.get(k), str) or not data.get(k):
+            errs.append("missing %s" % k)
+    if "model" in data and (not isinstance(data["model"], str) or not data["model"].strip()):
+        errs.append("model must be a model name, an alias or \"session\"")
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return errs + ["steps must be a non-empty list"]
+    ids = [s.get("id") for s in steps if isinstance(s, dict)]
+    if len(ids) != len(steps) or len(set(ids)) != len(ids) or not all(isinstance(i, str) and i for i in ids):
+        errs.append("every step needs a unique string id")
+    for s in steps:
+        if not isinstance(s, dict):
+            continue
+        sid = s.get("id")
+        for k in ("title", "acceptance"):
+            if not isinstance(s.get(k), str) or not s.get(k):
+                errs.append("%s: missing %s" % (sid, k))
+        if s.get("status", "todo") not in STEP_STATUSES:
+            errs.append("%s: status must be one of %s" % (sid, ", ".join(STEP_STATUSES)))
+        if "model" in s and (not isinstance(s["model"], str) or not s["model"].strip()):
+            errs.append("%s: model must be a model name, an alias or \"session\"" % sid)
+        if "mcp" in s and not isinstance(s["mcp"], bool):
+            errs.append("%s: mcp must be true or false" % sid)
+        for dep in s.get("after", []):
+            if dep not in ids:
+                errs.append("%s: unknown dependency %s" % (sid, dep))
+            if dep == sid:
+                errs.append("%s: depends on itself" % sid)
+    if not errs and has_cycle(steps):
+        errs.append("step dependencies form a cycle")
+    return errs
+
+
+def has_cycle(steps):
+    deps = {s["id"]: list(s.get("after", [])) for s in steps}
+    seen, stack = set(), set()
+
+    def visit(n):
+        if n in stack:
+            return True
+        if n in seen:
+            return False
+        seen.add(n)
+        stack.add(n)
+        if any(visit(d) for d in deps.get(n, [])):
+            return True
+        stack.discard(n)
+        return False
+
+    return any(visit(n) for n in deps)
+
+
+def budget(data):
+    b = dict(DEFAULT_BUDGET)
+    b.update({k: v for k, v in (data.get("budget") or {}).items() if k in DEFAULT_BUDGET})
+    return b
+
+
+def next_step(data):
+    done = {s["id"] for s in data["steps"] if s.get("status") == "done"}
+    for s in data["steps"]:
+        if s.get("status", "todo") == "todo" and all(d in done for d in s.get("after", [])):
+            return s
+    return None
+
+
+def step_by_id(data, sid):
+    for s in data["steps"]:
+        if s["id"] == sid:
+            return s
+    return None
+
+
+# --------------------------------------------------------------------------- error classification
+
+def classify(text, failure_error=None):
+    """-> rate_limit | network | auth | billing | other"""
+    fe = (failure_error or "").lower()
+    if fe == "rate_limit":
+        return "rate_limit"
+    if fe in ("server_error", "max_output_tokens"):
+        return "network"
+    if fe in ("authentication_failed", "oauth_org_not_allowed", "account_on_hold", "cloud_credential_error"):
+        return "auth"
+    if fe == "billing_error":
+        return "billing"
+    t = text or ""
+    if BILLING_RX.search(t):
+        return "billing"
+    if RATE_RX.search(t):
+        return "rate_limit"
+    if AUTH_RX.search(t):
+        return "auth"
+    if NET_RX.search(t):
+        return "network"
+    return "other"
+
+
+def parse_reset(text, now_ts):
+    """Epoch seconds of the reset named in a limit message ('resets 3:45pm', 'resets Mon 12:00am'), or None."""
+    m = RESET_RX.search(text or "")
+    if not m:
+        return None
+    wd, hh, mm, ampm, tzname = m.groups()
+    hour, minute = int(hh), int(mm or 0)
+    if ampm:
+        hour = hour % 12 + (12 if ampm.lower() == "pm" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    tz = None
+    if tzname:
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo(tzname.strip())
+        except Exception:
+            tz = None
+    now = dt.datetime.fromtimestamp(now_ts, tz) if tz else dt.datetime.fromtimestamp(now_ts)
+    cand = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if wd:
+        delta = (WEEKDAYS.index(wd.lower()[:3]) - now.weekday()) % 7
+        cand += dt.timedelta(days=delta)
+        if cand <= now:
+            cand += dt.timedelta(days=7)
+    elif cand <= now:
+        cand += dt.timedelta(days=1)
+    return cand.timestamp()
+
+
+def network_up():
+    probe = os.environ.get("V1RUS_MISSION_NET_PROBE", "api.anthropic.com:443")
+    if probe == "up":
+        return True
+    if probe == "down":
+        return False
+    host, _, port = probe.rpartition(":")
+    try:
+        with socket.create_connection((host, int(port)), timeout=10):
+            return True
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------------------- git and notifications
+
+def git(project, *args, check=False):
+    r = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError("git %s: %s" % (" ".join(args), r.stderr.strip()))
+    return r
+
+
+def head(project):
+    return git(project, "rev-parse", "HEAD").stdout.strip()
+
+
+def commit_bookkeeping(m, message):
+    files = [os.path.relpath(m.p(n), m.project) for n in
+             ("mission.json", "progress.md", "decisions.md", "failed.md", "blocker.md", "REPORT.md")
+             if os.path.exists(m.p(n))]
+    if not files:
+        return
+    git(m.project, "add", "--", *files)
+    if git(m.project, "diff", "--cached", "--quiet").returncode:
+        git(m.project, "commit", "-q", "-m", message)
+
+
+# --------------------------------------------------------------------------- processes (per platform)
+
+def pid_alive(pid):
+    """True while the process exists. Never os.kill(pid, 0) on Windows: there it terminates the process."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = wintypes.HANDLE
+        h = k.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = wintypes.DWORD()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259            # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def detached_kwargs(console=True):
+    """Popen arguments that put the child in its own group, out of reach of the terminal closing."""
+    if WINDOWS:
+        flags = 0x00000200                               # CREATE_NEW_PROCESS_GROUP
+        flags |= 0x08000000 if console else 0x00000008   # CREATE_NO_WINDOW | DETACHED_PROCESS
+        return {"creationflags": flags}
+    return {"start_new_session": True}
+
+
+def interrupt_group(pid):
+    try:
+        if WINDOWS:
+            os.kill(pid, signal.CTRL_BREAK_EVENT)
+        else:
+            os.killpg(pid, signal.SIGINT)
+    except OSError:
+        pass
+
+
+def kill_group(pid):
+    try:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+        else:
+            os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def process_table_windows():
+    """{pid: (parent pid, exe name)} from a Toolhelp snapshot."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_char * 260)]
+    k = ctypes.windll.kernel32
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = k.CreateToolhelp32Snapshot(0x2, 0)            # TH32CS_SNAPPROCESS
+    table, e = {}, Entry()
+    e.dwSize = ctypes.sizeof(Entry)
+    ok = k.Process32First(snap, ctypes.byref(e))
+    while ok:
+        table[e.th32ProcessID] = (e.th32ParentProcessID, e.szExeFile.decode(errors="replace"))
+        ok = k.Process32Next(snap, ctypes.byref(e))
+    k.CloseHandle(snap)
+    return table
+
+
+def looks_like_claude(command):
+    """A Claude Code process: the native `claude` binary, or node/bun running the npm package."""
+    words = command.replace("\\", "/").split()
+    if not words:
+        return False
+    first = os.path.basename(words[0]).lower()
+    if first.startswith("claude"):
+        return True
+    return first.split(".")[0] in ("node", "bun") and len(words) > 1 and (
+        os.path.basename(words[1]).lower().startswith("claude") or "claude-code" in words[1].lower())
+
+
+def session_pid():
+    """Pid of the Claude Code process this command runs under (walks up the parents), or None.
+
+    A watcher exits after every event and is started again, so the owner of a mission's watch is the
+    session, not the short-lived watch process. V1RUS_WATCH_OWNER_PID overrides (tests)."""
+    if os.environ.get("V1RUS_WATCH_OWNER_PID"):
+        return int(os.environ["V1RUS_WATCH_OWNER_PID"])
+    try:
+        table = process_table_windows() if WINDOWS else None
+    except (OSError, AttributeError, ValueError):
+        return None
+    pid = os.getppid()
+    for _ in range(12):
+        if pid <= 1:
+            return None
+        if WINDOWS:
+            if pid not in table:
+                return None
+            ppid, command = table[pid]
+        else:
+            try:
+                r = subprocess.run(["ps", "-o", "ppid=", "-o", "command=", "-p", str(pid)],
+                                   capture_output=True, text=True)
+            except OSError:
+                return None
+            parts = r.stdout.strip().split(None, 1)
+            if len(parts) < 2:
+                return None
+            ppid, command = int(parts[0]), parts[1]
+        if looks_like_claude(command):
+            return pid
+        pid = ppid
+    return None
+
+
+def notify(m, title, body, log):
+    log("NOTIFY %s: %s" % (title, body))
+    cmd = None
+    if shutil.which("notify-send"):
+        cmd = ["notify-send", title, body]
+    elif shutil.which("osascript"):
+        cmd = ["osascript", "-e", 'display notification %s with title %s' % (json.dumps(body), json.dumps(title))]
+    if cmd and not os.environ.get("V1RUS_MISSION_NO_NOTIFY"):
+        subprocess.run(cmd, capture_output=True)
+
+
+# --------------------------------------------------------------------------- one session
+
+def load_env(m):
+    """Variables from the task's env.sh (tool locations found by the preflight), or {}."""
+    path = m.p("env.sh")
+    if not os.path.exists(path):
+        return {}
+    r = subprocess.run(["bash", "-c", 'set -a; . "$1" >/dev/null 2>&1; env -0', "_", path],
+                       capture_output=True, cwd=m.project)
+    if r.returncode:
+        return {}
+    base = dict(os.environ)
+    out = {}
+    for item in r.stdout.split(b"\0"):
+        k, sep, v = item.decode("utf-8", "replace").partition("=")
+        if sep and k and base.get(k) != v and not k.startswith(("BASH", "SHLVL", "_")) and k not in ("PWD", "OLDPWD"):
+            out[k] = v
+    return out
+
+
+def claude_bin():
+    return os.environ.get("V1RUS_MISSION_CLAUDE", "claude")
+
+
+def claude_cmd():
+    """The claude command as argv; on Windows paths keep their backslashes and claude.cmd is found."""
+    cmd = shlex.split(claude_bin(), posix=not WINDOWS)
+    if WINDOWS and cmd:
+        cmd = [c.strip('"') for c in cmd]
+        cmd[0] = shutil.which(cmd[0]) or cmd[0]
+    return cmd
+
+
+def run_session(m, n, step_id, resume_id, b, clock, log):
+    """Run one claude -p session; returns (exit_code, parsed_result_or_None, raw_text)."""
+    prompt = "/v1rus-core:mission-step %s" % m.slug
+    cmd = claude_cmd() + ["-p"]
+    session_id = resume_id or str(uuid.uuid4())
+    if resume_id:
+        cmd += ["--resume", resume_id]
+        prompt = ("Continue the mission step you were working on (%s). The previous turn was cut off (a usage "
+                  "limit, a network error or the runner itself stopped); check `git status` for work in progress, "
+                  "pick up where it stopped and finish the step protocol." % step_id)
+    else:
+        cmd += ["--session-id", session_id]
+    cmd += [prompt, "--output-format", "json", "--permission-mode", "auto", "--permission-prompts", "none",
+            "--name", "mission-%s-%d" % (m.slug, n)]
+    data = m.load()
+    step = step_by_id(data, step_id) or {}
+    model = (step.get("model") or data.get("model")) if step else None   # final and replan: session model
+    if model and model != "session" and m.state().get("no_progress", {}).get(step_id):
+        log("session %d: step %s made no progress on %s; this attempt runs on the session's model" % (n, step_id, model))
+        model = None                                # escalate after a failed attempt
+    if model and model != "session":
+        cmd += ["--model", model]
+    if not step.get("mcp"):                         # last: --mcp-config takes several values
+        cmd += ["--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
+    env = dict(os.environ)
+    env.update(load_env(m))
+    env.update({
+        "V1RUS_MISSION": m.slug,
+        "V1RUS_MISSION_DIR": m.dir,
+        "V1RUS_MISSION_STEP": step_id,
+        "V1RUS_MISSION_SESSION": str(n),
+        "V1RUS_MISSION_BIN": os.path.abspath(__file__),
+    })
+    if resume_id:
+        env["CLAUDE_CODE_RESUME_INTERRUPTED_TURN"] = "1"
+    log("session %d: step %s%s" % (n, step_id, " (resume %s)" % resume_id if resume_id else ""))
+    out_path = m.r("sessions", "%d.out" % n)
+    timeout = None if os.environ.get("V1RUS_MISSION_FAKE_TIME") else b["session_timeout_min"] * 60
+    with open(out_path, "w", encoding="utf-8") as out:
+        proc = subprocess.Popen(cmd, cwd=m.project, env=env, stdout=out, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, **detached_kwargs(console=True))
+        st = m.state()
+        st["child_pid"] = proc.pid
+        st["child_session"] = {"id": session_id, "step": step_id, "n": n}   # lets a restarted runner resume it
+        m.save_state(st)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log("session %d: timeout after %d min, interrupting" % (n, b["session_timeout_min"]))
+            interrupt_group(proc.pid)
+            try:
+                code = proc.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                kill_group(proc.pid)
+                code = proc.wait()
+    if read_outcome(m, n) is not None:            # without an outcome the session can still be resumed
+        st = m.state()
+        st.pop("child_session", None)
+        m.save_state(st)
+    with open(out_path, encoding="utf-8", errors="replace") as f:
+        raw = f.read()
+    parsed = None
+    for line in reversed(raw.strip().splitlines()):
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and ("session_id" in obj or "result" in obj):
+            parsed = obj
+            break
+    if parsed is None:
+        try:
+            obj = json.loads(raw)
+            parsed = obj if isinstance(obj, dict) else None
+        except ValueError:
+            pass
+    return code, parsed, raw
+
+
+def read_outcome(m, n):
+    try:
+        with open(m.r("outcomes", "%d.json" % n), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def read_failure(m, n):
+    try:
+        with open(m.r("failures", "%d.json" % n), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def run_check(m, step, b, log, cmd=None, label=None):
+    """The runner's own verification of a step marked done (or the preflight). -> (ok, tail_of_output)"""
+    cmd = cmd or step.get("check")
+    if not cmd:
+        return True, ""
+    log("check %s: %s" % (label or step["id"], cmd))
+    env = dict(os.environ)
+    env.update(load_env(m))
+    try:
+        r = subprocess.run(cmd, shell=True, cwd=m.project, capture_output=True, text=True, env=env,
+                           timeout=b["check_timeout_min"] * 60)
+    except subprocess.TimeoutExpired:
+        return False, "check timed out after %d min" % b["check_timeout_min"]
+    tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-40:])
+    return r.returncode == 0, tail
+
+
+# --------------------------------------------------------------------------- the loop
+
+def run(m, clock):
+    m.ensure_runtime()
+    lock = open(m.r("runner.lock"), "w")
+    if fcntl:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("another runner holds %s" % m.r("runner.lock"), file=sys.stderr)
+            return 4
+    lock.write(str(os.getpid()))
+    lock.flush()
+
+    def log(msg):
+        line = "[%s] %s" % (stamp(clock), msg)
+        append(m.r("runner.log"), line)
+        print(line, flush=True)
+
+    def on_term(signum, frame):                   # `kill <runner>` stops the mission, not just the runner
+        with open(m.r("stop.request"), "w") as f:
+            f.write("stop\n")
+        child = m.state().get("child_pid")
+        if child:
+            interrupt_group(child)
+    if not WINDOWS:
+        signal.signal(signal.SIGTERM, on_term)
+
+    data = m.load()
+    errs = validate(data)
+    if errs:
+        log("mission.json invalid: " + "; ".join(errs))
+        return 2
+    b = budget(data)
+    st = m.state()
+    st.update({"pid": os.getpid(), "status": "running"})
+    st.setdefault("sessions", 0)
+    st.setdefault("no_progress", {})
+    st.setdefault("replans", 0)
+    st.setdefault("initial_steps", len(data["steps"]))
+    m.save_state(st)
+    if os.path.exists(m.r("stop.request")):
+        os.remove(m.r("stop.request"))
+    cur = git(m.project, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if cur != data["branch"]:
+        r = git(m.project, "checkout", data["branch"])
+        if r.returncode:
+            r = git(m.project, "checkout", "-b", data["branch"])
+        if r.returncode:
+            log("cannot switch to branch %s: %s" % (data["branch"], r.stderr.strip()))
+            return 2
+    if data.get("preflight") and next_step(data) is not None:
+        ok, tail = run_check(m, None, b, log, cmd=data["preflight"], label="preflight")
+        if not ok:
+            append(m.p("blocker.md"), "## %s — preflight\n\nThe preflight build is red before any step ran; the "
+                   "environment needs fixing (see env.sh and the interview notes).\n\n```\n%s\n```\n" % (stamp(clock), tail))
+            commit_bookkeeping(m, "[%s] mission: blocked on preflight" % m.slug)
+            return finish(m, st, "blocked", log, "preflight build is red; see blocker.md")
+    max_sessions = b["session_factor"] * len(data["steps"]) + 2
+    resume_id = resume_step = None
+    stale = st.pop("child_session", None)
+    if stale and stale.get("id") and read_outcome(m, stale.get("n")) is None:
+        sid = stale.get("step", "")
+        target = step_by_id(data, sid.split(":", 1)[1] if sid.startswith("replan:") else sid)
+        if sid == "final" or (target and target.get("status", "todo") == "todo"):
+            resume_id, resume_step = stale["id"], sid
+            log("previous runner stopped during session %s (%s); resuming that session" % (stale.get("n"), sid))
+    m.save_state(st)
+    wait_started = None
+    notified_long_wait = False
+    log("mission %s: %d steps, budget %d sessions" % (m.slug, len(data["steps"]), max_sessions))
+
+    while True:
+        if os.path.exists(m.r("stop.request")):
+            return finish(m, st, "stopped", log, None)
+        data = m.load()
+        replan_of = st.get("pending_replan")
+        step = step_by_id(data, replan_of) if replan_of else next_step(data)
+        if replan_of and step is None:
+            st.pop("pending_replan", None)
+            replan_of, step = None, next_step(data)
+        final = step is None
+        if final:
+            if any(s.get("status") == "blocked" for s in data["steps"]):
+                return finish(m, st, "blocked", log, "a step is blocked; see blocker.md")
+            if any(s.get("status", "todo") == "todo" for s in data["steps"]):
+                return finish(m, st, "blocked", log, "remaining steps wait on blocked dependencies")
+            if data.get("final", {}).get("status") == "done":
+                return complete(m, data, st, log)
+        step_id = "final" if final else ("replan:%s" % step["id"] if replan_of else step["id"])
+        if st["sessions"] >= max_sessions:
+            return finish(m, st, "budget", log, "session budget of %d used; see progress.md" % max_sessions)
+
+        st["sessions"] += 1
+        n = st["sessions"]
+        st["current"] = step_id
+        m.save_state(st)
+        before = head(m.project)
+        plan_before = m.load()
+        if resume_step and resume_step != step_id:
+            resume_id = None
+        code, res, raw = run_session(m, n, step_id, resume_id, b, clock, log)
+        disk = m.state()                          # run_session recorded the child; keep it in this copy
+        for key in ("child_session", "child_pid"):
+            if key in disk:
+                st[key] = disk[key]
+            else:
+                st.pop(key, None)
+        resume_id = resume_step = None
+        session_id = (res or {}).get("session_id")
+        outcome = read_outcome(m, n)
+        if outcome is None and os.path.exists(m.r("stop.request")):
+            log("session %d interrupted by a stop request; resume continues it" % n)
+            return finish(m, st, "stopped", log, None)
+        failure = read_failure(m, n)
+        text = " ".join(filter(None, [str((res or {}).get("result", "")), (failure or {}).get("details", ""),
+                                      (failure or {}).get("last_assistant_message", ""), raw[-2000:]]))
+        is_error = code != 0 or bool((res or {}).get("is_error")) or failure is not None
+
+        if outcome is None and is_error:
+            kind = classify(text, (failure or {}).get("error"))
+            log("session %d ended with %s (exit %s)" % (n, kind, code))
+            if kind in ("auth", "billing"):
+                append(m.p("blocker.md"), "## %s — %s\n\nClaude Code stopped with a %s error; fix it and run "
+                       "`v1rus-mission resume %s`.\n\n```\n%s\n```\n" % (stamp(clock), step_id, kind, m.slug, text[-800:]))
+                commit_bookkeeping(m, "[%s] mission: blocked on %s" % (m.slug, kind))
+                return finish(m, st, "blocked", log, "%s error needs you" % kind)
+            if kind in ("rate_limit", "network"):
+                if wait_started is None:
+                    wait_started = clock.now()
+                if kind == "rate_limit":
+                    reset = parse_reset(text, clock.now())
+                    delay = (reset - clock.now() + RESET_MARGIN) if reset else LIMIT_POLL
+                    log("usage limit: waiting %d min%s" % (delay // 60, " (reset time unknown, polling)" if not reset else ""))
+                    clock.sleep(delay)
+                else:
+                    i = 0
+                    while not network_up():
+                        d = NET_BACKOFF[min(i, len(NET_BACKOFF) - 1)]
+                        log("network down: retry in %d min" % (d // 60))
+                        clock.sleep(d)
+                        i += 1
+                        if not notified_long_wait and clock.now() - wait_started > b["long_wait_notify_h"] * 3600:
+                            notify(m, "Mission %s waiting" % m.slug, "No network for over %dh" % b["long_wait_notify_h"], log)
+                            notified_long_wait = True
+                        if os.path.exists(m.r("stop.request")):
+                            return finish(m, st, "stopped", log, None)
+                    clock.sleep(NET_BACKOFF[0] if i == 0 else 0)
+                if not notified_long_wait and clock.now() - wait_started > b["long_wait_notify_h"] * 3600:
+                    notify(m, "Mission %s waiting" % m.slug, "Waiting for a limit or the network for over %dh" % b["long_wait_notify_h"], log)
+                    notified_long_wait = True
+                st["sessions"] -= 1          # an interrupted session does not use the budget
+                m.save_state(st)
+                resume_id = session_id       # continue the interrupted session when we know it
+                continue
+        wait_started, notified_long_wait = None, False
+
+        progressed = head(m.project) != before
+        verdict = (outcome or {}).get("verdict")
+        note = (outcome or {}).get("note", "")
+        denials = (res or {}).get("permission_denials") or []
+        if denials:
+            names = sorted({str(d.get("tool_name", "?")) if isinstance(d, dict) else str(d) for d in denials})
+            append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\nThe harness denied %d tool call(s): %s. "
+                   "Find a path that does not need them, or mark the step blocked.\n" % (
+                       stamp(clock), step_id, n, len(denials), ", ".join(names)))
+        if replan_of:
+            r = finish_replan(m, st, b, plan_before, verdict, note, progressed, replan_of, clock, log)
+            if r is not None:
+                return r
+            data = m.load()
+            max_sessions = b["session_factor"] * len(data["steps"]) + 2
+            continue
+        if final:
+            if verdict == "done" and progressed:
+                data = m.load()
+                data.setdefault("final", {})["status"] = "done"
+                m.save(data)
+                commit_bookkeeping(m, "[%s] mission: final verification done" % m.slug)
+                continue
+            if verdict == "blocked":
+                commit_bookkeeping(m, "[%s] mission: final verification blocked" % m.slug)
+                return finish(m, st, "blocked", log, note or "final verification blocked")
+            log("final session %d did not complete (%s)" % (n, verdict or "no outcome"))
+            if count_no_progress(st, "final", progressed) >= b["attempts_per_step"]:
+                return finish(m, st, "blocked", log, "final verification failed %d times" % b["attempts_per_step"])
+            m.save_state(st)
+            continue
+
+        if verdict == "done":
+            if not progressed:
+                verdict, note = "retry", "marked done without a new commit"
+            else:
+                ok, tail = run_check(m, step, b, log)
+                if not ok:
+                    verdict, note = "retry", "runner check failed:\n```\n%s\n```" % tail
+        data = m.load()
+        s = step_by_id(data, step["id"])
+        s["attempts"] = s.get("attempts", 0) + 1
+        if verdict == "replan":
+            st["replans"] += 1
+            if st["replans"] > b["max_replans"]:
+                s["status"] = "blocked"
+                append(m.p("blocker.md"), "## %s — %s\n\nThe plan was revised %d times and still does not fit; "
+                       "the requirements or the plan need you.\n" % (stamp(clock), step["id"], b["max_replans"]))
+                log("step %s blocked: replan budget used" % step["id"])
+            else:
+                s["status"] = "todo"
+                st["pending_replan"] = step["id"]
+                log("step %s asks for a replan (%d/%d)" % (step["id"], st["replans"], b["max_replans"]))
+        elif verdict == "done":
+            s["status"] = "done"
+            s["commit"] = head(m.project)
+            st["no_progress"].pop(step["id"], None)
+            log("step %s done" % step["id"])
+        elif verdict == "blocked":
+            s["status"] = "blocked"
+            log("step %s blocked: %s" % (step["id"], note))
+        else:
+            s["status"] = "todo"
+            if verdict != "retry" or note.startswith("runner check") or note.startswith("marked done"):
+                append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\n%s\n" % (
+                    stamp(clock), step["id"], n, note or "session ended without recording an outcome"))
+            if count_no_progress(st, step["id"], progressed) >= b["attempts_per_step"]:
+                s["status"] = "blocked"
+                append(m.p("blocker.md"), "## %s — %s\n\n%d sessions without a new commit. Last notes are in "
+                       "failed.md.\n" % (stamp(clock), step["id"], b["attempts_per_step"]))
+                log("step %s blocked after %d sessions without progress" % (step["id"], b["attempts_per_step"]))
+        m.save(data)
+        m.save_state(st)
+        commit_bookkeeping(m, "[%s] mission: %s %s" % (m.slug, step["id"], s["status"]))
+        if s["status"] == "blocked":
+            return finish(m, st, "blocked", log, "step %s blocked; see blocker.md" % step["id"])
+
+
+def finish_replan(m, st, b, before, verdict, note, progressed, sid, clock, log):
+    """Check a replan session's mission.json. Returns an exit code to stop, or None to continue."""
+    key = "replan:%s" % sid
+    if verdict == "blocked":
+        st.pop("pending_replan", None)
+        commit_bookkeeping(m, "[%s] mission: replan of %s blocked" % (m.slug, sid))
+        return finish(m, st, "blocked", log, note or "replan blocked")
+    if verdict != "done":
+        log("replan session for %s did not complete (%s)" % (sid, verdict or "no outcome"))
+        if count_no_progress(st, key, progressed) >= b["attempts_per_step"]:
+            return finish(m, st, "blocked", log, "replan of %s failed %d times" % (sid, b["attempts_per_step"]))
+        m.save_state(st)
+        return None
+    try:
+        after = m.load()
+        errs = validate(after)
+    except (OSError, ValueError) as e:
+        after, errs = None, [str(e)]
+    if not errs:
+        old_done = {s["id"]: s for s in before["steps"] if s.get("status") == "done"}
+        new = {s["id"]: s for s in after["steps"]}
+        for i, s in old_done.items():
+            if new.get(i, {}).get("status") != "done" or new[i].get("title") != s.get("title"):
+                errs.append("done step %s was changed or removed" % i)
+        for k in ("goal", "branch", "budget", "slug", "preflight"):
+            if after.get(k) != before.get(k):
+                errs.append("%s was changed" % k)
+        if len(after["steps"]) > b["growth_factor"] * st["initial_steps"]:
+            errs.append("%d steps exceed %d x the %d planned" % (len(after["steps"]), b["growth_factor"], st["initial_steps"]))
+    if errs:
+        m.save(before)
+        append(m.p("blocker.md"), "## %s — replan of %s rejected\n\n%s\n" % (stamp(clock), sid, "\n".join("- " + e for e in errs)))
+        st.pop("pending_replan", None)
+        commit_bookkeeping(m, "[%s] mission: replan of %s rejected" % (m.slug, sid))
+        return finish(m, st, "blocked", log, "replan rejected: " + "; ".join(errs))
+    st.pop("pending_replan", None)
+    st["no_progress"].pop(key, None)
+    st["no_progress"].pop(sid, None)
+    m.save_state(st)
+    commit_bookkeeping(m, "[%s] mission: replan %s" % (m.slug, sid))
+    log("replan of %s accepted: %d steps" % (sid, len(after["steps"])))
+    return None
+
+
+def count_no_progress(st, key, progressed):
+    np = st.setdefault("no_progress", {})
+    np[key] = 0 if progressed else np.get(key, 0) + 1
+    return np[key]
+
+
+def complete(m, data, st, log):
+    branch = data["branch"]
+    r = git(m.project, "push", "-u", "origin", branch)
+    if r.returncode:
+        log("push failed: %s" % r.stderr.strip())
+        return finish(m, st, "done", log, "all steps done; push of %s failed — push it yourself" % branch)
+    log("pushed %s" % branch)
+    return finish(m, st, "done", log, "all steps done, %s pushed; see REPORT.md" % branch)
+
+
+def finish(m, st, status, log, message):
+    st["status"] = status
+    st.pop("child_pid", None)
+    m.save_state(st)
+    log("mission %s: %s%s" % (m.slug, status, " — " + message if message else ""))
+    if status != "stopped":
+        notify(m, "Mission %s: %s" % (m.slug, status), message or status, log)
+    return {"done": 0, "stopped": 0, "blocked": 3, "budget": 5}.get(status, 1)
+
+
+# --------------------------------------------------------------------------- commands
+
+def cmd_mark(args):
+    slug = args.slug
+    mdir = os.environ.get("V1RUS_MISSION_DIR")
+    project = args.project or (os.path.dirname(os.path.dirname(os.path.dirname(mdir))) if mdir else os.getcwd())
+    m = Mission(project, slug)
+    n = os.environ.get("V1RUS_MISSION_SESSION")
+    if not n:
+        print("mark is for mission step sessions (V1RUS_MISSION_SESSION is not set)", file=sys.stderr)
+        return 2
+    m.ensure_runtime()
+    clock = Clock()
+    note = (args.note or "").strip()
+    if args.step != "final" and not args.step.startswith("replan:"):
+        data = m.load()
+        if step_by_id(data, args.step) is None:
+            print("unknown step %s" % args.step, file=sys.stderr)
+            return 2
+    if args.verdict in ("retry", "blocked", "replan") and not note:
+        print("--note is required for %s: what was tried, what failed, what is needed" % args.verdict, file=sys.stderr)
+        return 2
+    if args.verdict == "replan":
+        append(m.p("failed.md"), "## %s — %s, session %s (asks for a replan)\n\n%s\n" % (stamp(clock), args.step, n, note))
+    elif args.verdict == "retry":
+        append(m.p("failed.md"), "## %s — %s, session %s\n\n%s\n" % (stamp(clock), args.step, n, note))
+    elif args.verdict == "blocked":
+        append(m.p("blocker.md"), "## %s — %s, session %s\n\n%s\n" % (stamp(clock), args.step, n, note))
+    write_json(m.r("outcomes", "%s.json" % n), {"step": args.step, "verdict": args.verdict, "note": note,
+                                                 "at": stamp(clock)})
+    print("recorded %s %s" % (args.step, args.verdict))
+    return 0
+
+
+def cmd_status(args):
+    root = os.path.join(os.path.abspath(args.project), ".claude", "tasks")
+    slugs = [args.slug] if args.slug else sorted(
+        d for d in os.listdir(root) if os.path.exists(os.path.join(root, d, "mission.json"))) if os.path.isdir(root) else []
+    if not slugs:
+        print("no missions under %s" % root)
+        return 0
+    for slug in slugs:
+        m = Mission(args.project, slug)
+        data, st = m.load(), m.state()
+        done = sum(1 for s in data["steps"] if s.get("status") == "done")
+        state = st.get("status", "planned")
+        if state == "running" and not pid_alive(st.get("pid")):
+            state = "interrupted (runner not running; resume continues it)"
+        elif state == "running":
+            state = "running (runner pid %s)" % st.get("pid")
+        print("%s: %s — %d/%d steps done, %d sessions, branch %s" % (
+            slug, state, done, len(data["steps"]), st.get("sessions", 0), data["branch"]))
+        for s in data["steps"]:
+            mark = {"done": "x", "blocked": "!"}.get(s.get("status"), " ")
+            print("  [%s] %s %s" % (mark, s["id"], s["title"]))
+        if os.path.exists(m.p("blocker.md")) and st.get("status") == "blocked":
+            print("  blocker: %s" % m.p("blocker.md"))
+        log = m.r("runner.log")
+        if os.path.exists(log):
+            with open(log, encoding="utf-8") as f:
+                tail = f.read().strip().splitlines()[-3:]
+            for line in tail:
+                print("  " + line)
+    return 0
+
+
+def cmd_stop(args):
+    m = Mission(args.project, args.slug)
+    m.ensure_runtime()
+    with open(m.r("stop.request"), "w") as f:
+        f.write("stop\n")
+    st = m.state()
+    if st.get("status") in ("running", "blocked", "budget") and not pid_alive(st.get("pid")):
+        st["status"] = "stopped"                  # no runner to pick up the request: record it now
+        st.pop("child_pid", None)
+        m.save_state(st)
+        print("mission %s marked stopped (no runner was running); resume it any time" % args.slug)
+        return 0
+    pid = st.get("child_pid")
+    if pid and not args.after_session:
+        interrupt_group(pid)
+    print("stop requested for %s" % args.slug)
+    return 0
+
+
+WATCH_END_RX = re.compile(r"\] mission \S+: (done|blocked|budget|stopped)\b")
+WATCH_STEP_RX = re.compile(r"\] step \S+ done$")
+WATCH_WAIT_RX = re.compile(r"\] (usage limit: waiting|network down: retry)")
+WATCH_PROBLEM_RX = re.compile(
+    r"\] (step \S+ blocked|step \S+ asks for a replan|replan of|replan session|final session \d+ did not|"
+    r"session \d+: timeout|push failed|cannot switch|mission.json invalid)")
+
+
+WATCH_RANK = ["step", "wait", "problem", "end"]
+
+
+def watch_kind(line):
+    """What a runner.log line means to a watcher: end, problem, wait, step or None."""
+    if WATCH_END_RX.search(line):
+        return "end"
+    if WATCH_WAIT_RX.search(line):
+        return "wait"
+    if WATCH_PROBLEM_RX.search(line):
+        return "problem"
+    if WATCH_STEP_RX.search(line):
+        return "step"
+    return None
+
+
+def watch_owner(m):
+    try:
+        with open(m.r("watch.owner.json"), encoding="utf-8") as f:
+            pid = json.load(f).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pid if pid_alive(pid) else None
+
+
+def watch_summary(m):
+    data, st = m.load(), m.state()
+    done = sum(1 for s in data["steps"] if s.get("status") == "done")
+    cost, denials = 0.0, 0
+    sdir = m.r("sessions")
+    for name in os.listdir(sdir) if os.path.isdir(sdir) else []:
+        try:
+            with open(os.path.join(sdir, name), encoding="utf-8") as f:
+                raw = f.read().strip()
+            try:
+                out = json.loads(raw)
+            except ValueError:
+                out = json.loads(raw.splitlines()[-1])
+            cost += float(out.get("total_cost_usd") or 0)
+            denials += len(out.get("permission_denials") or [])
+        except (OSError, ValueError, IndexError, AttributeError):
+            pass
+    return "%d/%d steps done, %d sessions, status %s, current %s, cost $%.2f, permission denials %d" % (
+        done, len(data["steps"]), st.get("sessions", 0), st.get("status", "planned"), st.get("current", "-"),
+        cost, denials)
+
+
+def cmd_watch(args):
+    """Wait for the next runner event a person should hear about; print it and exit.
+
+    The cursor in runtime/watch.json remembers what was already reported, so a watcher started again
+    right after it exits misses nothing. Exit 0 with `WATCH next: rearm` (run watch again) or
+    `WATCH next: finished`; exit 1 when the runner is gone without finishing."""
+    m = Mission(args.project, args.slug)
+    if not os.path.exists(m.file):
+        print("no mission at %s" % m.file, file=sys.stderr)
+        return 2
+    m.ensure_runtime()
+    me = session_pid() or os.getppid()
+    owner = watch_owner(m)
+    if owner and owner != me:
+        print("WATCH owned: another session (pid %s) already watches this mission; %s" % (owner, watch_summary(m)))
+        print("WATCH next: finished")
+        return 0
+    write_json(m.r("watch.owner.json"), {"pid": me})
+    cur_path = m.r("watch.json")
+    try:
+        with open(cur_path, encoding="utf-8") as f:
+            cur = json.load(f)
+    except (OSError, ValueError):
+        cur = {"line": 0, "last": None}
+    wanted = {"end", "problem", "wait"} | (set() if args.problems_only else {"step"})
+    log_path = m.r("runner.log")
+    deadline = time.time() + args.timeout * 60 if args.timeout else None
+    while True:
+        lines = []
+        if os.path.exists(log_path):
+            with open(log_path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        if cur["line"] > len(lines):
+            cur["line"] = 0
+        new = lines[cur["line"]:]
+        hit, last = None, cur.get("last")
+        for i, line in enumerate(new):
+            k = watch_kind(line)
+            if k == "wait" and last == "wait":
+                continue                       # one report per outage or limit, not per retry
+            if k:
+                last = k
+            if k in wanted:                    # report everything pending at once, under its worst kind
+                rank = WATCH_RANK.index(k)
+                hit = (WATCH_RANK[max(rank, WATCH_RANK.index(hit[0]))] if hit else k, cur["line"] + i + 1)
+                if k == "end":
+                    break
+        st = m.state()
+        if hit:
+            kind, upto = hit
+            print("\n".join(lines[cur["line"]:upto]))
+            cur = {"line": upto, "last": last}
+            write_json(cur_path, cur)
+            print("WATCH %s: %s" % (kind, watch_summary(m)))
+            print("WATCH next: %s" % ("finished" if kind == "end" else "rearm"))
+            return 0
+        cur = {"line": len(lines), "last": last}
+        if st.get("status") in ("done", "blocked", "budget", "stopped") and not pid_alive(st.get("pid")):
+            write_json(cur_path, cur)
+            print("WATCH end: mission already %s; %s" % (st["status"], watch_summary(m)))
+            print("WATCH next: finished")
+            return 0
+        if st.get("status") == "running" and st.get("pid") and not pid_alive(st.get("pid")):
+            write_json(cur_path, cur)
+            print("WATCH problem: the runner (pid %s) is gone but the mission is not finished; %s" % (
+                st["pid"], watch_summary(m)))
+            print("WATCH next: finished")
+            return 1
+        if deadline and time.time() > deadline:
+            write_json(cur_path, cur)
+            print("WATCH heartbeat: no event for %d min; %s" % (args.timeout, watch_summary(m)))
+            print("WATCH next: rearm")
+            return 0
+        time.sleep(args.interval)
+
+
+def cmd_validate(args):
+    m = Mission(args.project, args.slug)
+    try:
+        errs = validate(m.load())
+    except (OSError, ValueError) as e:
+        errs = [str(e)]
+    for e in errs:
+        print("mission.json: " + e)
+    if not errs:
+        print("mission.json OK")
+    return 1 if errs else 0
+
+
+def cmd_run(args):
+    m = Mission(args.project, args.slug)
+    if not os.path.exists(m.file):
+        print("no mission at %s" % m.file, file=sys.stderr)
+        return 2
+    if args.detach:
+        m.ensure_runtime()
+        logf = open(m.r("runner.out"), "a")
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "run", args.slug, "--project", m.project],
+                             stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             **detached_kwargs(console=False))
+        print("mission %s running in the background (pid %d); log: %s" % (args.slug, p.pid, m.r("runner.log")))
+        return 0
+    return run(m, Clock())
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="v1rus-mission", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("run", "resume"):
+        sp = sub.add_parser(name)
+        sp.add_argument("slug")
+        sp.add_argument("--project", default=os.getcwd())
+        sp.add_argument("--detach", action="store_true")
+        sp.set_defaults(fn=cmd_run)
+    sp = sub.add_parser("status")
+    sp.add_argument("slug", nargs="?")
+    sp.add_argument("--project", default=os.getcwd())
+    sp.set_defaults(fn=cmd_status)
+    sp = sub.add_parser("stop")
+    sp.add_argument("slug")
+    sp.add_argument("--project", default=os.getcwd())
+    sp.add_argument("--after-session", action="store_true", help="let the running session finish first")
+    sp.set_defaults(fn=cmd_stop)
+    sp = sub.add_parser("watch")
+    sp.add_argument("slug")
+    sp.add_argument("--project", default=os.getcwd())
+    sp.add_argument("--problems-only", action="store_true", help="only the end of the mission and problems, not every step")
+    sp.add_argument("--interval", type=float, default=15, help="seconds between looks at the log")
+    sp.add_argument("--timeout", type=float, default=0, help="minutes without an event before a heartbeat exit")
+    sp.set_defaults(fn=cmd_watch)
+    sp = sub.add_parser("validate")
+    sp.add_argument("slug")
+    sp.add_argument("--project", default=os.getcwd())
+    sp.set_defaults(fn=cmd_validate)
+    sp = sub.add_parser("mark")
+    sp.add_argument("slug")
+    sp.add_argument("step")
+    sp.add_argument("verdict", choices=("done", "retry", "blocked", "replan"))
+    sp.add_argument("--note")
+    sp.add_argument("--project")
+    sp.set_defaults(fn=cmd_mark)
+    args = ap.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,7 @@
 ---
 name: v1rus-code-policies
-description: "v1rus rules for how code is documented and evolved: which non-obvious situations require a mandatory inline comment (behaviour preserved from a migration, an intentionally retained quirk, an external-contract constraint, an implicit semantic change), keeping KDoc and docs in sync with the code, feature flags and configuration, breaking changes, how to pick between competing architectural approaches, and how to treat legacy code. Load when writing or modifying code, when tempted to add a feature flag, or when touching a legacy pattern."
+description: |-
+  v1rus rules for documenting and evolving code: when an inline comment is mandatory, keeping KDoc and docs in sync, feature flags, breaking changes, choosing between approaches, legacy code. Load when writing or modifying code.
 ---
 
 # Code Policies
@@ -26,21 +27,22 @@ All logging policy lives in the `v1rus-logging` skill — single source. It cove
 
 ## Feature flags and configuration
 
-- **Feature flags:** never add proactively — that's a product decision. If the task clearly implies a flag, ask first.
+- **Feature flags:** never add one the task does not imply — that's a product decision. If the task clearly implies a flag, add it and log a `DECISION:` (or ask in the opening interview).
 - **Configuration:** follow the project's existing pattern. If none — put config in a dedicated config layer, no hardcoded values.
 
 ## Breaking changes
 
-Make the change directly. Backward compatibility and migration are the user's responsibility unless asked. For public API, DB schema, or CLI interface — notify the user before proceeding.
+Make the change directly. Backward compatibility and migration are the user's responsibility unless asked. A public API, DB schema or CLI interface change is logged as a `DECISION:` and leads the report.
 
 ## Architectural decisions
 
 When a task allows multiple approaches:
 1. Check existing project patterns — match if clear.
-2. No clear pattern → present options with trade-offs, recommend with reasoning, then proceed.
+2. No clear pattern → pick the best option and log a `DECISION: <choice> — <why> — <alternatives>`;
+   ask only in the opening interview or when the choice is a one-way door.
 3. No signal at all → apply best practices and project settings as default.
 
-Never silently pick an approach when alternatives exist.
+Never pick silently: every non-obvious choice is a logged `DECISION:` that the report surfaces.
 
 ## Legacy code
 

@@ -1,6 +1,7 @@
 ---
 name: kotlin-coroutines
-description: "Kotlin coroutine and Flow rules a model gets wrong without a reminder: scope ownership per layer (a repository owns no scope), CoroutineDispatcher injected via constructor instead of a hardcoded Dispatchers.IO, suspend functions are main-safe so callers never wrap them in withContext, stateIn + WhileSubscribed paired with lifecycle-aware collection, flowOn/retry/catch ordering, indefinite suspension on first()/receive(), CancellationException must be rethrown (and bare runCatching is banned in suspend code), withContext(NonCancellable) only in finally, error mapping at layer boundaries, and the TestDispatcher/Turbine testing rules. Load when writing or reviewing suspend functions, Flows, ViewModels, repositories, or coroutine tests."
+description: |-
+  Coroutine and Flow rules a model gets wrong: scope ownership per layer, injected dispatchers, main-safe suspend functions, stateIn pairing, cancellation propagation, error mapping, testing. Load when reviewing or planning async Kotlin outside an edit.
 ---
 
 # Kotlin Coroutines & Flow
@@ -18,3 +19,14 @@ mistakes. The three that cause production bugs:
   runs.
 - **`first()` on a `SharedFlow(replay = 0)` or a `Channel` can hang forever.** Wrap in
   `withTimeout`, or use `firstOrNull()` when absence is a valid outcome.
+
+## Testing coroutines
+
+- All test dispatchers in one test share one `TestCoroutineScheduler`, or `advanceUntilIdle()` does not
+  reach them.
+- Code on `viewModelScope` needs `Dispatchers.setMain(testDispatcher)` before and `resetMain()` after.
+- `UnconfinedTestDispatcher` runs eagerly (simplest; assertions see the latest state);
+  `StandardTestDispatcher` queues work until `advanceUntilIdle()` / `runCurrent()`, for explicit
+  ordering.
+- Assert flows with Turbine (`flow.test { awaitItem() … cancelAndIgnoreRemainingEvents() }`); never
+  `delay()` or `Thread.sleep()` to wait for coroutines.

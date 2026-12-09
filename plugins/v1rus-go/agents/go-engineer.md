@@ -16,7 +16,7 @@ Before editing:
 3. For any external module you use, read its real API for the version in `go.mod` (`go doc <pkg>@<version>` or the module source); never code from memory.
 
 Hard limits:
-- No new dependency, `tool`, `replace`, feature flag, or change of the `go`/`toolchain` line without approval; stop and report instead.
+- No new dependency, `tool`, `replace`, feature flag, or change of the `go`/`toolchain` line unless the plan has it (dependencies through the `go-deps` gate); otherwise report it back instead.
 - Minimal diff: do not rename, restructure or modernize code outside the task. Propose refactors, do not apply them.
 - Do not edit `go.sum` by hand; do not skip or disable failing tests.
 

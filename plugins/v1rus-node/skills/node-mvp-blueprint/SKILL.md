@@ -90,7 +90,7 @@ docker-compose.yml           Postgres (+ Redis when queues are in scope)
 
 ## 4. Baseline dependency set, by role
 
-Names only. **Every version is resolved at plan time through the `v1rus-dependencies` gate** and
+Names only. **Every version is resolved at plan time through the `evaluate-dependency` gate** and
 CVE-checked there — nothing is added from memory, and nothing is pinned in this document.
 
 | Role | Package(s) | MVP |
@@ -105,7 +105,7 @@ CVE-checked there — nothing is added from memory, and nothing is pinned in thi
 | OpenAPI | `@nestjs/swagger` | mandatory for any client-facing API |
 | Security | `helmet`, a rate-limit module | mandatory for a public surface |
 | Auth | a JWT module + the password-hashing library (`argon2` or `bcrypt`) | with auth in the brief |
-| Testing | `vitest` (+ `unplugin-swc` for decorator metadata — trap 2), `supertest`, `testcontainers` | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-core:v1rus-qa`) |
+| Testing | `vitest` (+ `unplugin-swc` for decorator metadata — trap 2), `supertest`, `testcontainers` | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-core:v1rus-workflow`) |
 | Queues | `bullmq`, `@nestjs/bullmq` | deferred to the first job |
 | Scheduling | `@nestjs/schedule` | only for in-process timers; recurring work prefers a repeatable queue job (`node-background-jobs`) |
 | Outbound HTTP | the platform `fetch` (`undici`) | mandatory when calling another service; a client wrapper lives in `infrastructure` |
@@ -168,7 +168,7 @@ Non-negotiable in the slice, because it is what everything is copied from: unkno
 properties are rejected, the response is an explicit DTO (no Prisma model), a duplicate returns the
 mapped 409 problem body and not a driver message, and every log line carries the correlation id.
 
-Slice tests are written when the complexity band calls for them (`v1rus-core:v1rus-qa`); the
+Slice tests are written when the complexity band calls for them (`v1rus-core:v1rus-workflow`); the
 behaviour above is required either way.
 
 ## 8. Project `CLAUDE.md` inputs
@@ -217,7 +217,7 @@ Full runs belong to `v1rus-node:test-runner`, which discovers the project's own 
 | `package.json`, `tsconfig`, ESLint, Dockerfile, Compose, CI scripts | `v1rus-node:node-engineer` — there is no separate build agent on this layer |
 | `config`, `core`, modules, Prisma schema and migrations, the slice | `v1rus-node:node-engineer` |
 | Verification runs | `v1rus-node:test-runner` |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 A web client in the same repository is `v1rus-react`'s, and the workspace wiring between them is
 `v1rus-fullstack`'s — never scaffolded from this blueprint.

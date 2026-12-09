@@ -1,6 +1,7 @@
 ---
 name: write-spec
-description: "Specification-Driven Development — transforms a feature idea into an exhaustive spec that enables autonomous implementation without user interruptions downstream. Researches codebase, interviews user with pre-filled suggestions, produces structured spec with acceptance criteria, affected modules, constraints, and decisions. Spec is auto-reviewed (self-review + multiexpert-review), discussed with user, saved as permanent document. Use when: \"write a spec\", \"spec this out\", \"design doc\", \"spec-driven\", \"let's spec it before building\", \"write a specification for\", \"design the architecture for\", \"let's plan it properly\", \"I don't want to wing it\". Invoke proactively when a feature is complex enough that jumping straight to implementation would be risky. Do NOT use for: bug fixes (use plan mode), research-only questions (use research skill), single-file changes."
+description: |-
+  Turns a feature idea into an exhaustive spec (acceptance criteria, affected modules, constraints, decisions) via research, a user interview and multiexpert-review, saved to docs/specs/. Use for "write a spec", "spec this out", or a feature too risky to start coding directly. Not for bug fixes.
 ---
 
 # Write Spec
@@ -44,7 +45,7 @@ Generate kebab-case slug (`offline-mode`, `push-notifications`).
 
 Artifacts:
 - Spec: `docs/specs/YYYY-MM-DD-<slug>.md` (version-controlled, permanent)
-- State: `./swarm-report/spec-<slug>-state.md` (operational, deleted after)
+- State: `.claude/tasks/<slug>/spec-state.md` (operational, deleted after)
 
 ### 0.2 Hidden complexity & scope depth
 
@@ -54,12 +55,12 @@ Two pre-research checks:
 the real work is backend, implies external services / money / legal / compliance, modifies
 a flow other features depend on, or uses domain jargon that could mean different scopes.
 Surfacing the iceberg early is one of the most valuable things this skill does. If the
-feature is clearly enormous (months, multiple teams), say so upfront and ask one scoping
-question.
+feature is clearly enormous (months, multiple teams), say so upfront and put one scoping
+question into the opening questions.
 
 **Scope depth ambiguity** — when the same phrase can mean radically different scopes
-("push notifications" → local alerts vs full FCM/APNs integration), ask ONE question
-laying out options from minimal to full, with a recommended option based on project
+("push notifications" → local alerts vs full FCM/APNs integration), include one question laying
+out options from minimal to full, with a recommended option based on project
 context. Skip if scope is clearly understood. Trigger on: external services,
 multi-system integration, OS-level capabilities.
 
@@ -90,10 +91,10 @@ Launch all selected agents **in a single message** (parallel). Each works indepe
 
 Available tracks:
 
-- **Codebase Expert (Explore)** — always include. Existing code, patterns, deps, module boundaries, TODOs, test infra.
-- **Architecture Expert** — new module, dependency-direction change, new abstractions, multi-layer.
-- **Web Research** — external protocols, non-trivial algorithms, third-party integration, unfamiliar domain.
-- **Business Analyst** — user-facing impact, unclear scope, vague idea.
+- **Codebase Expert (`v1rus-core:explorer`)** — always include. Existing code, patterns, deps, module boundaries, TODOs, test infra.
+- **Architecture (`expert-reviewer`, lens `architecture`)** — new module, dependency-direction change, new abstractions, multi-layer.
+- **Web Research (`researcher`, focus `web`)** — external protocols, non-trivial algorithms, third-party integration, unfamiliar domain.
+- **Product (`expert-reviewer`, lens `product`)** — user-facing impact, unclear scope, vague idea.
 - **Critical Evaluation** — user proposed a specific technical approach, OR codebase has established patterns that may be outdated. Produces 3 approach options (Radical / Classic / Conservative).
 - **Dependency Chain** — external services, OS-level capabilities, infrastructure, setup phase.
 
@@ -101,7 +102,7 @@ Use [`references/research-prompts.md`](references/research-prompts.md) verbatim 
 
 ### 1.2 State file
 
-Create `./swarm-report/spec-<slug>-state.md` before launching agents. Standard fields per global state-file template, plus skill-specific sections:
+Create `.claude/tasks/<slug>/spec-state.md` before launching agents (status, current phase, round, updated date), plus skill-specific sections:
 
 - **Input** — goal, motivation, known constraints
 - **Research Tracks** — checklist of tracks launched/skipped (with skip reason)
@@ -138,7 +139,7 @@ Write the spec as if the reader is an implementing agent with zero additional co
 Nothing can be left to inference. Every requirement is verifiable. Every decision is
 explicit with its rationale.
 
-Follow the canonical Markdown spec template — YAML frontmatter with `type`/`slug`/`date`/`status` plus optional `platform`/`surfaces`/`risk_areas`/`non_functional`/`acceptance_criteria_ids`/`design` fields that drive downstream `acceptance` and `generate-test-plan`, followed by body sections: Context and Motivation, Acceptance Criteria (stable `AC-N` ids), Prerequisites, Affected Modules and Files, Technical Approach, Technical Constraints, Decisions Made, Out of Scope, Open Questions, and Future Phases.
+Follow the canonical Markdown spec template — YAML frontmatter with `type`/`slug`/`date`/`status` plus optional `platform`/`surfaces`/`risk_areas`/`non_functional`/`acceptance_criteria_ids`/`design` fields that drive downstream `finalize` (AC coverage) and `generate-test-plan`, followed by body sections: Context and Motivation, Acceptance Criteria (stable `AC-N` ids), Prerequisites, Affected Modules and Files, Technical Approach, Technical Constraints, Decisions Made, Out of Scope, Open Questions, and Future Phases.
 
 See [`references/spec-template.md`](references/spec-template.md) for the full template (frontmatter fields, section headers, table shapes, and inline instructions) — copy it verbatim into the draft and fill in each placeholder.
 
@@ -211,15 +212,13 @@ The draft is in-memory (not yet saved to `docs/specs/`), so engine classifies so
 `conversation` and uses `inline-revise` for FAIL fixes — revise-loop iterations happen
 inline in this flow.
 
-The spec profile (panel: business-analyst + architecture-expert) checks AC falsifiability,
+The spec profile (panel: product + architecture lenses) checks AC falsifiability,
 prerequisite realism, explicit Out of Scope, decisions with rationale, affected-modules
 completeness, blocking vs non-blocking open questions, technical-approach detail.
 
-**Do not shrink the reviewer panel.** Include ALL triggered reviewers that are installed —
-if the profile's `optional_if` regex matches (security-expert on PII/auth/encryption,
-performance-expert on SLA/latency/budget, ux-expert on a11y/UI/UX), the engine includes
-them when installed and skips them when not; call out any skipped-due-to-missing reviewer
-rather than silently dropping the perspective.
+**Do not shrink the reviewer panel.** Include ALL triggered lenses — if the profile's
+`optional_if` regex matches (security on PII/auth/encryption, performance on SLA/latency/budget),
+the engine adds that lens; never drop one silently.
 Skipping a profile-triggered reviewer because «that domain was already covered in an
 earlier review of the underlying research» is false economy: each multiexpert cycle
 reviews a different artifact (spec vs research are different texts even when they
@@ -249,14 +248,10 @@ sees a satisfied AC; an implementer asked «build this» immediately wonders «w
 the shadow positioned relative to my finger? how do I know which slot is the drop
 target?». The reviewer's mindset doesn't generate that question; the implementer's does.
 
-Run **one** Agent (general-purpose, sonnet) with this brief:
-
-> You are pretending to be the implementing engineer for `<spec-path>`. Don't review the
-> spec — try to *use* it. Pick the single most complex user interaction in the spec
-> (drag, complex gesture, multi-step flow) and mentally simulate implementing it
-> end-to-end: from user trigger → state transitions → visual updates → callbacks → cleanup.
-> Every time you'd have to *guess* a detail or ask a clarifying question — list it.
-> Output: bullet list of «I'd have to guess X because the spec doesn't specify Y». Cap 15 items.
+Run **one** `v1rus-core:challenger` with the prompt `mode: red-team` and the spec path. It picks
+the most complex user interaction (drag, complex gesture, multi-step flow), walks it end to end
+(trigger → state transitions → visual updates → callbacks → cleanup) and lists every
+«I'd have to guess X because the spec doesn't specify Y», capped at 15.
 
 For each item the agent surfaces:
 - **Trivially fillable** (one-line clarification) → fix inline, move on.

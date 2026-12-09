@@ -1,6 +1,7 @@
 ---
 name: android-conventions
-description: "Native-Android structure conventions for v1rus projects: the Gradle module graph of an Android app (one com.android.application, feature modules that never depend on each other, core/domain contracts, one design-system module), AGP's variant-derived source sets and why nothing named commonMain or expect/actual belongs in a native project, where AGP configuration lives, AndroidManifest discipline (manifest merging across modules, android:exported, minimal permissions requested at the point of use), Context discipline (applicationContext for anything long-lived, no Context in domain or presentation state), lifecycle and process death (viewModelScope, SavedStateHandle, configuration changes), res/ qualifiers, and which v1rus-compose skill owns each Compose topic. Load when adding an Android module, editing a manifest or a build script, wiring an Application or ViewModel, or reviewing a native-Android module graph."
+description: |-
+  Native-Android structure: the app/feature/core/designsystem module graph, variant source sets, manifest and permission discipline, resources. Load when adding modules, manifest entries or permissions in an Android app, or reviewing its structure.
 ---
 
 # Android Conventions
@@ -43,7 +44,7 @@ here is a plain interface with one implementation, not a compiler mechanism.
   applied by module type, not re-declared per module — the how is `v1rus-kotlin:gradle-conventions`.
 - `minSdk` / `compileSdk` / `targetSdk` are **project-owned values**: read them from the build files
   and never bump one as a side effect of an unrelated task. A bump is a plan-stage decision — see
-  `v1rus-core:v1rus-dependencies`.
+  `v1rus-core:evaluate-dependency`.
 - Do not declare `<uses-sdk>` in a manifest; SDK versions come from the Gradle DSL and the merger
   takes the build value anyway.
 
@@ -80,7 +81,7 @@ does not carry:
 - Where `applicationContext` comes from: in Koin, `androidContext(...)` passed at `startKoin` in the
   `Application`. Module and binding conventions are `v1rus-compose:di-koin-conventions`.
 - Something in domain that needs text carries a resource id or a domain error the UI maps — see
-  `v1rus-compose:localisation-and-strings`.
+  `v1rus-compose:compose-ui-conventions`.
 - The `Application` class is the single process entry point: initialise logging, then DI. Everything
   else is lazy — work in `Application.onCreate` is paid on every cold start.
 
@@ -90,7 +91,7 @@ That a `ViewModel` never touches a `View`, an `Activity`, a `Context` or a compo
 `${CLAUDE_PLUGIN_ROOT}/rules/android-source.md`. Beyond it:
 
 - State holders are `androidx.lifecycle.ViewModel` running the MVI store from
-  `v1rus-compose:mvi-presentation`. Coroutines launched from a state holder use `viewModelScope`.
+  `v1rus-compose:compose-screen-architecture`. Coroutines launched from a state holder use `viewModelScope`.
 - A configuration change is not a reload. State lives in the `ViewModel` and survives rotation on its
   own; adding `android:configChanges` to hide a state bug hides the bug, not the cause.
 - **`SavedStateHandle` for what must survive system-initiated process death** — navigation arguments
@@ -106,7 +107,7 @@ That a `ViewModel` never touches a `View`, an `Activity`, a `Context` or a compo
 qualifier over branching on `Configuration` in Kotlin. Icons are vector drawables; density buckets are
 for real bitmaps only. Library resources merge into the app and the app wins on a name collision, so
 **prefix or namespace a module's resource names** rather than discovering the override at runtime.
-String policy itself is `v1rus-compose:localisation-and-strings`.
+String policy itself is `v1rus-compose:compose-ui-conventions`.
 
 ## Where the Compose rules live
 
@@ -116,12 +117,12 @@ do not re-derive it here.
 | Topic | Skill |
 |---|---|
 | Screen structure, state split, previews | `v1rus-compose:compose-screen-architecture` |
-| MVI store, `State`/`Intent`/`Effect` | `v1rus-compose:mvi-presentation` |
+| MVI store, `State`/`Intent`/`Effect` | `v1rus-compose:compose-screen-architecture` |
 | Composable, theming and accessibility checklist | `v1rus-compose:compose-ui-conventions` |
-| One composable per file, preview coverage | `v1rus-compose:compose-file-organisation` |
+| One composable per file, preview coverage | `v1rus-compose:compose-ui-conventions` |
 | Routes, dialogs and sheets as destinations | `v1rus-compose:compose-navigation-patterns` |
 | Koin modules and bindings | `v1rus-compose:di-koin-conventions` |
-| Strings and localisation | `v1rus-compose:localisation-and-strings` |
+| Strings and localisation | `v1rus-compose:compose-ui-conventions` |
 | R8, baseline profiles, stability, recomposition | the `v1rus-compose` performance set |
 
 Data layer: `android-data-layer`. Tests and their source sets: `android-testing`. Kotlin style,

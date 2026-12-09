@@ -1,6 +1,6 @@
 ---
 name: fullstack-verification
-description: "Verifying the seam between a NestJS backend and a Next.js frontend: contract tests that assert the real handler's output parses against the shared response schema, Playwright e2e driving the real web app against a real backend and a real database, seeding and resetting state deterministically, authenticating e2e once through the API instead of the login form, what runs per app versus what runs only for the whole repository, and the CI task order with affected-package filtering. Load when setting up or fixing e2e, deciding where a cross-app behaviour should be tested, an e2e suite is flaky or order-dependent, a change passed both apps' tests and still broke in production, or wiring the repository's CI pipeline. Do NOT load for unit and integration tests inside one app (v1rus-node:node-testing, v1rus-react:web-testing) or for how much testing a change deserves at all (v1rus-core:v1rus-qa owns the complexity bands)."
+description: "Verifying the seam between a NestJS backend and a Next.js frontend: contract tests that assert the real handler's output parses against the shared response schema, Playwright e2e driving the real web app against a real backend and a real database, seeding and resetting state deterministically, authenticating e2e once through the API instead of the login form, what runs per app versus what runs only for the whole repository, and the CI task order with affected-package filtering. Load when setting up or fixing e2e, deciding where a cross-app behaviour should be tested, an e2e suite is flaky or order-dependent, a change passed both apps' tests and still broke in production, or wiring the repository's CI pipeline. Do NOT load for unit and integration tests inside one app (v1rus-node:node-testing, v1rus-react:web-testing) or for how much testing a change deserves at all (v1rus-core:v1rus-workflow owns the complexity bands)."
 ---
 
 # Verification across the seam
@@ -11,7 +11,7 @@ Each app's own tests mock the other side, so they verify that each app is consis
 contract tests, and e2e.
 
 **How much of this a given change deserves is not decided here.** The complexity bands in
-`v1rus-core:v1rus-qa` decide whether tests are written at all; this skill says what the tests are
+`v1rus-core:v1rus-workflow` decide whether tests are written at all; this skill says what the tests are
 and where they live when they are.
 
 ## The layers, cheapest first
@@ -70,7 +70,7 @@ source.
 - **Wait for the application's own signals** — a visible element, a settled request — never a fixed
   sleep. Time-based waiting is how a suite becomes flaky on a slower CI machine and then gets
   disabled.
-- A skipped or quarantined e2e needs a tracked issue in the annotation, per `v1rus-core:v1rus-qa`.
+- A skipped or quarantined e2e needs a tracked issue in the annotation, per `v1rus-core:v1rus-workflow`.
   A silently skipped test is worse than a missing one: it reports green.
 
 ## Seeding and resetting
@@ -132,4 +132,4 @@ artifacts            (Playwright traces and reports on failure, always)
 `fullstack-auth` (the storage-state login and the logout assertions),
 `fullstack-configuration` (what CI supplies to which job),
 `monorepo-layout` (the task graph and affected filtering),
-`v1rus-core:v1rus-qa` (whether a change needs tests at all).
+`v1rus-core:v1rus-workflow` (whether a change needs tests at all).

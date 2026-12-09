@@ -16,7 +16,7 @@ Memoisation is last because it is the cheapest to add and the least likely to ma
   (`${CLAUDE_PLUGIN_ROOT}/rules/next-app-router.md`).
 - **Barrel files are a bundle trap.** `import { Button } from "@/components"` can drag the entire folder
   in when anything in the chain has a side effect and tree shaking gives up. Import from the module.
-- Check the weight of a dependency before adding it (`v1rus-core:v1rus-dependencies`): a date library,
+- Check the weight of a dependency before adding it (`v1rus-core:evaluate-dependency`): a date library,
   an icon set imported wholesale, a charting library or a rich editor can be larger than the rest of the
   app. Prefer the platform (`Intl`, `URLSearchParams`, `structuredClone`) and a subpath import over a
   whole package.

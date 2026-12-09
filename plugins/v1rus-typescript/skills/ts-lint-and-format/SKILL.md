@@ -1,6 +1,6 @@
 ---
 name: ts-lint-and-format
-description: "The static-analysis gate for a v1rus TypeScript project: ESLint flat config (eslint.config.js as an array, per-entry files/ignores, no cascading extends) with type-aware typescript-eslint enabled through projectService, the rules that only exist with type information (no-floating-promises, no-misused-promises, the no-unsafe-* family, switch-exhaustiveness-check, no-unnecessary-condition, consistent-type-imports) and why a project without them is not linted for anything that matters, the v1rus additions on top of the recommended sets, Prettier owning formatting and ESLint never doing it, and the discipline for escapes — one rule, one line, a reason after `--`, reportUnusedDisableDirectives, `@ts-expect-error` instead of `@ts-ignore`, and CI running with zero tolerated warnings. Load when creating or editing eslint.config, adding or disabling a lint rule, setting up or fixing the lint and format scripts, migrating from .eslintrc, arguing about formatting, or when a disable comment appears in a diff. Not for compiler options (`ts-project-config`) or for the process-level quality gates themselves (`v1rus-qa`)."
+description: "The static-analysis gate for a v1rus TypeScript project: ESLint flat config (eslint.config.js as an array, per-entry files/ignores, no cascading extends) with type-aware typescript-eslint enabled through projectService, the rules that only exist with type information (no-floating-promises, no-misused-promises, the no-unsafe-* family, switch-exhaustiveness-check, no-unnecessary-condition, consistent-type-imports) and why a project without them is not linted for anything that matters, the v1rus additions on top of the recommended sets, Prettier owning formatting and ESLint never doing it, and the discipline for escapes — one rule, one line, a reason after `--`, reportUnusedDisableDirectives, `@ts-expect-error` instead of `@ts-ignore`, and CI running with zero tolerated warnings. Load when creating or editing eslint.config, adding or disabling a lint rule, setting up or fixing the lint and format scripts, migrating from .eslintrc, arguing about formatting, or when a disable comment appears in a diff. Not for compiler options (`ts-project-config`) or for the process-level quality gates themselves (`v1rus-workflow`)."
 ---
 
 # Lint and Format
@@ -104,11 +104,11 @@ client.stream(url, { signal });
 
 ## The gate
 
-Lint and typecheck are L1 static analysis in `v1rus-qa`, and they gate the same way:
+Lint and typecheck are L1 static analysis in `v1rus-workflow`, and they gate the same way:
 
 - CI runs `eslint . --max-warnings=0`. A warning nobody fails on is documentation, not a gate — a
   rule is either `error` or removed.
 - `tsc --noEmit` runs separately: the bundler does not typecheck (`ts-project-config`).
 - Both run on the whole repository in CI, whatever the local editor does.
 - Adding a lint plugin or a shared config package is a dependency decision and goes through
-  `v1rus-dependencies`; never pin a version from memory.
+  `evaluate-dependency`; never pin a version from memory.

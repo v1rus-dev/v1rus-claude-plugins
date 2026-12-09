@@ -132,29 +132,29 @@ claude plugin install v1rus-kmp@v1rus-dev --scope local      # только дл
 
 | | |
 |---|---|
-| **Инженерный чартер** | Инжектится в каждую сессию: язык и тон общения, non-negotiables (никакого `sudo`, никакого обхода git-хуков, никаких коммитов в `main`, PR только по запросу), принципы (минимальный диff, не соглашаться по умолчанию, эмпирическая проверка вместо теории), четыре обязательных гейта |
+| **Инженерный чартер** | Инжектится в каждую сессию: язык и тон общения, жёсткие правила (то, что механически блокирует `git-guard`, плюс PR и зависимости только по запросу), принципы (минимальный дифф, не соглашаться по умолчанию, эмпирическая проверка), гейты и маршрутизация к агентам. До 2 КБ |
 | **Хуки-предохранители** | `git-guard` блокирует `sudo`, `--no-verify`, plain `--force`, коммит и push из `main`/`master`/`develop`. `secrets-guard` — доступ к секретам и команды-эксфильтраторы |
-| **Правила как скиллы** | `v1rus-workflow` (гейты + маршрутизация по типам задач), `v1rus-qa` (шкала сложности 1–10 и когда вообще пишутся тесты), `v1rus-code-policies`, `v1rus-sources` (T1–T4 доверия к источникам), `v1rus-logging`, `v1rus-dependencies`, `v1rus-code-search` |
+| **Правила как скиллы** | `v1rus-workflow` (гейты, маршрутизация по типам задач, шкала сложности и стратегия тестов), `v1rus-code-policies`, `v1rus-sources` (уровни доверия к источникам S1–S4), `v1rus-logging`. Поиск по коду: плагин `ast-index` (ставится отдельно) и агент `explorer` |
 | **Процессные скиллы** | `check` (build + анализ + тесты), `finalize` (review→fix→simplify до PASS), `interview` (расспросить разработчика и изучить вопрос до старта), `write-spec`, `write-plan`, `write-tests`, `generate-test-plan`, `multiexpert-review`, `research`, `evaluate-dependency` |
-| **Ревью-агенты** | `code-reviewer`, `architecture-expert`, `security-expert`, `ux-expert`, `business-analyst`, `designer`, `source-researcher`, `dependency-evaluator` |
-| **Feature-pipeline** | `/feature` и `/bugfix` — многоагентный конвейер: требования → архитектура → гейт подтверждения со скорингом сложности → тест-план → разработка → тест-луп → finalize → code review → экспертные ревью → отчёт, три коммита-майлстоуна и resume через `STATE.md`. Агенты конвейера стек-агностичны: словарь стека приходит из профиля, который везёт слой технологии (`*-pipeline-profile`), — один каркас на все стеки вместо копии конвейера под каждый |
-| **Режимы конвейера** | Две независимые оси. Скорость: `standard` (по умолчанию, полная последовательность) и `lite` — `/feature --lite` или `/feature-lite`: требования без gap-check агента (планка вопросов та же — lite режет гейты и агентов, но не уточнение задачи), план на одну страницу, авто-approve гейта подтверждения, без `feature-finalizer`, один раунд ревью, один коммит вместо трёх. Lite не трогает пол проверки: сборка выполняется всегда, бэнды сложности из `v1rus-qa` действуют, `security-expert` обязателен на security-поверхности, а план со сложностью >=7 останавливает lite-прогон и требует решения пользователя. Вопросы: `normal` (по умолчанию — спрашивает то, что блокирует критерии приёмки) и `quiet` — `--quiet`: аналитик отрабатывает как обычно, но его открытые вопросы закрывает сам оркестратор и пишет их в `ASSUMPTION`-леджер, гейт подтверждения авто-аппрувится. `quiet` не глушит жёсткие блокеры — противоречие в задаче, политику на security/деньгах/миграции, отсутствие доступов, risk-триггеры. Оси комбинируются: `--lite --quiet` — «маленькая задача, не дёргай меня» |
+| **Воркеры** | Одиннадцать агентов по этапам работы, знания о стеке — в скиллах: `explorer` (поиск, вместо встроенного Explore), `planner` (план и тест-план, вместо встроенного Plan), `implementer`, `test-writer`, `verifier` (сборка и тесты), `reviewer` (ревью диффа), `expert-reviewer` (независимое ревью через линзу architecture / security / product / performance), `challenger` (критик подхода и враждебный исполнитель спеки или плана), `researcher`, `designer`, `jira-fetcher` |
+| **Feature-pipeline** | `/feature` и `/bugfix` — многоагентный конвейер: требования → план и тест-план (`planner`) → дизайн (опционально) → гейт подтверждения со скорингом сложности → разработка → тесты (сложность ≥7) → проверка → `finalize` (ревью и экспертные линзы) → отчёт, коммиты-майлстоуны (T2 — три, T3 — по коммиту на шаг миссии) и resume через `STATE.md`. Агенты конвейера стек-агностичны: словарь стека приходит из профиля, который везёт слой технологии (`*-pipeline-profile`), — один каркас на все стеки вместо копии конвейера под каждый |
+| **Уровни и миссии** | Режимов и флагов нет: конвейер сам оценивает задачу (T0 — правка в одном месте, T1 — один модуль, T2 — несколько модулей или риск-флаг: auth, платежи, миграции, публичный API, зависимости; T3 — несколько фич, долгая работа) и берёт столько процесса, сколько нужно. Сначала разведка по всем источникам проекта (код, трекер, вики, дизайн, code host, мониторинг), затем вступительное интервью — раунды до 4 вопросов, в конце список допущений; дальше останавливается только на эффекте за пределами своей ветки (деплой, чужая ветка, реальная БД, прод-системы; push своей ветки разрешён), неясной цели, недостающем доступе, без которого не проверить критерий приёмки, или аномалии. Зависимости, API, схему БД и миграции решает сам и выносит в отчёт как DECISION; бо́льшая задача поднимает уровень. Окружение проверяется пробной сборкой до интервью, найденные инструменты пишутся в env.sh; ключи никогда не ищет — обходит фейками и пишет «Not verified». T3 после плана уходит в **миссию**: раннер `scripts/v1rus-mission` (Python, без зависимостей) запускает на каждый шаг `mission.json` свежую сессию `claude -p`, сам проверяет шаг (новый коммит + `check`), пережидает лимит токенов и обрывы сети с продолжением прерванной сессии, при неподходящем плане запускает сессию перепланирования (до 3 раз), блокирует шаг после 3 попыток без прогресса и пушит ветку после финальной проверки. Сессия, запустившая миссию, по умолчанию следит за ней (`v1rus-mission watch` в фоне: строка на каждый шаг, разбор блокера, итог по REPORT.md); новая сессия в проекте подхватывает наблюдение, если никто не следит, а о прерванной перезагрузкой миссии говорит одной строкой — продолжает `/v1rus-core:mission resume`, прерванная сессия шага продолжается через `--resume`. Управление — `/mission status | watch | resume | stop` |
 | **`/review`** | Независимое ревью пути, модуля или рабочего диффа с автоматической эскалацией к экспертам |
 | **`/mvp-init`** | Создание нового приложения с нуля из описания продукта: бриф → выбор стека → план каркаса с графом модулей и зависимостями → обязательный гейт → бутстрап → `CLAUDE.md` целевого проекта → сборка → бэклог MVP командами `/feature`. Команда стек-агностична; как именно инициализировать конкретную технологию, знает её слой — скилл `*-mvp-blueprint` (контракт: [`references/mvp-blueprint.md`](plugins/v1rus-core/references/mvp-blueprint.md)) |
 
 ### [`v1rus-kotlin`](plugins/v1rus-kotlin/) — Kotlin, JVM, Gradle
 
 Правила видимости и коллекций, коroutine/Flow-ловушки, `implementation` против `api`, version catalogs,
-`ksrc` и dependency-intelligence. Агенты `kotlin-engineer`, `build-engineer`, `performance-expert`.
+`ksrc` и dependency-intelligence, bearer-авторизация Ktor. Своих агентов нет: код пишет главная сессия или `v1rus-core:implementer`.
 
 ### [`v1rus-compose`](plugins/v1rus-compose/) — Compose на любом таргете
 
 Всё, что одинаково верно для Compose Multiplatform и Jetpack Compose: разделение Destination ⇄ Screen,
 MVI-презентация, чеклист состояний экрана и доступности, один composable на файл с превью, анимации,
-типизированные роуты с диалогами и bottom sheets как destination'ами, Koin, локализация — плюс 26
-скиллов по производительности и стабильности (stability inference, strong skipping, трассировка
-рекомпозиций, lazy-layouts, отложенные чтения state, `Modifier.Node`, R8, baseline profiles,
-release-режим, hot reload, CI-гейты). Агент `compose-developer`, правило `compose-files.md`.
+типизированные роуты с диалогами и bottom sheets как destination'ами, Koin, локализация — плюс
+скилл `compose-performance` (stability inference, strong skipping, трассировка рекомпозиций,
+lazy-layouts, отложенные чтения state, `Modifier.Node`, R8, baseline profiles, release-режим,
+CI-гейты; основан на `skydoves/compose-performance-skills`, Apache-2.0). Правило `compose-files.md`.
 
 Отдельно ставить обычно не нужно — приезжает с `v1rus-kmp` или `v1rus-android`.
 
@@ -162,15 +162,15 @@ release-режим, hot reload, CI-гейты). Агент `compose-developer`, 
 
 Только собственно многоплатформенное: `commonMain` и `expect/actual`, граф модулей и source sets,
 data-layer с Room-билдером и Ktor-клиентом через `expect/actual`, `commonTest`, профиль
-`kmp-pipeline-profile`. Агенты `swift-engineer`, `swiftui-developer`, `test-runner`. Compose-часть
+`kmp-pipeline-profile`, конвенции iOS-стороны `swift-conventions` и `swiftui-conventions`. Compose-часть
 приходит из `v1rus-compose`.
 
 ### [`v1rus-android`](plugins/v1rus-android/) — нативный Android
 
 Граф Gradle-модулей Android-приложения без source sets, манифест и разрешения, дисциплина `Context` и
 жизненного цикла, data-layer на Room + Ktor поверх OkHttp + DataStore, разделение `src/test` и
-`src/androidTest`, профиль `android-pipeline-profile`. Агент `test-runner`. Своего движка слой не
-везёт намеренно: UI пишет `v1rus-compose:compose-developer`, логику — `v1rus-kotlin:kotlin-engineer`.
+`src/androidTest`, профиль `android-pipeline-profile`. Своих агентов нет: сборку и тесты гоняет
+`v1rus-core:verifier`, код пишет `v1rus-core:implementer` по скиллам стека.
 
 ### [`v1rus-flutter`](plugins/v1rus-flutter/) — Flutter и Dart
 
@@ -289,12 +289,12 @@ build.gradle.kts                          →  rules/gradle-style.md
 документация, а **условие срабатывания**: там перечислены и темы, и триггерные формулировки. Скилл с
 размытым описанием не вызовется никогда.
 
-Позвать вручную: `/v1rus-core:v1rus-qa`, `/v1rus-flutter:flutter-architecture`.
+Позвать вручную: `/v1rus-core:v1rus-workflow`, `/v1rus-flutter:flutter-architecture`.
 
 ### Namespacing и приоритеты
 
 Компоненты плагина неймспейснуты именем плагина: `/v1rus-core:feature`,
-агент `v1rus-kmp:test-runner`. Поэтому:
+агент `v1rus-core:reviewer`. Поэтому:
 
 - **Проектная копия выигрывает.** Если в репозитории есть свой `.claude/commands/feature.md`, `/feature`
   останется проектным — плагинный доступен как `/v1rus-core:feature`. Конфликта нет, миграцию можно
@@ -371,7 +371,7 @@ claude plugin disable v1rus-kmp --scope project
   механизма analyzer-плагинов. На более старом SDK правила границ остаются в `CLAUDE.md` проекта и
   проверяются на ревью — и это проговаривается явно, а не замалчивается.
 - **Никаких версий пакетов в плагинах.** Внутри только имена; версия резолвится на этапе плана через
-  гейт `v1rus-dependencies` (`maven-mcp` для JVM, `dart pub outdated` и pub.dev для Dart). Пин в
+  гейт `evaluate-dependency` (`maven-mcp` для JVM, `dart pub outdated` и pub.dev для Dart). Пин в
   документации гниёт быстрее, чем его успевают обновить.
 
 ---
@@ -408,8 +408,8 @@ python3 scripts/build-targets.py --opencode-root "$HOME/.config/opencode" --code
 Что делает генератор:
 - `${CLAUDE_PLUGIN_ROOT}` заменяется во всех текстах (скиллы - относительным путём от папки скилла, агенты и команды -
   путём под `--*-root`); ссылка на несуществующий файл или оставшийся токен - ошибка сборки.
-- Коллизия имён скиллов - ошибка с указанием обоих плагинов. Агент `test-runner` есть в шести стековых плагинах,
-  поэтому в выводе он переименован в `test-runner-<стек>` (`test-runner-kmp` и т.д.).
+- Коллизия имён скиллов - ошибка с указанием обоих плагинов. Агент `test-runner` есть в четырёх стековых плагинах,
+  поэтому в выводе он переименован в `test-runner-<стек>` (`test-runner-flutter` и т.д.).
 - Хуки (`git-guard.py`, `secrets-guard.py`, `inject-charter.py`, `path-rules.py`) копируются **без изменений**.
 
 ### OpenCode
@@ -457,7 +457,8 @@ sh install.sh opencode --version vX.Y.Z
   относительно собственного файла - от каталога установки больше ничего не зависит.
 - **Переопределение источника:** `V1RUS_RELEASE_BASE_URL` (по умолчанию `https://github.com/v1rus-dev/v1rus-claude-plugins/releases`;
   структура под ним как на GitHub: `download/<tag>/v1rus-opencode-<tag>.tar.gz[.sha256]` и `latest/download/v1rus-opencode.tar.gz[.sha256]`).
-  Работает и с `file://`.
+  `V1RUS_RELEASE_LAYOUT=gitlab` переключает на структуру GitLab Releases: `<tag>/downloads/<asset>` и
+  `permalink/latest/downloads/<asset>`. Работает и с `file://`.
 
 Что проверено, а что нет: установщик и упаковщик покрыты тестами `tests/test_install_sh.py` (без сети, `file://`-релиз,
 изолированный HOME: раскладка, отказ при несовпадении sha256, конфликты с `--yes` и без, идемпотентность, `--print`,

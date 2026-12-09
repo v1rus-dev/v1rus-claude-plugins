@@ -87,7 +87,7 @@ test/              mirrors lib/
 
 ## 4. Baseline dependency set, by role
 
-Names only. **Every version is resolved at plan time through the `v1rus-dependencies` gate**
+Names only. **Every version is resolved at plan time through the `evaluate-dependency` gate**
 (`dart pub outdated` plus the package's own page) and CVE-checked there — nothing is added from memory.
 Add approved coordinates with `dart pub add` / `dart pub add --dev`.
 
@@ -101,7 +101,7 @@ Add approved coordinates with `dart pub add` / `dart pub add --dev`.
 | Codegen host | `build_runner` (dev) | mandatory with any generator |
 | Lints | `flutter_lints` (dev) | mandatory |
 | Layer boundaries | `import_lint` (dev, analyzer plugin) | mandatory when the SDK floor is met (trap 3) |
-| Testing | `flutter_test` (SDK), `bloc_test` (dev), `mocktail` (dev) | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-qa`) |
+| Testing | `flutter_test` (SDK), `bloc_test` (dev), `mocktail` (dev) | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-workflow`) |
 | Networking | `dio`, `retrofit`, `retrofit_generator` (dev) | with a real or HTTP-mock backend; dropped when the brief says "no backend yet" |
 | Serialization | `json_annotation`, `json_serializable` (dev) | with networking |
 | Logging | one logging package behind a `core/logging` interface | mandatory — `print` is banned (`v1rus-logging`) |
@@ -168,7 +168,7 @@ dispatches the reload event. The `AppBar` is hoisted **outside** the state `swit
 works while loading and while failed. One effect (`ShowMessage`) travels on the effect stream so the
 pattern exists from the first screen. The bloc holds no `BuildContext`.
 
-Slice tests — `bloc_test` on loading→content and loading→error, a widget test per state — are written when the complexity band calls for them (`v1rus-qa`); the state coverage above is required either way.
+Slice tests — `bloc_test` on loading→content and loading→error, a widget test per state — are written when the complexity band calls for them (`v1rus-workflow`); the state coverage above is required either way.
 
 ## 8. Project `CLAUDE.md` inputs
 
@@ -210,11 +210,11 @@ discovers the project's own commands.
 
 | Scaffold role | Agent |
 |---|---|
-| `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, platform build config, codegen wiring | `v1rus-flutter:flutter-engineer` — there is no separate build agent here (`v1rus-kotlin:build-engineer` is JVM/Gradle and does not apply) |
+| `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, platform build config, codegen wiring | `v1rus-flutter:flutter-engineer` — there is no separate build agent here |
 | `core`, `domain`, `data`, DI modules, the Bloc and its state/event/effect | `v1rus-flutter:flutter-engineer` |
 | `design_system`, screens, widgets, typed routes, widget tests | `v1rus-flutter:flutter-ui-developer` |
 | Verification runs | `v1rus-flutter:test-runner` |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 `main.dart`, `core/di/di.dart` and the router are touched by both implementers — engineer first, UI second, never in parallel.
 

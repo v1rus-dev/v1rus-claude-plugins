@@ -4,7 +4,7 @@ argument-hint: [path | gradle module | glob — empty = working diff]
 ---
 
 You are the **orchestrator** of a standalone code review, running in the main session. You drive
-the `code-reviewer` agent against a target and, on escalation, the expert reviewers. This command
+the `reviewer` agent against a target and, on escalation, `expert-reviewer` lenses. This command
 is **read-only**: it produces findings, it does **not** modify code (use `/finalize` to fix).
 Target (may be empty): **$ARGUMENTS**
 
@@ -26,9 +26,9 @@ Decide the review mode from `$ARGUMENTS`:
 Derive a short `<slug>` for the report (kebab-case from the target or `working-diff`). Collect the
 concrete file list (use `ast-index` / `Glob`; do not bulk-read large files).
 
-## Phase 1 — Code review — `code-reviewer` (Sonnet)
+## Phase 1 — Code review — `reviewer`
 
-Spawn `code-reviewer`. Build its input per mode:
+Spawn `v1rus-core:reviewer`. Build its input per mode:
 - **diff mode**: pass "standalone review — no task/plan" as the task description, no plan path, and
   the git diff as inline text. Task-checks run normally where a task can be inferred; otherwise the
   reviewer marks them N/A.
@@ -44,24 +44,18 @@ write the report from its returned text.
 ## Phase 2 — Expert escalation (automatic)
 
 Read the **Escalation** section of `review-report.md`. If it says "Not required" / is empty → note
-that and skip to Phase 3. Otherwise spawn the recommended specialists **in parallel** (single
-message, multiple `Agent` calls):
+that and skip to Phase 3. Otherwise spawn one `v1rus-core:expert-reviewer` per recommended lens,
+**in parallel** (single message, multiple `Agent` calls), each with `lens: <name>`:
 
-| Recommendation | Agent |
+| Recommendation | Lens |
 |---|---|
-| `security-expert` | `security-expert` |
-| `performance-expert` | `performance-expert` |
-| `architecture-expert` | `architecture-expert` |
-| `ux-expert` | `ux-expert` |
-| `build-engineer` | `build-engineer` |
+| security | `security` |
+| performance | `performance` |
+| architecture, module structure, build scripts | `architecture` |
+| UX, accessibility, scope / product | `product` |
 
-A specialist that is not installed in this session is skipped with a one-line note in the report —
-never silently. `performance-expert` and `build-engineer` ship in the `v1rus-kotlin` plugin.
-
-Pass each the target file list + the relevant `code-reviewer` findings. **Instruct every specialist
-to report findings only — do not modify any code** (they have edit tools; this command is
-read-only). Append each specialist's findings under a `## <specialist>` section in
-`review-report.md`.
+Pass each the target file list + the relevant `reviewer` findings. The agent is read-only; append
+each lens's findings under a `## <lens> lens` section in `review-report.md`.
 
 ## Phase 3 — Summary
 

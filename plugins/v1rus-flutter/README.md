@@ -25,7 +25,7 @@ The Flutter / Dart layer. Depends on `v1rus-core`, so installing it pulls the co
 | Tests | `bloc_test` + `mocktail`, handwritten fakes where the double carries behaviour |
 
 **No versions are pinned anywhere in this plugin.** Package names only; the version is resolved at plan time
-through the `v1rus-dependencies` gate (`dart pub outdated` and the package's own page for Dart).
+through the `evaluate-dependency` gate (`dart pub outdated` and the package's own page for Dart).
 
 ## Contents
 

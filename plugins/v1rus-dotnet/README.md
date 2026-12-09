@@ -16,7 +16,7 @@ is out of its scope, and it says so rather than improvising one.
 |---|---|
 | Solution | Four projects — `Api` / `Application` / `Domain` / `Infrastructure` — with the dependency direction held by project references **and** an architecture test |
 | Build settings | `Directory.Build.props` for every project: `<Nullable>enable</Nullable>`, `TreatWarningsAsErrors`, `EnforceCodeStyleInBuild`; `.editorconfig` as the single style source |
-| Packages | `Directory.Packages.props` central package management — one version per package, resolved through the `v1rus-dependencies` gate |
+| Packages | `Directory.Packages.props` central package management — one version per package, resolved through the `evaluate-dependency` gate |
 | HTTP surface | **Minimal APIs** as endpoint modules on route groups, named static handlers, typed results; controllers only where they already exist |
 | Contracts | Request/response records owned by `Api`; a domain or EF entity never reaches the wire |
 | Errors | Hand-written `Result<T>` + a closed `DomainError` hierarchy in `Domain`; expected failures returned, exceptions reserved for defects; one `IExceptionHandler` producing `ProblemDetails` |
@@ -29,7 +29,7 @@ is out of its scope, and it says so rather than improvising one.
 | Tests | xUnit; `WebApplicationFactory<Program>` over the real pipeline with a **Testcontainers** database, never the EF in-memory provider |
 
 **No versions are pinned anywhere in this plugin.** Package names only; the version is resolved at plan
-time through the `v1rus-dependencies` gate. The one exception is a platform floor where a mechanism does
+time through the `evaluate-dependency` gate. The one exception is a platform floor where a mechanism does
 not exist below it — `TimeProvider`, keyed DI services, `IExceptionHandler` and the standard resilience
 handler all require **.NET 8+**, and that is stated as a floor, never as the version to use.
 
@@ -81,7 +81,7 @@ it. What a mediator pipeline buys — cross-cutting behaviours — is covered he
 (validation, idempotency), middleware (logging, exception mapping) and DI decorators (caching, retries),
 and what it costs is a reflection-based dispatch that turns "go to definition" into a search and a stack
 trace into a wall of library frames. It also removes a dependency whose licensing has moved toward a
-commercial model for larger organisations — a fact the `v1rus-dependencies` gate would surface anyway,
+commercial model for larger organisations — a fact the `evaluate-dependency` gate would surface anyway,
 but one worth knowing before a solution is built around it. A project that already uses a mediator keeps
 it; this is the default for a new one.
 

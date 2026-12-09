@@ -6,4 +6,4 @@ description: |-
   Not for: stdlib-only changes; JVM/Maven dependencies (use the core dependency rules).
 ---
 
-Never add or bump a dependency without user approval. Produce the plan-stage block from [reference/dependency-gate.md](reference/dependency-gate.md) first (identity, freshness, vulnerabilities, API study). Never choose a version from memory. The implementer only writes the approved version and reports back if resolution differs.
+Never add or bump a dependency without this gate; the choice is recorded as a decision in the report. Produce the plan-stage block from [reference/dependency-gate.md](reference/dependency-gate.md) first (identity, freshness, vulnerabilities, API study). Never choose a version from memory. The implementer only writes the approved version and reports back if resolution differs.

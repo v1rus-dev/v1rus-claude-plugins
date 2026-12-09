@@ -41,8 +41,8 @@ Create `.claude/tasks/mvp-init/` and write `project-brief.md`. Derive everything
 `$ARGUMENTS`, take a sensible default for the rest, and ask only for what genuinely changes the
 scaffold and cannot be defaulted.
 
-**Question discipline:** one question per round, at most **three** rounds for the whole command.
-Priority order for what is worth a question: the stack (only if the platforms do not settle it),
+**Question discipline:** ask everything that changes the scaffold now, in rounds of up to four
+questions (`AskUserQuestion`, recommended option first), and close with the assumption list. Priority order for what is worth a question: the stack (only if the platforms do not settle it),
 the backend reality, the auth method. Everything you decide without asking goes into an
 `## Assumptions` section of the brief — one line each, in the form
 `ASSUMPTION: <choice> — <why> — <how to reverse it>` — and is repeated in the final report.
@@ -84,9 +84,9 @@ No blueprint for the chosen stack → say so to the developer in one line, recor
 proceed from that layer's convention skills and rules if it is installed. If nothing for that stack
 is installed, stop and say which plugin to add.
 
-## Phase 3 — Scaffold plan — `feature-architect` (Sonnet)
+## Phase 3 — Scaffold plan — `planner`
 
-Spawn `feature-architect`. Tell it: the absolute task-folder path, to read `project-brief.md`, and —
+Spawn `v1rus-core:planner`. Tell it: the absolute task-folder path, to read `project-brief.md`, and —
 before anything else — to invoke the blueprint skill (`Skill` tool), which is the stack vocabulary
 for this project. Output: `scaffold-plan.md` containing
 
@@ -94,7 +94,7 @@ for this project. Output: `scaffold-plan.md` containing
 2. the complete file list to be written, grouped by module;
 3. the **dependency table**: every coordinate from the blueprint's baseline set that the brief
    actually needs, each row carrying identity, role, resolved latest stable version and the CVE
-   check — the `v1rus-dependencies` plan-stage gate applies in full, and a version is never copied
+   check — the `evaluate-dependency` plan-stage gate applies in full, and a version is never copied
    from memory or from a blueprint;
 4. build configuration values derived from the brief (identifier, minimum platform versions,
    static analysis, codegen);
@@ -111,7 +111,7 @@ Show the developer, compactly: the stack, the module graph, the dependency list 
 versions, the first vertical slice, and what will be created on disk. Then `AskUserQuestion`:
 approve / adjust the plan / change the stack / abort.
 
-Unlike the feature pipeline's lite mode, this gate always pauses: a project skeleton is the most
+Unlike the feature pipeline's self-approving gate, this gate always pauses: a project skeleton is the most
 expensive thing in the whole workflow to undo, and every later feature inherits its decisions.
 
 ## Phase 5 — Bootstrap
@@ -121,10 +121,10 @@ Follow the blueprint's bootstrap route.
 - **Toolchain missing** for a generator step: do not install it and do not use `sudo`. Hand the
   developer the exact command to run in their own terminal (they can run it in-session by prefixing
   it with `!`), and continue with every part that does not depend on it.
-- **Delegate the file creation** to the agents the blueprint names as escalation targets — build
-  configuration to the build agent, the logic layer to the stack's engineer, the UI layer to the
-  stack's UI agent — with `feature-developer` as the floor when none is installed. Run agents that
-  touch the same files **sequentially**, not in parallel.
+- **Delegate the file creation** to `v1rus-core:implementer`, one run per area (build
+  configuration, logic layer, UI layer), each told which of the stack's convention skills to load;
+  use an engineer agent the blueprint names as an escalation target instead when the stack ships one.
+  Run agents that touch the same files **sequentially**, not in parallel.
 - Every subagent prompt names the blueprint skill and instructs it to invoke it first, points at
   `scaffold-plan.md`, and states that it must **not** commit — the orchestrator owns commits.
 
@@ -141,8 +141,8 @@ scaffold without it leaves the whole toolchain guessing.
 
 ## Phase 7 — Verify
 
-Run the blueprint's verification commands through the stack's `test-runner` when one is bound,
-otherwise through the build agent. On failure, send the exact errors back to the implementing agent
+Run the blueprint's verification commands through the bound test agent (`v1rus-core:verifier`
+unless the stack profile names its own). On failure, send the exact errors back to the implementing agent
 and re-run — same shape as the feature pipeline's test loop, no iteration cap. Do not declare the
 scaffold done on a tree that has not compiled and passed static analysis.
 
@@ -151,8 +151,9 @@ Record the final result in the brief as `Verification: <command> — PASS`.
 ## Phase 8 — Backlog, report, commit
 
 1. **`mvp-backlog.md`** — one line per MVP feature from the brief, written as a command the
-   developer can run as-is: `/feature --lite "<feature>"` for the small, well-understood ones and
-   `/feature "<feature>"` for anything touching auth, payments, sync or a public contract.
+   developer can run as-is: `/feature "<feature>"`. `/feature` triages each one itself; mark the ones
+   touching auth, payments, sync or a public contract so the developer knows they will pause for a
+   decision.
 2. **`REPORT.md`** — what was created (module graph + file count), the assumption list from the
    brief, what the developer must still do by hand (toolchain installs, signing, API keys, the real
    backend URL), and the next command to run.

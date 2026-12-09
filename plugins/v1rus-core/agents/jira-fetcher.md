@@ -1,6 +1,7 @@
 ---
 name: jira-fetcher
-description: Fetches a Jira issue and any linked Confluence pages via the Atlassian MCP and writes a structured requirements-raw.md for the feature pipeline. Use as the first step of /feature-jira. Non-interactive — isolates large API dumps from the main conversation and returns only a concise summary.
+description: |-
+  Fetches a Jira issue and its linked Confluence pages via the Atlassian MCP and writes requirements-raw.md; returns a short summary. First step of /feature when given a Jira key.
 tools: mcp__atlassian__jira_get_issue, mcp__atlassian__jira_search, mcp__atlassian__jira_get_issue_development_info, mcp__atlassian__jira_download_attachments, mcp__atlassian__confluence_get_page, mcp__atlassian__confluence_search, mcp__atlassian__confluence_get_page_children, Read, Write, Glob
 model: sonnet
 color: cyan

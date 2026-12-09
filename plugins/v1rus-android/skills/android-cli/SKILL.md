@@ -1,12 +1,22 @@
 ---
 name: android-cli
 description: |-
-  Command reference for Google's `android` CLI: docs search/fetch, project metadata, emulator/AVD and SDK management, device layout and screenshots, APK deploy, bundled skills, plus the raw adb/sdkmanager fallbacks and known quirks. Use when you need Android docs, to inspect a device or UI tree, start an emulator, install an SDK package, or deploy a built APK.
-  Not for: building the app (use the project's Gradle), verifying which API to use (android-api-verification), or iOS and other platforms.
+  Google's `android` CLI and Android API verification: docs search/fetch, bundled migration skills, emulator/SDK, device layout and screenshots, APK deploy. Use before writing or migrating code against Android/androidx/AGP APIs, or to inspect a device or start an emulator.
 ---
 
-# android CLI
+# android CLI and Android API verification
 
 Rules for when it is primary and what never to run automatically: `${CLAUDE_PLUGIN_ROOT}/rules/android-tooling.md`. Command matrix, fallbacks and quirks: `reference/commands.md`.
 
-Prefer `android` over raw `adb`/`sdkmanager`/`avdmanager`/`emulator`; drop to raw tools only when a flag is missing. Use `android docs search` for guides and `android layout` (text tree) before screenshots because it is far cheaper.
+Prefer `android` over raw `adb`/`sdkmanager`/`avdmanager`/`emulator`; drop to raw tools only when a flag is missing. Use `android layout` (text tree) before screenshots: it is far cheaper. Building the app is the project's Gradle, not this CLI.
+
+## Verifying an Android API
+
+Before writing or migrating code against Android framework, androidx, Compose-on-Android, AGP or SDK APIs, run API truth and guides in parallel:
+
+1. API truth: `ksrc` on the resolved androidx artifact AND `android docs search "<query>"` then `android docs fetch <url>` (the currently recommended form). A disagreement means legacy code or an outdated pinned version: report it.
+2. Guides and migrations: `android skills find <keyword>`, then Read the matching `SKILL.md` under `~/.android/cli/skills/` (no install needed) — for migrations, upgrades and narrow areas (Wear, XR, camera, Navigation 3, edge-to-edge, adaptive layouts, R8, Perfetto, XML to Compose, AGP major upgrades). Downgrade a bundled skill last updated over a year ago in an evolving area.
+3. If `android` is missing: web search on developer.android.com, then fetch the page.
+4. Also apply `v1rus-sources` (trust tiers, pinned versions). Non-Android libraries are `v1rus-sources` alone.
+
+High-staleness here: AGP 8+/9, KSP, Firebase Android BoM, Navigation 3, Room, Hilt, Compose Material3.

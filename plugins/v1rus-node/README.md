@@ -26,7 +26,7 @@ The Node.js backend layer — NestJS on TypeScript. Depends on `v1rus-typescript
 | Tests | **Vitest** (Jest where a project already uses it) + `supertest` e2e against the real app + a **Testcontainers** Postgres for anything touching the database |
 
 **No versions are pinned anywhere in this plugin.** Package names only; the version is resolved at
-plan time through the `v1rus-core:v1rus-dependencies` gate.
+plan time through the `v1rus-core:evaluate-dependency` gate.
 
 ## What this layer does NOT own
 

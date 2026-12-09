@@ -48,4 +48,4 @@ Marker: (advisory) = judgment call, not machine-checkable. Everything else is ch
 - Never log secrets, tokens, DSNs, full request/response bodies or whole config structs; give secret-bearing types a `slog.LogValuer` that redacts.
 - Randomness for secrets/tokens from `crypto/rand`, not `math/rand`.
 - Queries are parameterized; never build SQL, shell commands or HTML with string formatting.
-- Do not add dependencies or feature flags without approval; see the `go-deps` skill.
+- New dependencies only through the `go-deps` gate, recorded as a decision; feature flags only when the plan has them.

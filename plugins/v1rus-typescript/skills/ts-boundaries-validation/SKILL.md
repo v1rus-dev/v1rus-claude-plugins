@@ -78,7 +78,7 @@ Three properties make this worth doing:
 of it with `z.infer` instead of being written twice, and the same schema runs unchanged in a browser
 bundle and in a server process — which is what makes one schema shareable across a repository.
 Naming a default does not skip the gate: the version is still resolved and CVE-checked at plan time
-through `v1rus-dependencies`, and a project with a reason to use a different schema library records
+through `evaluate-dependency`, and a project with a reason to use a different schema library records
 that reason in its `CLAUDE.md`.
 
 **One schema validator in the project, not two.** Two libraries means two dialects of the same

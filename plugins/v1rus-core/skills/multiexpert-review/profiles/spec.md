@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Profile for feature specifications (docs/specs/<date>-<slug>.md). Panel of business-analyst + architecture-expert. Rubric checks falsifiable AC, scope boundaries, explicit decisions, prerequisite realism.
+description: Profile for feature specifications (docs/specs/<date>-<slug>.md). Panel of product + architecture lenses. Rubric checks falsifiable AC, scope boundaries, explicit decisions, prerequisite realism.
 
 detect:
   frontmatter_type: [spec]
@@ -9,14 +9,12 @@ detect:
   structural_signatures: []
 
 reviewer_roster:
-  primary: [business-analyst, architecture-expert]
+  primary: [product, architecture]
   optional_if:
     - when: "auth|token|encryption|PII|credential"
-      agent: security-expert
+      lens: security
     - when: "SLA|latency|throughput|budget|performance"
-      agent: performance-expert
-    - when: "a11y|accessibility|user-facing|UI|UX"
-      agent: ux-expert
+      lens: performance
 
 allow_single_reviewer: false
 
@@ -58,7 +56,7 @@ Reviewers evaluate the spec against these criteria. Each bullet carries the **it
 
 ## Prompt augmentation
 
-Reviewers: evaluate the spec against the rubric above AND apply your general expertise (architecture-expert checks dependency direction / module boundaries; business-analyst checks scope / requirements consistency / user value).
+Reviewers: evaluate the spec against the rubric above AND apply your general expertise (architecture lens checks dependency direction / module boundaries; product lens checks scope / requirements consistency / user value / UX).
 
 **Issue title stem format (mandatory):** `(<item_id>) <violated | partial | satisfied>: <one-line summary>`. Example: `(acceptance_criteria) violated: AC-R4 grep check unsatisfiable given AC-R6 whitelist`. This lets the engine map your issue to `severity_mapping` deterministically — unprefixed Issues fall back to reviewer-assigned severity, losing the profile's intended weighting.
 

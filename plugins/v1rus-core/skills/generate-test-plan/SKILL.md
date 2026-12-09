@@ -1,16 +1,7 @@
 ---
 name: generate-test-plan
-description: >-
-  Generate a structured test plan when the user asks to "create a test plan", "write test cases",
-  "generate QA scenarios", "prepare a testing checklist", "identify what to test", "find edge cases",
-  "plan testing coverage", "document test scenarios", "create a QA handoff document", "what should
-  I test?", "what are the edge cases?", or "how would you test this?". Also use when the user
-  describes requirements or acceptance criteria and asks how to verify them, or wants to plan testing
-  before actually running tests. Produces a structured, prioritized test plan document saved to
-  docs/testplans/ with risk analysis, coverage matrix, automation candidates, and proper TC format.
-  Do NOT trigger when: the user wants automated unit/integration tests written in code
-  (use write-tests), or the user wants to run an existing test plan. Never launches an app,
-  device, or browser — only produces a document.
+description: |-
+  Writes a prioritized test-plan document (risks, coverage matrix, TCs) to docs/testplans/ from a spec, AC or implementation; no tests are run. Use for "test plan", "test cases", "what should I test", "edge cases". For tests in code use write-tests.
 ---
 
 # Generate Test Plan
@@ -19,7 +10,7 @@ Analyze a feature from its specification, design, or implementation and produce 
 prioritized test plan as a markdown document. No tests are executed — the output is a plan ready
 for `write-tests` / an engineer to implement as unit / integration tests later.
 
-**Scope:** plans **L2 unit / integration tests only** (no device). Instrumented UI, screenshot/visual, E2E, and manual runtime testing are out of scope — see the `v1rus-qa` skill § Verification pyramid.
+**Scope:** plans **L2 unit / integration tests only** (no device). Instrumented UI, screenshot/visual, E2E, and manual runtime testing are out of scope — see the `v1rus-workflow` skill, *verification pyramid*.
 
 ## Output
 
@@ -30,7 +21,7 @@ docs/testplans/<slug>-test-plan.md
 ```
 
 Create the `docs/testplans/` directory if it doesn't exist. The slug is the canonical
-filename anchor — `acceptance` mounts by exact slug match, so the filename must be
+filename anchor — `finalize` finds it by exact slug match, so the filename must be
 slug-based regardless of invocation mode.
 
 Slug resolution rules (apply in order):
@@ -50,7 +41,7 @@ The resulting filename is then `docs/testplans/<slug>-test-plan.md` (for example
 ### Receipt (when invoked with a slug)
 
 When invoked with a `slug` argument, also emit a receipt at
-`swarm-report/<slug>-test-plan.md` so `multiexpert-review` and `acceptance` can mount
+`.claude/tasks/<slug>/test-plan.md` so `multiexpert-review` and `finalize` can mount
 the artifact via receipt-based gating. The permanent file remains the source of truth;
 the receipt is metadata + pointer. Standalone invocations (no slug passed) skip the
 receipt entirely and write only the canonical `docs/testplans/<slug>-test-plan.md` file.
@@ -68,7 +59,7 @@ Sources may be a text spec (PRD / AC / user story) or existing code — often a 
 
 ### Test-plan shape
 
-Plans describe pure-logic / API behaviour — see the `v1rus-qa` skill § 3. Produce TCs whose behaviour is fully captured by Given/When/Then — focus on input validation, state transitions, and error paths.
+Plans describe pure-logic / API behaviour — see the `v1rus-workflow` skill, *lightweight test plan*. Produce TCs whose behaviour is fully captured by Given/When/Then — focus on input validation, state transitions, and error paths.
 
 ## Test Plan Format
 
@@ -120,7 +111,7 @@ This heuristic is the canonical reference for picking a TC type within this plug
 
 ### Priority
 
-Priority framework — see the `v1rus-qa` skill § 2.
+Priority framework — see the `v1rus-workflow` skill, *test priority framework*.
 
 ### Tier
 

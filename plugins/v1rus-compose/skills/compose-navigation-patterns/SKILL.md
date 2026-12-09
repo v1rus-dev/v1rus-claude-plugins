@@ -1,6 +1,7 @@
 ---
 name: compose-navigation-patterns
-description: "v1rus navigation conventions for Compose — Compose Multiplatform and Jetpack Compose alike (Navigation3-style typed routes): a single nav display driven by an app navigator, app-wide routes centralised in the navigation module while feature destination keys stay in the owning feature, every route @Serializable and registered in a SerializersModule or saved-state restoration silently breaks, features never import each other's destinations, replaceCurrent versus replaceAll semantics — and the non-negotiable that dialogs and bottom sheets are navigation destinations, never `if (show) { AlertDialog/ModalBottomSheet }`, with results returned through a result store and consumed once per back-stack entry. Load when adding a screen, route, dialog or bottom sheet, or when a dialog needs to return a value."
+description: |-
+  v1rus Compose navigation: typed routes, one nav display, route serializer registration, feature isolation, dialogs and bottom sheets as destinations, result passing. Load when adding a screen, route, dialog or sheet, or wiring navigation.
 ---
 
 # Compose Navigation Patterns
@@ -66,4 +67,4 @@ through shared ViewModel state, which is fragile across process death.
 - A bespoke confirm-dialog route where the shared one fits.
 - Popping without setting a result the caller is waiting for.
 - Collecting navigation effects inside the pure `*Screen` instead of the `*Destination` (see
-  `mvi-presentation`).
+  `compose-screen-architecture`).

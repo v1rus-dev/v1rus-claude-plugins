@@ -32,7 +32,7 @@ down. What is left is what is untrue for either side alone — the seam.
 | Engineers | **none shipped here** — see below |
 
 **No versions are pinned anywhere in this plugin.** Package names only; every version is resolved
-at plan time through the `v1rus-dependencies` gate.
+at plan time through the `evaluate-dependency` gate.
 
 ## Contents
 

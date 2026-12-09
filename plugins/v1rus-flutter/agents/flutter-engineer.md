@@ -32,7 +32,7 @@ description: |-
 tools: Read, Write, Edit, Glob, Grep, Bash, Skill
 model: sonnet
 color: blue
-memory: project
+memory: local
 maxTurns: 150
 ---
 
@@ -44,7 +44,7 @@ You do not build widget trees — `flutter-ui-developer` owns those.
 1. **Read the project's `CLAUDE.md`.** It owns the concrete folder layout, the Flutter/Dart version, the
    build and test commands, and the real names of the project's `Result`, `AppError`, logger, storage and DI
    entry points. Never invent a path or a task name.
-2. **Audit what exists** with `ast-index` (see the `v1rus-code-search` skill) before adding anything —
+2. **Audit what exists** with `ast-index` (skill `ast-index:ast-index`) before adding anything —
    an existing repository, mapper, fake or use case is almost always there. Grep for a symbol is the wrong
    tool.
 3. **Verify the external API you are about to call** against the version the project resolves, not from

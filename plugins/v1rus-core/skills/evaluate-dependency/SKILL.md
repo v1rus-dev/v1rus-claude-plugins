@@ -1,94 +1,83 @@
 ---
 name: evaluate-dependency
-description: "Evaluate whether a new library/dependency is worth adopting BEFORE adding it to a build file. Gathers objective signals (latest version, stability, known CVEs, GitHub activity, issue dynamics, license, owner) — via a Maven dependency-intelligence tool when available — plus web reputation/sentiment and adoption, then delegates to the dependency-evaluator agent for a verdict (ADOPT / ADOPT WITH CAUTION / AVOID) and asks how to proceed. Optimised for JVM/Maven; degrades to web-only for other ecosystems. Use when: about to add a new dependency, \"should we use X\", \"is this library worth adding\", \"vet/evaluate this library\", \"is X still maintained\". Do NOT use for: bumping an already-used dependency's version (use a version/changelog lookup tool), resolving version conflicts or BOM alignment (build-engineer), or deep code security audits (security-expert)."
+description: |-
+  The gate before a new or bumped library or build plugin enters a build file: identity and role, latest stable version, advisories, current API, then a verdict ADOPT / ADOPT WITH CAUTION / AVOID. Load before adding or bumping a dependency or when asked "should we use X".
 ---
 
-# Evaluate Dependency
+# Evaluate dependency
 
-Vet a candidate library before it enters the build. The skill collects objective signals,
-hands them to the `dependency-evaluator` agent for a verdict, and brings the
-adopt/avoid decision back to you in chat — so a dependency is a deliberate choice, not a
-side effect of writing code.
+A new dependency, a build plugin, or a version bump is a **plan-stage decision**, never an
+implementation detail. Prefer what the project already has; otherwise the agent decides with this gate
+and records the choice as a `DECISION:` the report lists (`feature-pipeline`, *Decided, not asked*). The plan is not ready, and code must not start, until the four outputs below exist.
 
-**When this fires.** Trigger it the moment a *new* dependency is about to be introduced —
-whether the user asks "should we use X?" or you are about to edit `build.gradle[.kts]`,
-`gradle/libs.versions.toml`, or `pom.xml` to add a coordinate that is not already present.
-Upgrading an already-used dependency is out of scope (that is a version/changelog lookup).
+Must run without any MCP server: use a Maven dependency-intelligence tool when one is available,
+otherwise the ecosystem's own commands and the web, and say which you used. Mark what you could
+not establish as **unknown**, never as benign. JVM/Kotlin specifics (reading real source with
+`ksrc`, Maven version and advisory lookups, changelog diffs) are in the
+`v1rus-kotlin:jvm-dependency-intelligence` skill when that plugin is installed.
 
-**Graceful degradation — non-negotiable.** This skill must run without any MCP server. When a
-Maven dependency-intelligence capability is available, use it for the deep objective metrics;
-when it is not, fall back to web evidence and say so. Describe the data you need (latest
-version, stability, CVEs, maintenance/activity/license signals) — do not depend on a specific
-tool name.
+## 1. Identity and role
 
----
+Exact coordinate (`groupId:artifactId`, plugin id, or `name@registry`), the version considered,
+and one line: what it does, why it is needed, why existing dependencies or the standard library do
+not cover it. Ambiguous candidate → state the assumption or ask. Several candidates → evaluate as a
+batch.
 
-## Phase 1: Identify the candidate(s)
+## 2. Signals
 
-Pin down what is being evaluated:
-- **Coordinate / package** — `groupId:artifactId` for JVM/Maven, or the package name otherwise.
-- **Version** — the one under consideration, or "latest" if unspecified.
-- **Purpose** — what the user wants it for (feeds the "fit" judgement and alternative search).
+- **Freshness:** latest stable, resolved by a tool, never remembered or copied from a snippet. If
+  the latest is a pre-release, pick stable and note the gap. Non-Maven: `npm view <pkg> version`,
+  `dart pub outdated` / pub.dev, `pip index versions`, `cargo search`, `go list -m -versions`.
+- **Advisories** for the chosen version: Maven advisory lookup, `npm audit`, `dart pub` advisories,
+  `pip-audit`, `cargo audit`, `govulncheck`, plus the repository's security advisories. Any hit →
+  severity, advisory id, fixed-in version.
+- **Health:** last release and commit, archived status, release cadence, open/closed issues and
+  time to close, license, owner and bus factor, repository.
+- **Reputation and adoption:** how practitioners speak about it in the last 12–18 months, and
+  whether projects of comparable scale and stack use it. Delegate this web sweep to
+  `v1rus-core:researcher` when it would flood the context; weigh sources by tier (the
+  `v1rus-sources` skill) — no version, CVE or API claim rests on a single T3/T4 source.
+- **Fit:** read the build files; a library that duplicates an existing dependency is an AVOID on
+  architecture grounds, however healthy.
 
-If several libraries are proposed at once, evaluate them as a batch. If the coordinate is
-ambiguous (e.g. only a feature is named), ask via `AskUserQuestion` or state the assumed
-candidate before proceeding.
+## 3. API surface
 
-If the dependency is **already declared** in the project, stop — this skill is for *new*
-adoptions. Redirect to a version/changelog lookup instead.
+Read the actual library at the resolved version (JVM: `ksrc`; Android: `android docs`; otherwise
+official docs or Context7 per `v1rus-sources`). The plan must use the **current** API, not a
+memorised signature. For a bump across a major version, or of a fast-moving library, surface the
+breaking changes and migration notes between the old and new version.
 
-## Phase 2: Gather objective signals
+## 4. Verdict
 
-Collect what is knowable without judgement:
+- **AVOID** if any holds: an active advisory with no fixed version; archived or effectively
+  unmaintained while the code it touches is load-bearing; a license incompatible with a commercial
+  closed-source product; functionality already covered by the project or the standard library.
+- **ADOPT WITH CAUTION** when usable with a named risk and its mitigation: thin bus factor,
+  pre-1.0 API, an advisory with a fixed version to pin to, no public repository.
+- **ADOPT** when maintenance, activity, license, adoption and security check out and the role is
+  not already covered.
 
-- **JVM/Maven (preferred path):** if a Maven dependency-intelligence capability is available,
-  request latest version + stability, known CVEs for the candidate version, and the library's
-  health signals — maintenance (last commit/release, archived), activity (release cadence,
-  open/closed issue counts, close ratio, time-to-close), license, owner type, publisher scale
-  (public-repo count, account age), repository.
-- **No such capability / other ecosystems:** gather the equivalents from the web — the project's
-  repository, release history, issue tracker, and registry page.
+Do not hedge into the middle: if the signals do not support a call, name the signal that would
+settle it and get it. A coordinate that cannot be found anywhere is itself a strong AVOID signal.
 
-Record signals as facts; do not interpret them yet. Mark anything unavailable as unknown rather
-than guessing.
+Plan block (required before approval):
 
-## Phase 3: Judge
+```
+Dependency: <coordinate> — role: <one line>
+- verdict: ADOPT | ADOPT WITH CAUTION | AVOID — <top reason>
+- latest stable: <version> (<advisories or "no advisories">)
+- API: studied via <tool>; entry points: <…>
+- bump <old> → <new>: <breaking changes or "none in public API">
+- risks: [critical|major|minor] <risk> — <mitigation>
+- alternatives: <alternative> — <trade-off>; unknowns: <signal — how to settle>
+```
 
-Launch the `dependency-evaluator` agent via the Agent tool, passing the candidate, its purpose,
-and every signal gathered in Phase 2. Let the agent add web reputation/sentiment and adoption
-checks and return the verdict — **ADOPT / ADOPT WITH CAUTION / AVOID** — with a signal table,
-risks (with severity), and any alternatives.
+## 5. Decide
 
-Do not second-guess the agent's verdict; if it is missing a signal you can cheaply provide,
-fetch it and re-run rather than overriding.
+Show the verdict, the 2–4 signals that drove it and the top risk in chat, then ask how to proceed:
+adopt, adopt with mitigation, evaluate an alternative, or drop it. Edit the build file only after
+"adopt". At implementation time, confirm the resolved version still matches the plan; never swap
+versions silently — report back if the check must be re-run.
 
-## Phase 4: Decide (dialogue)
-
-Present a compact summary in chat — verdict, the 2–4 signals that drove it, and the top risk —
-then use `AskUserQuestion` to let the user choose how to proceed. Offer options aligned to the
-verdict, e.g.:
-- **Adopt** — proceed to add the dependency.
-- **Adopt with caution** — proceed, noting the mitigation(s).
-- **Evaluate an alternative** — re-run this skill on the suggested alternative.
-- **Don't adopt** — abandon this dependency.
-
-The decision lives in chat, never parked in a file. Only after the user chooses "adopt" do you
-edit the build file.
-
-## Phase 5: Optional artifact
-
-For a non-trivial evaluation worth keeping (e.g. a decision the team will revisit), save the
-verdict and signal table to `./swarm-report/evaluate-dependency-<slug>.md`. Skip this for a
-quick yes/no check — the chat summary is enough.
-
----
-
-## Red Flags / STOP Conditions
-
-- **Coordinate cannot be resolved anywhere** (not in Maven, not on the web) — report it; a
-  package that cannot be found is itself a strong AVOID signal.
-- **Active CVE with no fixed version** — surface as a critical risk before anything else.
-- **Closed source / no public repository** — not an automatic AVOID, but call it out explicitly
-  so the user weighs the reduced auditability.
-- **User is mid-implementation and adding the dep is blocking them** — keep the evaluation tight;
-  lead with the verdict so they can move.
+Save the block to `.claude/tasks/<slug>/dependency-<name>.md` only for a decision worth
+revisiting.

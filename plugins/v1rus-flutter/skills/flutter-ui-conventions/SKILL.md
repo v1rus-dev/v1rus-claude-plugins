@@ -6,7 +6,7 @@ description: "The Flutter widget and accessibility checklist a v1rus screen must
 # Flutter UI Conventions
 
 The high-frequency miss-list. An implementer satisfies it up front; a reviewer checks it. Not
-exhaustive — for a non-trivial screen still run a `ux-expert` review, and prefer reviewing the design
+exhaustive — for a non-trivial screen still run an expert review with lens `product`, and prefer reviewing the design
 before the code.
 
 ## Screen states and navigation

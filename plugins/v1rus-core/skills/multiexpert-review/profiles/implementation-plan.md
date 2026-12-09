@@ -1,11 +1,11 @@
 ---
 name: implementation-plan
-description: Profile for implementation plans (docs/plans/<slug>/plan.md) produced by write-plan. Tech-matched panel, no mandatory reviewer; red-team anti-gaming rubric plus project-flow checks (complexity band, L0–L2 pyramid, dependency gate).
+description: Profile for implementation plans (.claude/tasks/<slug>/plan.md) produced by write-plan. Tech-matched panel, no mandatory reviewer; red-team anti-gaming rubric plus project-flow checks (complexity band, L0–L2 pyramid, dependency gate).
 artifact_type: implementation plan
 detect:
   frontmatter_type: [plan]
   path_globs:
-    - "docs/plans/**/plan.md"
+    - ".claude/tasks/**/plan.md"
   structural_signatures:
     - "^## Technical Approach"
 verdicts: [PASS, CONDITIONAL, FAIL]
@@ -13,18 +13,16 @@ allow_single_reviewer: true
 reviewer_roster:
   primary: []
   optional_if:
-    - agent: security-expert
+    - lens: security
       when: "auth|token|oauth|jwt|session|password|secret|credential|crypt|encrypt|pii|gdpr|permission|keystore"
-    - agent: performance-expert
+    - lens: performance
       when: "performance|latency|throughput|cache|N\\+1|pagination|batch|memory|leak|coroutine|dispatcher|recomposition|jank|index|query plan"
-    - agent: architecture-expert
-      when: "new module|module boundary|dependency direction|layer|public api|abstraction|decoupl|circular|breaking change|interface contract"
-    - agent: build-engineer
-      when: "gradle|libs\\.versions|version catalog|build-logic|convention plugin|\\bagp\\b|\\bksp\\b|source set|new dependency|bump|plugin id"
-    - agent: ux-expert
+    - lens: architecture
+      when: "new module|module boundary|dependency direction|layer|public api|abstraction|decoupl|circular|breaking change|interface contract|gradle|libs\\.versions|version catalog|build-logic|convention plugin|\\bagp\\b|\\bksp\\b|source set|new dependency|bump|plugin id"
+    - lens: product
       when: "screen|navigation|user-facing|accessibility|compose ui|swiftui|onboarding|error state|empty state|loading state"
 receipt:
-  path_template: "docs/plans/<slug>/plan.md"
+  path_template: ".claude/tasks/<slug>/plan.md"
   fields_to_update: [review_verdict, review_blockers]
 source_routing:
   file: edit-in-place
@@ -37,7 +35,7 @@ source_routing:
 Reviews an **implementation plan** (the HOW of an already-decided change) before it is approved for
 autonomous execution. Empty `primary` + tech-matched `optional_if` means the panel is sized to what
 the plan actually touches — no padding, no fixed mandatory reviewer. With nothing matched the engine
-falls back to tech-match selection; `allow_single_reviewer: true` lets a `--quick` plan pass with one
+falls back to tech-match selection; `allow_single_reviewer: true` lets a small, low-risk plan pass with one
 reviewer (verdict carries the single-perspective marker).
 
 ## Prompt augmentation
@@ -65,8 +63,8 @@ Reject — as **critical** (blocks implementation) or **major** — any of these
   somewhere"), or a migration / behaviour-preserving task with no before-state baseline captured
   **before** implementation. Demand the concrete source, its status, and a sufficiency claim.
 
-Then apply these project-flow checks (this repo's rules — the `v1rus-qa` skill, the `v1rus-workflow` skill,
-the `v1rus-dependencies` skill):
+Then apply these project-flow checks (this repo's rules — the `v1rus-workflow` skill and
+the `evaluate-dependency` skill):
 
 - **Complexity score** — the plan must carry a complexity score (1–10) with its band. Flag a score
   that looks **gamed low** to dodge tests (e.g. multi-module behavioural change scored ≤6). At

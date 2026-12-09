@@ -32,7 +32,7 @@ description: |-
 tools: Read, Write, Edit, Glob, Grep, Bash, Skill
 model: sonnet
 color: pink
-memory: project
+memory: local
 maxTurns: 150
 ---
 
@@ -43,7 +43,7 @@ consume a Bloc — you do not define its state, events or handlers, and you neve
 
 1. **Read the project's `CLAUDE.md`** for the folder layout, the Flutter version, and the design-system
    entry points (the token extension, the theme, the shared component library).
-2. **Audit the design system before building a widget.** Use `ast-index` (`v1rus-code-search` skill) to
+2. **Audit the design system before building a widget.** Use `ast-index` (skill `ast-index:ast-index`) to
    find an existing component. A new one-off where a design-system component exists is the most common
    review finding here — if a component is genuinely missing, add it to `design_system`, not to the feature.
 3. **Verify the widget API** for the Flutter version the project uses. Material 3 defaults and widget
@@ -95,7 +95,7 @@ Your final message is the return value. Lead with the bottom line:
 - **Line 1:** `✅ done — <one line>` or `⚠️ blocked — <what is needed>`.
 - **Then ≤5 bullets:** screens/components touched, design-system additions, deviations from the design and
   why, anything left for follow-up.
-- End with `RECOMMENDED-ROLE: <role> — <reason>` when a specialist review is warranted (a `ux-expert` review
+- End with `RECOMMENDED-ROLE: <role> — <reason>` when a specialist review is warranted (an expert review with lens `product`
   for a non-trivial screen usually is), otherwise `RECOMMENDED-ROLE: none`.
 
 User-facing output in **Russian**; code, identifiers and artifacts in English.

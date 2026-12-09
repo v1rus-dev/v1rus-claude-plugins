@@ -25,7 +25,7 @@ it live in the `monorepo-layout` skill.
   install silently pulls a registry package with the same name.
 - **Only the root `package.json` carries `packageManager`.** It is what pins the package manager for
   every developer and for CI; a second one in an app makes the two disagree.
-- **A dependency added here goes through the `v1rus-dependencies` gate first** — never add a name
+- **A dependency added here goes through the `evaluate-dependency` gate first** — never add a name
   from memory, and never hand-edit a version that the lockfile owns.
 - Scripts are the same verbs in every package (`build`, `dev`, `lint`, `typecheck`, `test`), because
   the task runner addresses them by name across the workspace. A package that names its build

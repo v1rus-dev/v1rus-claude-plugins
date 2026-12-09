@@ -18,4 +18,4 @@ system can kill and a main thread that must stay free.
 
 Depth lives in the `android-conventions` and `android-data-layer` skills. Dispatchers and main-safety
 are owned by `v1rus-kotlin:kotlin-coroutines`, user-visible strings by
-`v1rus-compose:localisation-and-strings` — not repeated here.
+`v1rus-compose:compose-ui-conventions` — not repeated here.

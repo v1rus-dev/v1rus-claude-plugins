@@ -1,6 +1,7 @@
 ---
 name: di-koin-conventions
-description: "Koin dependency-injection conventions for v1rus Compose projects, Compose Multiplatform and Jetpack Compose alike: a single app initializer called from every platform entry point that wires logging then Koin with the network, data, domain, platform, feature and core modules; new core infrastructure and new features register in their own module lists; platform-only bindings (Android Context, iOS view controller, desktop paths) live in the per-platform module and never in a common one; constructor injection is the default; and when several implementations must resolve through getAll, each registers under its own primary type with bind rather than multiple unqualified definitions of the same interface. Load when adding a Koin module, registering a dependency, wiring a new feature, or bridging a platform capability."
+description: |-
+  Koin conventions for v1rus Compose apps: one app initializer for every platform, where each binding goes, constructor injection, getAll + bind. Load when registering a dependency, adding a Koin module or wiring app startup.
 ---
 
 # DI (Koin) Conventions

@@ -122,7 +122,7 @@ configuration arrives as an argument, which is what makes the module reusable an
    (`nest-http-api`).
 6. Module: providers, the port→implementation binding by token, a minimal `exports`.
 7. Register the module in `app.module.ts`; register config it needs through `registerAsync`.
-8. Tests at the depth the complexity band calls for (`v1rus-core:v1rus-qa`, `node-testing`).
+8. Tests at the depth the complexity band calls for (`v1rus-core:v1rus-workflow`, `node-testing`).
 
 ## GraphQL
 

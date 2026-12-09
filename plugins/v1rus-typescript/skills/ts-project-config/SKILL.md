@@ -75,7 +75,7 @@ disagree about what the code means.
 annotations without checking them; they will happily emit code the compiler rejects. Therefore:
 
 - `typecheck` is its own script — `tsc --noEmit` (or `tsc -b` with project references) — and it runs
-  in CI as a separate, required step. It is level L1 static analysis in `v1rus-qa`; a build that
+  in CI as a separate, required step. It is level L1 static analysis in `v1rus-workflow`; a build that
   passes while the typecheck is not run is not a verified build.
 - The editor is also not the gate. It typechecks open files with its own settings; CI typechecks the
   project.
@@ -110,5 +110,5 @@ that cannot start. See `ts-package-structure` for which aliasing mechanism to pr
 ## Versions
 
 Never pin TypeScript or any tooling version from memory or from a snippet. The version is resolved at
-plan time through the `v1rus-dependencies` gate, and a TypeScript major bump is a migration with its
+plan time through the `evaluate-dependency` gate, and a TypeScript major bump is a migration with its
 own breaking-change list, not a routine dependency update.

@@ -7,4 +7,4 @@ description: |-
 
 # Performance investigation
 
-Measure first, report numbers; follow `${CLAUDE_PLUGIN_ROOT}/skills/ts-perf-profile/reference/profiling.md`. Make one change at a time and re-measure. For a deeper review hand the finding to the `performance-expert` agent if it is installed (ships with `v1rus-kotlin`); otherwise do a second inline pass over the profile numbers and the hot path.
+Measure first, report numbers; follow `${CLAUDE_PLUGIN_ROOT}/skills/ts-perf-profile/reference/profiling.md`. Make one change at a time and re-measure. For a deeper review hand the finding to `v1rus-core:expert-reviewer` (lens `performance`); if it is unavailable, do a second inline pass over the profile numbers and the hot path.

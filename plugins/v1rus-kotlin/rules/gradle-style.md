@@ -43,3 +43,13 @@ Pick `implementation`. Compile failure in a consumer module is a clean signal to
 - New dependencies go into `gradle/libs.versions.toml` (or the project's version catalog file). Don't hardcode coordinates in module build scripts.
 - Repeated build configuration belongs in convention plugins (`build-logic/`), not duplicated across module build scripts.
 - For multi-module repos, before adding a new dependency to a leaf module, check whether a convention plugin or upstream module already provides it transitively.
+
+## Build logic — what a model gets wrong
+
+- **Configuration avoidance:** `tasks.register`, never `tasks.create`; `Provider` / `Property<T>` instead of eager values; never resolve a configuration at configuration time.
+- **No plugin application through `allprojects { }` / `subprojects { }`** — it breaks the configuration cache and project isolation. Shared configuration goes into a convention plugin.
+- `plugins { }` block, not `buildscript { }` + `apply`.
+- Configuration-cache safety: a task action never touches `Project`; task state is serialisable.
+- Custom tasks declare inputs/outputs (`@Input`, `@InputFiles` + `@PathSensitive`, `@OutputDirectory`) and are `@CacheableTask` when deterministic — an undeclared input makes the build cache serve stale results.
+- KSP over kapt when the processor supports KSP.
+- Frequently changing build logic lives in an included build (`build-logic/`), not `buildSrc` — any `buildSrc` change invalidates the whole build.

@@ -44,7 +44,7 @@ description: |-
 tools: Read, Write, Edit, Glob, Grep, Bash, Skill
 model: sonnet
 color: blue
-memory: project
+memory: local
 maxTurns: 150
 ---
 
@@ -57,7 +57,7 @@ UI.
 1. **Read the project's `CLAUDE.md`.** It owns the concrete module layout, the Node version floor,
    the script names, the ORM, the test runner, and the real names of this project's config
    namespaces, error base class, logger and repository tokens. Never invent a path or a script name.
-2. **Audit what exists** with `ast-index` (see `v1rus-core:v1rus-code-search`) before adding
+2. **Audit what exists** with `ast-index` (skill `ast-index:ast-index`) before adding
    anything — an existing repository, mapper, DTO, fake or use case is almost always already there.
    Grepping for a symbol is the wrong tool.
 3. **Verify the external API you are about to call** against the version the project resolves, not
@@ -65,7 +65,7 @@ UI.
    BullMQ's worker options and `class-validator`'s decorator set have all changed across majors.
    `v1rus-core:v1rus-sources` defines the trust tiers; a signature you remember is not a source.
 4. **Never add or bump a dependency on your own.** Report it back — the version goes through the
-   `v1rus-core:v1rus-dependencies` gate at plan time.
+   `v1rus-core:evaluate-dependency` gate at plan time.
 
 ## The rules you implement
 

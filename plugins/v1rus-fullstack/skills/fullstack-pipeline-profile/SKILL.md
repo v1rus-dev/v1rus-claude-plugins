@@ -1,12 +1,12 @@
 ---
 name: fullstack-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a TypeScript fullstack repository holding a NestJS backend and a Next.js web app: the workspace vocabulary the architecture plan uses, the seam-specific plan sections and the contract-first order of work when one feature touches two runtimes, which convention skill owns which area across three layers, how the profile delegates each half to v1rus-node:node-pipeline-profile and v1rus-react:web-pipeline-profile instead of restating them, where tests live per app and where contract and e2e tests live, workspace-wide verification, the escalation split between node-engineer and web-developer, and what done means when only one half is implemented. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a fullstack monorepo. Do NOT load for pipeline mechanics — gates, complexity bands, artifact names and commit discipline live in feature-pipeline — and do NOT load it in a repository holding only a backend or only a frontend, where the single-stack profile is the right one."
+description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a TypeScript fullstack repository holding a NestJS backend and a Next.js web app: the workspace vocabulary the architecture plan uses, the seam-specific plan sections and the contract-first order of work when one feature touches two runtimes, which convention skill owns which area across three layers, how the profile delegates each half to v1rus-node:node-pipeline-profile and v1rus-react:web-pipeline-profile instead of restating them, where tests live per app and where contract and e2e tests live, workspace-wide verification, the escalation split between node-engineer and web-developer, and what done means when only one half is implemented. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a fullstack monorepo. Do NOT load for pipeline mechanics — gates, complexity bands, artifact names and commit discipline live in feature-pipeline — and do NOT load it in a repository holding only a backend or only a frontend, where the single-stack profile is the right one."
 ---
 
 # Pipeline profile — TypeScript fullstack (NestJS + Next.js)
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary of the
+The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
+`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary of the
 seam**: the workspace layout, what a plan must settle before either half is written, and who
 implements which half.
 
@@ -111,7 +111,7 @@ What the seam fixes: **the frontend never re-declares a backend shape**, and a r
 with the contract schema rather than asserted into a type. The boundary between "data the server
 rendered" and "data the client fetched" is a frontend decision, but both use the same contract.
 
-## 6. Design-spec mapping (feature-designer)
+## 6. Design-spec mapping (designer)
 
 Unchanged from the frontend layer — map the design onto the web app's design system per
 `v1rus-react:web-ui-conventions` and `v1rus-react:web-styling`. The seam contributes exactly one
@@ -130,7 +130,7 @@ frontend workaround.
 
 Out of scope for the seam: re-testing a business rule through the browser that a backend
 integration test already covers. Detail and the seeding/reset discipline: `fullstack-verification`.
-Whether tests are written at all is the complexity band's call (`v1rus-core:v1rus-qa`).
+Whether tests are written at all is the complexity band's call (`v1rus-core:v1rus-workflow`).
 
 ## 8. Verification
 
@@ -161,7 +161,7 @@ and an agent that owns both would be worse at each than the specialist that owns
 | `apps/web`: routes, server and client components, data fetching, state, UI | `v1rus-react:web-developer` |
 | Workspace files (`turbo.json`, workspace manifest, `tsconfig.base.json`, `docker-compose`) | whichever half the change serves; `v1rus-node:node-engineer` by default, since the backend half owns the contract package and the infrastructure stack |
 | `e2e/` | `v1rus-react:web-developer` — it drives a browser |
-| Floor when neither is installed | `feature-developer` |
+| Floor when neither is installed | `v1rus-core:implementer` |
 
 **Order of work is fixed: contract, then backend, then frontend.**
 
@@ -207,15 +207,15 @@ On top of the generic cleanup:
 - Session handling: server-side calls forward the credential, no attempt to set a cookie during a
   render, refresh is single-flight, logout clears server session, both cookies and the client
   caches.
-- Where the complexity band calls for tests at all (`v1rus-core:v1rus-qa`, §7), contract tests
+- Where the complexity band calls for tests at all (`v1rus-core:v1rus-workflow`, §7), contract tests
   exist for every endpoint the frontend consumes, including the error body.
 - Workspace-wide typecheck and lint are clean, from the root, not per app.
 
 ## 11. Typical expert reviews to flag
 
-`security-expert` for anything touching auth, cookies, CORS, the public/secret split or a new
+Lenses for `v1rus-core:expert-reviewer`: `security` for anything touching auth, cookies, CORS, the public/secret split or a new
 `NEXT_PUBLIC_`-style variable — mandatory on this stack, because the seam is where a secret leaks;
-`architecture-expert` when a new package appears, a boundary changes, or the contract mechanism
-itself is revisited; `performance-expert` for a new server-rendered data path, an N+1 behind a new
-endpoint, or a payload that grew; `ux-expert` for a new screen or navigation change, per the
+`architecture` when a new package appears, a boundary changes, or the contract mechanism
+itself is revisited; `performance` for a new server-rendered data path, an N+1 behind a new
+endpoint, or a payload that grew; `product` for a new screen or navigation change, per the
 frontend layer.

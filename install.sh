@@ -14,9 +14,12 @@
 #
 # Environment:
 #   V1RUS_RELEASE_BASE_URL  override the release URL prefix (default: the GitHub releases page of
-#                           v1rus-dev/v1rus-claude-plugins). Layout below it, as on GitHub:
-#                             <base>/download/<tag>/v1rus-opencode-<tag>.tar.gz[.sha256]
-#                             <base>/latest/download/v1rus-opencode.tar.gz[.sha256]
+#                           v1rus-dev/v1rus-claude-plugins).
+#   V1RUS_RELEASE_LAYOUT    URL layout below the base: github (default) or gitlab.
+#                             github: <base>/download/<tag>/<asset>, <base>/latest/download/<asset>
+#                             gitlab: <base>/<tag>/downloads/<asset>, <base>/permalink/latest/downloads/<asset>
+#                           <asset> is v1rus-opencode-<tag>.tar.gz for a tag, v1rus-opencode.tar.gz for latest;
+#                           its checksum is <asset>.sha256 next to it.
 #
 # Requirements: POSIX sh, curl, tar, a sha256 tool (sha256sum | shasum | openssl). python3 is needed to edit
 # opencode.json and by the installed hooks themselves; without it the install proceeds and prints the one
@@ -32,6 +35,7 @@
 set -eu
 
 DEFAULT_BASE_URL="https://github.com/v1rus-dev/v1rus-claude-plugins/releases"
+DEFAULT_LAYOUT=github
 PLACEHOLDER='@@V1RUS_OPENCODE_ROOT@@'
 TAB=$(printf '\t')
 NL='
@@ -200,11 +204,15 @@ manual_instruction() {
 
 prepare_payload() {
   if [ -n "${V1RUS_RELEASE_BASE_URL:-}" ]; then BASE=${V1RUS_RELEASE_BASE_URL%/}; else BASE=$DEFAULT_BASE_URL; fi
-  if [ "$VERSION" = latest ]; then
-    URL="$BASE/latest/download/v1rus-opencode.tar.gz"
-  else
-    URL="$BASE/download/$VERSION/v1rus-opencode-$VERSION.tar.gz"
-  fi
+  LAYOUT=${V1RUS_RELEASE_LAYOUT:-$DEFAULT_LAYOUT}
+  if [ "$VERSION" = latest ]; then ASSET=v1rus-opencode.tar.gz; else ASSET="v1rus-opencode-$VERSION.tar.gz"; fi
+  case "$LAYOUT:$VERSION" in
+    github:latest) URL="$BASE/latest/download/$ASSET" ;;
+    github:*) URL="$BASE/download/$VERSION/$ASSET" ;;
+    gitlab:latest) URL="$BASE/permalink/latest/downloads/$ASSET" ;;
+    gitlab:*) URL="$BASE/$VERSION/downloads/$ASSET" ;;
+    *) die "invalid V1RUS_RELEASE_LAYOUT: $LAYOUT (expected github or gitlab)" ;;
+  esac
   say "Downloading $URL"
   fetch "$URL" "$TMP/archive.tar.gz"
   fetch "$URL.sha256" "$TMP/archive.sha256"

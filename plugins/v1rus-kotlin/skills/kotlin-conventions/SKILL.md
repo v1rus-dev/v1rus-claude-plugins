@@ -1,6 +1,7 @@
 ---
 name: kotlin-conventions
-description: "v1rus Kotlin conventions for .kt and .kts code — the rules a model omits by default: narrowest-visibility discipline (private → internal → public, never explicit `public`), collection extension operators over imperative for-loops and when a for-loop is still right, named arguments for ambiguous and boolean parameters, deleting empty blocks, value-class validation with init/require, nullable-parameter design smell and overloads, commonMain constraints, and Clean Architecture + MVI layering rules. Load when writing or reviewing Kotlin, deciding a declaration's visibility, or judging whether Kotlin code follows project conventions."
+description: |-
+  v1rus Kotlin conventions a model omits by default: narrowest visibility, collection operators over loops, named arguments, value-class validation, serialization, Clean Architecture layering. Load when writing or reviewing Kotlin outside an edit (the rule is injected on edit).
 ---
 
 # Kotlin Conventions
@@ -22,8 +23,8 @@ The four rules most often violated, so you can catch them without the full read:
   every lone boolean literal.
 - **`@JvmInline value class` wrappers that enforce a constraint carry `init { require(...) }`** —
   the wrapper without the check is the usual omission.
-- **`commonMain` takes no `android.*` / `java.*` / `javax.*` imports** and prefers `kotlinx.*` over
-  JVM-only equivalents.
+- **Every DTO field carries an explicit `@SerialName`**, and a closed set of wire values is an
+  `enum class`, not a raw string.
 
 Related: `${CLAUDE_PLUGIN_ROOT}/rules/coroutines.md` (the `kotlin-coroutines` skill) for anything
 `suspend` or `Flow`, and the `gradle-conventions` skill for build scripts.

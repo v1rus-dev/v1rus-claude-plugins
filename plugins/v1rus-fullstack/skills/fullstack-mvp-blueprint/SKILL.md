@@ -97,7 +97,7 @@ module layout for either here.
 
 ## 4. Baseline dependency set, by role
 
-Names only. **Every version is resolved at plan time through the `v1rus-dependencies` gate** and
+Names only. **Every version is resolved at plan time through the `evaluate-dependency` gate** and
 CVE-checked there — nothing is added from memory, and nothing is copied from a starter template.
 
 | Role | Where | MVP |
@@ -110,7 +110,7 @@ CVE-checked there — nothing is added from memory, and nothing is copied from a
 | Backend framework and its runtime stack | `apps/api` — per `v1rus-node:node-mvp-blueprint` | mandatory |
 | Frontend framework and its stack | `apps/web` — per `v1rus-react:web-mvp-blueprint` | mandatory |
 | Browser e2e runner | `e2e`, dev | mandatory with the first slice |
-| Unit test runner | per app, dev | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-core:v1rus-qa`) |
+| Unit test runner | per app, dev | infrastructure mandatory; whether tests are *written* is the complexity band's call (`v1rus-core:v1rus-workflow`) |
 | Database + migrations | `apps/api` per its blueprint; the service itself in `docker-compose` | mandatory once anything is stored |
 | Auth | `apps/api` per its blueprint, with the seam rules from `fullstack-auth` | when the brief has users |
 | Data fetching / caching client | `apps/web` per its blueprint | mandatory |
@@ -165,7 +165,7 @@ candidate, a list of the app's main entity read from the database.
 | `packages/contracts` | the entity schema, the list response schema, the route descriptor, the error body |
 | `apps/api` | one module: controller validating with the contract schema, service, persistence with a migration and a seed, response shaped by the contract, its error path mapped to the shared error body |
 | `apps/web` | one route rendering the list through the API client, with **loading, empty and error-with-retry states** all implemented, not sketched |
-| Tests | a contract test parsing the real handler's response with the contract's schema; one e2e opening the page and asserting the seeded content appears. Written when the complexity band calls for them (`v1rus-core:v1rus-qa`); the states above are required either way |
+| Tests | a contract test parsing the real handler's response with the contract's schema; one e2e opening the page and asserting the seeded content appears. Written when the complexity band calls for them (`v1rus-core:v1rus-workflow`); the states above are required either way |
 
 If the brief has authentication in MVP scope, the slice is a **protected** list, so the cookie, the
 server-side credential forwarding and the protected-route redirect are all exercised once, by real
@@ -221,7 +221,7 @@ agent of the half being verified.
 | `apps/api` in full | `v1rus-node:node-engineer` |
 | `apps/web` in full, and `e2e/` | `v1rus-react:web-developer` |
 | Verification runs | `v1rus-node:test-runner`, `v1rus-react:test-runner` |
-| Floor when none is installed | `feature-developer` |
+| Floor when none is installed | `v1rus-core:implementer` |
 
 **This layer ships no engineer agent of its own** — a scaffold spanning two runtimes is better
 built by the two specialists than by a generalist who is second-best at both. Order: root and

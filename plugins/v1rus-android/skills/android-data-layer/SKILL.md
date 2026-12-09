@@ -1,6 +1,7 @@
 ---
 name: android-data-layer
-description: "v1rus native-Android data-layer conventions: API clients and DTOs in logical subpackages (never a dto dump), repository implementations in data while interfaces and use cases stay in domain, DTOs and Room entities never leaking through a repository interface, no speculative DataSource layer, transport exceptions mapped at the data boundary; Room with a Context-bound databaseBuilder, entities, DAOs, exported schemas, real migrations and MigrationTestHelper tests instead of destructive fallback; the Ktor client on the OkHttp engine as a single factory with ContentNegotiation and kotlinx.serialization, bearer auth delegated to v1rus-kotlin:ktor-client-auth with only token storage kept here; DataStore via the preferencesDataStore delegate and the Keystore reality for secrets; and explicit mappers. Load when adding an endpoint, DTO, DAO, entity, migration, repository, mapper or preference, or when wiring HTTP auth or token storage."
+description: |-
+  Native-Android data layer: DTO organisation, repositories behind domain interfaces, Room with a Context-bound builder and migrations, Ktor on OkHttp with bearer refresh, DataStore. Load when writing or reviewing Android data, networking or persistence code.
 ---
 
 # Android Data Layer
@@ -17,8 +18,7 @@ engine, one database builder, no `expect`/`actual`.
 - **Room DAOs + entities** in the data module's `database/` package, likewise grouped by domain area.
 - **Repository implementations** in the data module. **Repository interfaces, domain models and use
   cases in the domain module.** The dependency points data → domain, never the reverse.
-- **Mappers are explicit functions or classes** (`UserDto.toDomain()`, a `UserMapper`). Never put
-  mapping logic inside a data class, a DAO or a Composable.
+- Mappers and the DTO boundary follow `v1rus-kotlin` `rules/kotlin-style.md` (Architecture).
 - Data-layer Koin bindings register through the data module's own DI module — see
   `v1rus-compose:di-koin-conventions`.
 
@@ -103,7 +103,7 @@ Keystore reality and why `androidx.security:security-crypto` is not the answer.
 - Keys live in the **Android Keystore**; anything sensitive at rest is encrypted with a Keystore-backed
   key. Prefer not storing the secret at all: authenticate once and keep short-lived, service-specific
   tokens rather than credentials. Where and how a token is persisted is a security decision — settle
-  it at plan stage and run the `security-expert` review, do not pick a store while writing the
+  it at plan stage and run an `expert-reviewer` review with the `security` lens, do not pick a store while writing the
   repository.
 - Large or relational data is Room's job, not DataStore's.
 

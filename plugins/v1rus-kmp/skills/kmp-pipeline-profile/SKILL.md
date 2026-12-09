@@ -1,12 +1,13 @@
 ---
 name: kmp-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a Kotlin Multiplatform / Compose Multiplatform project: the layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the presentation pattern (MVI store, Destination⇄Screen), design-system mapping for a design spec, where tests live and on what (commonTest, kotlin.test, handwritten fakes, MockEngine), how to compile-check, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by feature-architect, feature-designer, feature-developer, test-planner, test-writer and feature-finalizer when the pipeline detects a KMP project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: |-
+  Binds the /feature pipeline to a Kotlin/Compose Multiplatform project: layer vocabulary, plan sections, which convention skill owns what, where tests live, how to compile-check. Loaded by the pipeline agents, not for general KMP questions.
 ---
 
 # Pipeline profile — KMP + Compose Multiplatform
 
-The pipeline agents (`feature-architect`, `feature-designer`, `feature-developer`, `test-planner`,
-`test-writer`, `feature-finalizer`) are stack-agnostic. This profile is the **vocabulary** they use
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the
+`finalize` skill are stack-agnostic. This profile is the **vocabulary** they use
 on a KMP project: what the layers are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -64,14 +65,14 @@ bindings registered in the module that owns them; is a new nav key registered in
 |---|---|
 | source sets, `expect`/`actual`, module graph | `kmp-conventions` |
 | DTOs, Room, repositories, HTTP client + auth refresh | `kmp-data-layer` |
-| store view model, State/Intent/Effect | `v1rus-compose:mvi-presentation` |
+| store view model, State/Intent/Effect | `v1rus-compose:compose-screen-architecture` |
 | Destination⇄Screen split, screen structure | `v1rus-compose:compose-screen-architecture` |
-| one composable per file, `@Preview`, `*Sections.kt` | `v1rus-compose:compose-file-organisation` |
+| one composable per file, `@Preview`, `*Sections.kt` | `v1rus-compose:compose-ui-conventions` |
 | screen states, a11y, theme tokens, lazy lists | `v1rus-compose:compose-ui-conventions` |
-| animated state changes | `v1rus-compose:compose-animations` |
+| animated state changes | `v1rus-compose:compose-ui-conventions` |
 | routes, dialogs and bottom sheets as destinations | `v1rus-compose:compose-navigation-patterns` |
 | Koin modules, constructor injection, `getAll` + `bind` | `v1rus-compose:di-koin-conventions` |
-| strings and plurals | `v1rus-compose:localisation-and-strings` |
+| strings and plurals | `v1rus-compose:compose-ui-conventions` |
 | Kotlin style, coroutines/Flow | `v1rus-kotlin:kotlin-conventions`, `v1rus-kotlin:kotlin-coroutines` |
 | Gradle, version catalog, convention plugins | `v1rus-kotlin:gradle-conventions` |
 | tests | `kmp-testing` |
@@ -89,7 +90,7 @@ than one call becomes a private function. `*Screen` and `*Part*` composables are
 state renders through a dedicated `*Part<State>` composable. Theme tokens only — never
 `MaterialTheme.*` directly in feature code.
 
-## Design-spec mapping (feature-designer)
+## Design-spec mapping (designer)
 
 Map Figma onto the project's **design-system module**, not raw Material 3: colors → theme color
 tokens, type → the project typography API, spacing → existing spacing conventions, components →
@@ -112,18 +113,18 @@ raw value.
 
 - Compile check after an implementation pass: a compile-only or targeted assemble task — **task names
   from the project's `CLAUDE.md`**, never guessed.
-- Full build + test run belongs to the `test-runner` agent of this layer (`v1rus-kmp:test-runner`),
-  which discovers the project's own tasks.
-- Never read `.gradle/`, `.m2/` or `build/`.
+- Full build + test run belongs to `v1rus-core:verifier`, which takes the task names from the
+  project's `CLAUDE.md` and this profile.
+- Never read `.gradle/`, `.m2/` or `build/`, except `build/test-results/` and `build/reports/` when diagnosing a failed check.
 
-## Implementation escalation targets
+## Convention skills the implementer loads
 
-Available on this stack, per the pipeline's executor-escalation rule: `compose-developer` (Compose UI
-+ the store view model), `kotlin-engineer` (domain/data/logic), `swift-engineer` and
-`swiftui-developer` (iOS-native surface), `build-engineer` (Gradle/build scripts). `feature-developer`
-remains the floor.
+`v1rus-core:implementer` writes all code; it loads the skill that owns the area it touches:
+Compose UI and the store view model → `compose-screen-architecture`, `compose-ui-conventions`;
+domain/data/logic → `kotlin-conventions`, `kotlin-coroutines`, `kmp-data-layer`; iOS-native surface →
+`swift-conventions`, `swiftui-conventions`; Gradle/build scripts → `gradle-conventions`.
 
-## Finalizer stack checklist
+## Finalize stack checklist
 
 On top of the generic cleanup: Koin bindings registered in the correct module; every new nav key
 present in the right `SerializersModule`; module boundaries intact; `modifier: Modifier = Modifier`
@@ -132,7 +133,7 @@ file with a `@Preview`; no `android.*`/`java.*` import that slipped into `common
 
 ## Typical expert reviews to flag
 
-`performance-expert` for lazy lists, recomposition-heavy screens or new Flow plumbing;
-`ux-expert` for a new screen or navigation change; `security-expert` for auth, token storage or
-crypto; `build-engineer` for build-script or version-catalog changes; `architecture-expert` when the
-change crosses module boundaries or introduces a new module.
+`expert-reviewer` lenses: `performance` for lazy lists, recomposition-heavy screens or new Flow
+plumbing; `product` for a new screen or navigation change; `security` for auth, token storage or
+crypto; `architecture` when the change crosses module boundaries, introduces a new module, or changes
+build scripts or the version catalog.

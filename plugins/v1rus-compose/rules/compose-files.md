@@ -22,5 +22,5 @@ file**. Never add a Composable or DSL helper to an existing file just because it
 - Every composable file must include at least one `@Preview`.
 
 The `State` / `Intent` / `Effect` model file is the deliberate exception: those three stay **together**
-in one `<Feature>ModelUi.kt` (see the `mvi-presentation` skill). One-composable-per-file applies to
+in one `<Feature>ModelUi.kt` (see the `compose-screen-architecture` skill). One-composable-per-file applies to
 composables, not to the screen's contract.

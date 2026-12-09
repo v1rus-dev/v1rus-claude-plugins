@@ -1,26 +1,24 @@
 ---
 name: test-plan
-description: Profile for test-plan artifacts (docs/testplans/<slug>-test-plan.md and swarm-report/<slug>-test-plan.md receipts). Verdict alphabet PASS/WARN/FAIL with 7-item checklist (a, b, c, d, e, f, g). Primary reviewer business-analyst; adds domain specialists when spec invokes their concerns.
+description: Profile for test-plan artifacts (docs/testplans/<slug>-test-plan.md and .claude/tasks/<slug>/test-plan.md receipts). Verdict alphabet PASS/WARN/FAIL with 7-item checklist (a, b, c, d, e, f, g). Primary lens product; adds security / performance lenses when spec invokes their concerns.
 
 detect:
   frontmatter_type: [test-plan, test-plan-receipt]
   path_globs:
     - "docs/testplans/**"
-    - "swarm-report/*-test-plan.md"
+    - ".claude/tasks/*/test-plan.md"
   structural_signatures:
     - "^## Test Cases"
     - "^#{1,6}\\s+TC-[\\w-]+"
     - "P[0-3]"
 
 reviewer_roster:
-  primary: [business-analyst]
+  primary: [product]
   optional_if:
     - when: "auth|token|encryption|PII|credential"
-      agent: security-expert
+      lens: security
     - when: "SLA|latency|throughput|budget"
-      agent: performance-expert
-    - when: "a11y|accessibility"
-      agent: ux-expert
+      lens: performance
 
 allow_single_reviewer: true
 
@@ -38,7 +36,7 @@ source_routing:
   conversation: N/A
 
 receipt:
-  path_template: "swarm-report/<slug>-test-plan.md"
+  path_template: ".claude/tasks/<slug>/test-plan.md"
   fields_to_update: [review_verdict, review_warnings, review_blockers]
 ---
 
@@ -84,7 +82,7 @@ For every Issue you raise, use the item ID as the title stem — e.g. `(a) AC co
 
 ## Receipt integration
 
-After Step 4 synthesis, the engine updates `swarm-report/<slug>-test-plan.md` (the receipt, not the permanent file at `docs/testplans/<slug>-test-plan.md`) with:
+After Step 4 synthesis, the engine updates `.claude/tasks/<slug>/test-plan.md` (the receipt, not the permanent file at `docs/testplans/<slug>-test-plan.md`) with:
 
 - `review_verdict: PASS | WARN | FAIL`
 - On WARN: `review_warnings:` list enumerating violated items from `(d)`, `(e)`, `(g)` with one-line rationale each

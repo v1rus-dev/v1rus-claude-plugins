@@ -1,6 +1,7 @@
 ---
 name: android-mvp-blueprint
-description: "The /mvp-init MVP blueprint for native Android / Jetpack Compose: how an empty Android project comes into existence when there is no IDE wizard to run, the Gradle wrapper and toolchain reality, the MVP-sized module graph (app, core:designsystem, core:navigation, core:domain, core:data, one feature) and when each deferred module appears, the baseline dependency set by role with no versions, version-catalog and convention-plugin build configuration, the app skeleton (Application + Koin start-up, MainActivity, theme seed, nav host, Ktor client, DataStore, strings), the first working vertical slice with loading/empty/error/content states, the facts the generated project CLAUDE.md must record, the verification commands, escalation targets and the first-run traps. Load when creating a new native-Android app from scratch, bootstrapping a fresh Gradle module graph, scaffolding an Android project, building its first vertical slice, or generating that project's CLAUDE.md. Do NOT load to add a feature to an existing Android project — that is android-pipeline-profile — and do NOT load for a multiplatform app, which is the KMP blueprint."
+description: |-
+  The /mvp-init blueprint for a native Android / Jetpack Compose app: project creation without an IDE wizard, MVP module graph, baseline dependencies, first vertical slice, facts for the generated CLAUDE.md. Loaded by /mvp-init.
 ---
 
 # MVP blueprint — native Android / Jetpack Compose
@@ -9,8 +10,8 @@ The technology half of `/mvp-init` for a single-target Android app: the command 
 file owns the stack. Once the scaffold exists, feature work switches to
 `v1rus-android:android-pipeline-profile` — same vocabulary, different moment. Conventions are
 referenced, never restated: `android-conventions`, `android-data-layer`, `android-testing`, and the
-`v1rus-compose` set (`mvi-presentation`, `compose-screen-architecture`, `compose-navigation-patterns`,
-`di-koin-conventions`, `localisation-and-strings`).
+`v1rus-compose` set (`compose-screen-architecture`, `compose-navigation-patterns`,
+`di-koin-conventions`, `compose-ui-conventions`).
 
 ## 1. Stack identity
 
@@ -103,7 +104,7 @@ every feature module.
 
 ## 4. Baseline dependency set, by role
 
-Names only. **Every coordinate goes through `v1rus-core:v1rus-dependencies` at plan stage** — latest
+Names only. **Every coordinate goes through `v1rus-core:evaluate-dependency` at plan stage** — latest
 stable resolved, CVE-checked, API studied — and lands in `gradle/libs.versions.toml`. A version copied
 from memory or a snippet is a plan defect.
 
@@ -142,7 +143,7 @@ from memory or a snippet is a plan defect.
 - **Codegen:** with Room, KSP plus `schemaDirectory`; the exported schema JSONs are committed, since
   they are the input to migrations and their tests.
 - **R8 on the release build type from day one** (`isMinifyEnabled`) with the Compose keep rules from
-  `v1rus-compose:configuring-r8-for-compose`. Enabling it after twenty screens is how a release gets
+  `v1rus-compose:compose-performance` (`references/configuring-r8-for-compose.md`). Enabling it after twenty screens is how a release gets
   blocked by a week of missing-rule debugging.
 
 ## 6. App skeleton
@@ -158,7 +159,7 @@ Everything below is wired and proven by the verification run; no placeholder is 
 | Navigation | `AppNavigator` and the nav host in `:core:navigation`, one `@Serializable` start route **registered in the `SerializersModule`** — an unregistered route fails silently, as lost state after process death |
 | Network | one `HttpClient` built by a single factory on the OkHttp engine — content negotiation with kotlinx-json (`ignoreUnknownKeys`), timeouts, `defaultRequest` base URL, logging — bound as a singleton |
 | Storage | `preferencesDataStore` delegate declared once at file top level, bound with the application context and exposed behind a typed wrapper, never as a raw `DataStore<Preferences>` |
-| Localisation | `values/strings.xml` seeded with **every** string the slice renders, error and empty copy included. A hardcoded user-visible literal is a scaffold defect — `localisation-and-strings` |
+| Localisation | `values/strings.xml` seeded with **every** string the slice renders, error and empty copy included. A hardcoded user-visible literal is a scaffold defect — `compose-ui-conventions` |
 | Logging | `Logger` interface in `:core:domain`, its implementation bound in `platformModule` |
 
 ## 7. The first vertical slice
@@ -170,7 +171,7 @@ MVI store → Compose screen in `:feature:<slice>`.
 - **Which slice** when the brief gives no obvious candidate: the first backlog item that only *reads*
   data. Backend "none yet" or "mock" → the same slice against an in-memory fake behind the domain
   repository interface, so swapping in the real API is one Koin binding.
-- **Types** (`mvi-presentation`, `compose-screen-architecture`, `compose-file-organisation`):
+- **Types** (`compose-screen-architecture`, `compose-ui-conventions`):
   `<Slice>Destination` (public — DI, effects, navigation), `internal <Slice>Screen` (pure `state` +
   `onIntent`), `<Slice>ModelUi.kt` holding `State`/`Intent`/`Effect` together, one `internal
   <Slice><X>Part` per state branch, each with a `@Preview`.
@@ -213,19 +214,18 @@ Preconditions: a JDK matching the resolved AGP and an Android SDK reachable via 
 `adb devices` lists one, otherwise hand both commands to the developer. Rendering, insets and
 edge-to-edge are checked by a human on a screen; no headless command substitutes.
 
-## 10. Escalation targets
+## 10. Who does what
 
-This layer ships no engineer agent of its own — there is no `android-engineer` to look for.
+Code is written by the main session or `v1rus-core:implementer`, loading the skill that owns the area:
 
-| Work | Agent |
+| Work | Skill |
 |---|---|
-| `settings.gradle.kts`, the catalog, `build-logic`, module scripts, `gradle.properties` | `v1rus-kotlin:build-engineer` |
-| domain, data, Ktor client, Room, DataStore, repositories, mappers, coroutines | `v1rus-kotlin:kotlin-engineer` |
-| theme and design system, nav host and routes, the screen, the ViewModel and its store | `v1rus-compose:compose-developer` |
-| verification runs | `v1rus-android:test-runner` |
-| anything unclaimed | `v1rus-core:feature-developer` — the floor |
+| `settings.gradle.kts`, the catalog, `build-logic`, module scripts, `gradle.properties` | `gradle-conventions`, `android-conventions` |
+| domain, data, Ktor client, Room, DataStore, repositories, mappers, coroutines | `kotlin-conventions`, `kotlin-coroutines`, `android-data-layer` |
+| theme and design system, nav host and routes, the screen, the ViewModel and its store | `compose-screen-architecture`, `compose-ui-conventions`, `compose-navigation-patterns` |
+| verification runs | agent `v1rus-core:verifier` |
 
-Agents touching the same file — `settings.gradle.kts` and the catalog above all — run **sequentially**.
+Work touching the same file — `settings.gradle.kts` and the catalog above all — run **sequentially**.
 
 ## 11. Known first-run traps
 
