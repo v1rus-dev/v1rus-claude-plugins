@@ -149,8 +149,7 @@ Model check (it must cover these without stretching):
   missing capability is either built one level up (e.g. several devices as several driver instances
   coordinated by v1rus) or the check is reported as unverified with the reason. Never a silent skip.
 - Scenarios and evidence use a neutral format, so switching drivers does not mean rewriting
-  regression. Either an own neutral format translated to each driver, or one tool's format as
-  "native" with converters — open question.
+  regression (scenario format: section 9).
 - Driver choice ladder: named in the project's `CLAUDE.md` → found on the machine → baseline driver.
   The choice and any lost capabilities go into the report.
 - No concrete tool is named in v1rus; a project names its drivers in its own `CLAUDE.md`.
@@ -195,7 +194,8 @@ components (compose, Testcontainers, Playwright as a driver, the mobile driver l
 Target project: `.claude/testbeds/<name>/` — template and scenarios in git.
 
 Later, if needed: the runner also exposed as an MCP server for one uniform act/observe toolset across
-surfaces. Start with CLI + skill; GUI drivers that have their own MCP are used directly.
+surfaces. Start with CLI + skill; actions go through the runner so they can be recorded (section 9),
+a GUI driver's own MCP is used directly only to look around.
 
 ## 6. Tester behaviour
 
@@ -333,18 +333,95 @@ doubles instead, and reports what that leaves unverified).
 Expected size: usually one template per project, sometimes two (e.g. full system and backend only).
 What grows over time is `scenarios/` (regression) and `seed/`, not templates.
 
-## 9. Open questions
+## 9. Scenario format (decided)
 
-1. Scenario format: own neutral format or one tool's format with converters; natural-language steps
-   vs executable steps.
-2. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check
+Requirements a scenario format must meet:
+
+- Written by an agent (`tester`), executed by the runner deterministically without an LLM, so
+  regression stays cheap.
+- Tool independent: steps are in terms of roles, components, surfaces and capabilities, never of a
+  driver.
+- Multi-actor, with ordering between actors.
+- Survives UI changes: targets are semantic (id, text, accessibility label), assertions are about
+  meaning ("error text X is shown"), not about the widget that shows it.
+- Can assert across surfaces in one scenario: GUI, API, database, logs.
+- Traceable to the oracle: every scenario lists the acceptance criteria it covers.
+
+Decisions:
+
+- **Own neutral format.** Existing formats each cover one surface (Maestro: mobile/web GUI;
+  Playwright: web) and none expresses several actors over GUI + API + database. Drivers do not get a
+  converted file: the runner executes the scenario step by step and calls the bound driver for each
+  step.
+- **JSON**, for the same reasons as the template (stdlib parser, Python 3.9). One step per line keeps
+  review diffs readable; `title` and `notes` carry the human explanation.
+- **Executable steps, with an explicit judgement step.** Everything a script can check is a structured
+  step. What needs judgement ("the screen matches the design frame", "the message reads naturally")
+  is a `judge` step with a natural-language criterion. The regression run never guesses: it reports
+  `judge` steps as `unverified: judgement` unless the run is driven by `tester`. A scenario without
+  `judge` steps is fully deterministic.
+- **One timeline across actors.** Steps run in order, so "Alice sends → Bob sees it" needs no sync
+  primitives. Concurrency (races, simultaneous edits) is an explicit `parallel` block of per-actor
+  lanes that joins before the next step.
+- **Coordination lives in the runner.** The runner owns the timeline and sends each step to the
+  driver instance of that role, so multi-actor scenarios need nothing special from drivers. A driver
+  that runs several devices itself is just a more efficient way to host several roles.
+- **Target resolution chain:** id → text → accessibility label → relative coordinates. Coordinates are
+  allowed but flag the step as fragile in the report.
+- **Conditions and faults are steps** (`network`, `clock`, `kill`, `restart`, `background`), each
+  needing the matching capability; a missing capability makes the step `unverified`, never skipped
+  silently.
+- **Variables and includes:** `vars` with defaults overridable at run time, `${run.id}` for unique
+  data, secrets by environment variable name only, `include` for shared fragments (login) bound to a
+  role.
+- **Escape hatch for existing project tests:** a `native` step runs a driver-specific test (for example
+  an existing Playwright spec). It is allowed, but marks the scenario as bound to that driver.
+- **Step verdicts:** `pass`, `fail`, `unverified` (missing capability or judgement), each with
+  evidence.
+- **Location:** `.claude/testbeds/<name>/scenarios/<area>/<id>.json`, shared fragments in
+  `scenarios/common/`.
+
+Consequence for exploration: to make findings recordable, `tester` acts through the runner
+(`v1rus-testbed act <role> <surface> <action> …`), which calls the driver and logs the step; a
+finding is saved as a scenario from that log. A driver's own MCP may be used directly for looking
+around (observe-only); actions taken that way are not recordable.
+
+Example:
+
+```json
+{
+  "schema": 1,
+  "id": "chat-send-message",
+  "title": "Alice sends a message, Bob receives it",
+  "covers": ["AC-3"],
+  "tags": ["smoke", "chat"],
+  "testbed": "chat",
+  "vars": { "text": "hello ${run.id}" },
+  "setup": [
+    { "include": "common/login.json", "as": "alice" },
+    { "include": "common/login.json", "as": "bob" }
+  ],
+  "steps": [
+    { "actor": "alice", "surface": "gui", "do": "tap", "target": { "id": "chat-bob" } },
+    { "actor": "alice", "surface": "gui", "do": "type", "target": { "id": "message-input" }, "text": "${text}" },
+    { "actor": "alice", "surface": "gui", "do": "tap", "target": { "id": "send" } },
+    { "actor": "bob", "surface": "gui", "wait": { "visible": { "text": "${text}" } }, "timeout": "10s" },
+    { "component": "db", "surface": "sql", "expect": { "query": "select count(*) from messages where body = :text", "equals": 1 } },
+    { "checkpoint": "bob-received" },
+    { "actor": "bob", "surface": "gui", "judge": "The new message is shown as an incoming bubble with the sender's name" }
+  ]
+}
+```
+
+## 10. Open questions
+
+1. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check
    passes.
-3. Multi-actor coordination: inside a driver, or v1rus coordinating one driver instance per role.
-4. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
+2. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
    one-time confirmation works.
-5. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
+3. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
    (dependency failure), migrations on a data copy.
-6. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
-7. Which surface and stack to prototype first.
-8. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
+4. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
+5. Which surface and stack to prototype first.
+6. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
    driver is a work project).
