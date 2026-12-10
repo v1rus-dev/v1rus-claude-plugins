@@ -6,7 +6,7 @@
     v1rus-mission stop <slug> [--project DIR]              interrupt the session and stop (or kill the runner)
     v1rus-mission validate <slug> [--project DIR]          check mission.json
     v1rus-mission watch <slug> [--project DIR] [--problems-only] block until the next event, print it, exit
-    v1rus-mission mark <slug> <session> done|retry|blocked|replan|split [--note TEXT]
+    v1rus-mission mark <slug> <session> done|retry|blocked|replan|split [--note TEXT] [--halt]
                   [--found TEXT]... [--found-now TEXT]... [--plan FILE]
                                                            record an outcome (used by the mission session)
 
@@ -21,8 +21,9 @@ into sub-steps or report found work the plan missed; found work and failing chec
 `replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
 a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
 outages, resumes a cut-off session, pauses for a person when the plan grows or the cost cap is
-reached, and stops for a person when blocked. Standard library only; Linux and macOS, Windows best
-effort (no desktop notification).
+reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
+a person when nothing else in the milestone can run (or at once for `blocked --halt`). Standard library
+only; Linux and macOS, Windows best effort (no desktop notification).
 """
 
 import argparse
@@ -928,8 +929,8 @@ def next_session(m, data, st, b, clock, log):
         return st["pending"]
     if data.get("final", {}).get("status") == "done":
         return complete(m, data, st, log)
-    if any(x.get("status") == "blocked" for x in data["milestones"] + data["steps"]):
-        return finish(m, st, "blocked", log, "a step or milestone is blocked; see blocker.md")
+    if any(x.get("status") == "blocked" for x in data["milestones"]):
+        return finish(m, st, "blocked", log, "a milestone is blocked; see blocker.md")
     cur = next((x for x in data["milestones"] if x.get("status") == "active"), None)
     if cur is None:
         cur = next((x for x in data["milestones"] if x.get("status", "todo") == "todo"), None)
@@ -951,6 +952,12 @@ def next_session(m, data, st, b, clock, log):
     s = next_step(data, mid)
     if s:
         return s["id"]
+    parked = [x["id"] for x in milestone_steps(data, mid) if x.get("status") == "blocked"]
+    if parked:                                    # a blocked step waits for a person; nothing else can run
+        waiting = sum(1 for x in milestone_steps(data, mid) if x.get("status", "todo") == "todo")
+        return finish(m, st, "blocked", log, "step%s %s blocked%s; see blocker.md" % (
+            "s" if len(parked) > 1 else "", ", ".join(parked),
+            ", %d step(s) of %s wait on %s" % (waiting, mid, "them" if len(parked) > 1 else "it") if waiting else ""))
     if any(x.get("status", "todo") == "todo" for x in milestone_steps(data, mid)):
         return finish(m, st, "blocked", log, "steps of %s wait on dependencies that cannot finish" % mid)
     if any(f.get("status", "open") == "open" for f in data.get("found", [])):
@@ -1369,7 +1376,10 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
                 queue = "check of %s red after its sub-steps" % parent
     elif verdict == "blocked":
         step["status"] = "blocked"
-        log("step %s blocked: %s" % (sid, note))
+        if (outcome or {}).get("halt"):
+            log("step %s blocked, mission halted: %s" % (sid, note))
+        else:
+            log("step %s blocked: %s" % (sid, note))
     else:
         step["status"] = "todo"
         if verdict != "retry" or note.startswith("runner check") or note.startswith("marked done"):
@@ -1384,7 +1394,14 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
     m.save_state(st)
     commit_bookkeeping(m, "[%s] mission: %s %s" % (m.slug, sid, step["status"]))
     if step["status"] == "blocked":
-        return finish(m, st, "blocked", log, "step %s blocked; see blocker.md" % sid)
+        if (outcome or {}).get("halt"):
+            return finish(m, st, "blocked", log, "step %s blocked; see blocker.md" % sid)
+        # Park it: the steps that do not depend on it go on, the mission stops when only it and its dependents
+        # are left. The person hears now, so the fix can come while the rest runs.
+        log("step %s parked; steps that do not depend on it continue" % sid)
+        if next_step(data, mid):                  # otherwise the mission stops next and says so itself
+            notify(m, "Mission %s: step %s blocked" % (m.slug, sid),
+                   "Independent steps continue; see blocker.md", log)
     if queue:
         r = queue_replan(m, st, b, mid, log, queue)
         return r if isinstance(r, int) else None
@@ -1662,6 +1679,9 @@ def cmd_mark(args):
             return 2
         if not note:
             note = "split into %d sub-steps" % len(subs)
+    if args.halt and args.verdict != "blocked":
+        print("--halt goes with blocked", file=sys.stderr)
+        return 2
     if args.verdict in ("retry", "blocked", "replan") and not note:
         print("--note is required for %s: what was tried, what failed, what is needed" % args.verdict, file=sys.stderr)
         return 2
@@ -1670,8 +1690,11 @@ def cmd_mark(args):
     elif args.verdict == "retry":
         append(m.p("failed.md"), "## %s — %s, session %s\n\n%s\n" % (stamp(clock), args.step, n, note))
     elif args.verdict == "blocked":
-        append(m.p("blocker.md"), "## %s — %s, session %s\n\n%s\n" % (stamp(clock), args.step, n, note))
+        append(m.p("blocker.md"), "## %s — %s, session %s%s\n\n%s\n" % (
+            stamp(clock), args.step, n, " (halts the mission)" if args.halt and kind == "step" else "", note))
     outcome = {"step": args.step, "verdict": args.verdict, "note": note, "at": stamp(clock)}
+    if args.halt:
+        outcome["halt"] = True
     if found:
         outcome["found"] = found
     if subs is not None:
@@ -1967,6 +1990,8 @@ def main(argv=None):
     sp.add_argument("--found", action="append", help="with done: something the plan missed (repeatable)")
     sp.add_argument("--found-now", action="append", help="with done: found work the rest of the milestone depends on")
     sp.add_argument("--plan", help="with split: JSON file with the sub-steps")
+    sp.add_argument("--halt", action="store_true",
+                    help="with blocked on a step: stop the whole mission instead of parking only this step")
     sp.add_argument("--project")
     sp.set_defaults(fn=cmd_mark)
     args = ap.parse_args(argv)

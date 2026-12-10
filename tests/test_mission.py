@@ -169,6 +169,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         subprocess.run(mark + ["retry", "--note", "tried X, failed with Y"], check=True); ok()
     if action == "blocked":
         subprocess.run(mark + ["blocked", "--note", "need an API key"], check=True); ok()
+    if action == "blocked_halt":
+        subprocess.run(mark + ["blocked", "--halt", "--note", "the tree has changes that are not the mission's"],
+                       check=True); ok()
     if action == "limit":
         print(json.dumps({"session_id": "sess-" + n, "is_error": True, "subtype": "error_during_execution",
                           "result": "You've hit your session limit · resets 3:45pm", "total_cost_usd": 0.5}))
@@ -330,12 +333,53 @@ class TestRunner(MissionCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn("runner check failed", (self.proj / ".claude/tasks/demo/failed.md").read_text())
 
-    def test_session_marked_blocked_stops_the_mission(self):
+    def test_a_blocked_step_whose_dependents_are_all_that_is_left_stops_the_mission(self):
         self.mission([step("S1"), step("S2", ["S1"])])
         r = self.run_mission(["blocked"])
         self.assertEqual(r.returncode, 3)
         self.assertIn("need an API key", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
         self.assertEqual(len(self.calls()), 1)
+        self.assertIn("step S1 blocked, 1 step(s) of M1 wait on it", self.log())
+        self.assertNotIn("Independent steps continue", self.log())
+
+    def test_a_blocked_step_is_parked_and_independent_steps_continue(self):
+        self.mission([step("S1"), step("S2", ["S1"]), step("S3"), step("S4", ["S3"])])
+        r = self.run_mission(["blocked", "done", "done"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S3", "S4"])
+        st = {s["id"]: s.get("status", "todo") for s in self.data()["steps"]}
+        self.assertEqual(st, {"S1": "blocked", "S2": "todo", "S3": "done", "S4": "done"})
+        self.assertIn("step S1 parked", self.log())
+        self.assertIn("Independent steps continue", self.log())
+        self.assertIn("step S1 blocked, 1 step(s) of M1 wait on it", self.log())
+        self.assertNotIn("final", [c["step"] for c in self.calls()])
+
+    def test_blocked_with_halt_stops_the_mission_at_once(self):
+        self.mission([step("S1"), step("S2")])
+        r = self.run_mission(["blocked_halt", "done", "done"])
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("halts the mission", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
+        self.assertIn("mission halted", self.log())
+
+    def test_a_step_without_progress_is_parked_too(self):
+        self.mission([step("S1"), step("S2")])
+        r = self.run_mission(["done_nocommit"] * 3 + ["done"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual([s["status"] for s in self.data()["steps"]], ["blocked", "done"])
+
+    def test_resume_with_a_step_still_blocked_runs_only_what_does_not_need_it(self):
+        self.mission([step("S1"), step("S2")])
+        self.assertEqual(self.run_mission(["blocked", "blocked"]).returncode, 3)
+        d = self.data()
+        d["steps"][1]["status"] = "todo"
+        (self.proj / ".claude/tasks/demo/mission.json").write_text(json.dumps(d))
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-qam", "unblock S2"], check=True)
+        n0 = len(self.calls())
+        r = self.run_mission(["done"])
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()[n0:]], ["S2"])
+        self.assertEqual([s["status"] for s in self.data()["steps"]], ["blocked", "done"])
 
     def test_retry_then_done_continues(self):
         self.mission([step("S1")])

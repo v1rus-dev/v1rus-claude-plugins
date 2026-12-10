@@ -28,9 +28,12 @@ reveals what it missed (planning sessions), inside the fixed requirements. Call 
   - `between` — a milestone is done and the mission waits before the next one, as asked in the
     interview. **Blocked**: read `blocker.md`, confirm with the developer what changed (the blocker was
   resolved, a decision was taken), record that decision in `decisions.md` and commit it, then run
-  `RUNNER run <slug> --detach` and start watching it (below). A blocked step is set back to `todo` first: the runner never
-  unblocks a step by itself. Edit only that step's `status` in `mission.json` (outside a mission
-  session the file is editable) and commit `[<slug>] mission: unblock <step>`. A blocked milestone (its
+  `RUNNER run <slug> --detach` and start watching it (below). Usually the runner already did every
+  step that does not depend on the blocked ones (a blocked step is parked, not a stop, unless the
+  session marked it `--halt`). Each blocked step the developer resolved is set back to `todo` first:
+  the runner never unblocks a step by itself. Edit only that step's `status` in `mission.json` (outside
+  a mission session the file is editable) and commit `[<slug>] mission: unblock <step>`. A step left
+  `blocked` stays parked: the resumed mission runs what does not depend on it and stops again. A blocked milestone (its
   check or review kept failing) is set back to `active`, never `todo` (its `start` commit must stay).
   A blocked or rejected planning session needs no edit: the runner already put the plan back where it
   started (its work is kept under `refs/v1rus-mission/<slug>/…` and in `git stash list`, as
@@ -61,7 +64,9 @@ in `runtime/`, so nothing is reported twice or missed between runs.
     count grew, with the denied commands from `failed.md`.
   - `wait` — one line: what it waits for and when it retries; no action.
   - `problem` — read `blocker.md` (blocked) or the last `failed.md` entry, say exactly what is needed;
-    offer `/v1rus-core:mission resume <slug>` once it is resolved.
+    offer `/v1rus-core:mission resume <slug>` once it is resolved. A `step … blocked` line without
+    `mission halted` means the step is parked and the mission goes on with the steps that do not need
+    it: say so; the fix can be prepared now, the unblock waits until the runner stops.
   - `pause` — the mission waits for a look: say why (as `resume` above) and offer
     `/v1rus-core:mission resume <slug>`.
   - `end` — done: summarise `REPORT.md` (what was built, how the plan changed, Not verified,
