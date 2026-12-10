@@ -1,7 +1,9 @@
-# System testing on test stands (design notes)
+# System testing on testbeds (design notes)
 
 Status: discussion, nothing implemented. Started 2026-12-11.
-Goal: let the harness run complex checks on assembled systems ("stands") that it builds itself, and
+Naming: "testbed" (chosen over "stand", "sandbox" — clashes with the Claude Code Bash sandbox — and
+"test environment" — clashes with shared QA servers in projects).
+Goal: let the harness run complex checks on assembled systems ("testbeds") that it builds itself, and
 ideally replace 95–99% of a manual tester's work.
 
 ## 1. Current state of testing in the harness
@@ -35,22 +37,22 @@ Gaps found:
 | Role | Does | Viewpoint | In the harness today |
 |---|---|---|---|
 | Developer | unit/integration tests of their own code (L0–L2) | white box | yes |
-| Automation engineer | deterministic scenarios on an assembled system, regression | black box, scripted | almost none (per-stack E2E, no stand) |
+| Automation engineer | deterministic scenarios on an assembled system, regression | black box, scripted | almost none (per-stack E2E, no testbed) |
 | Manual tester | test design, exploration, judging right vs wrong, triage, bug reports | black box, thinking | none |
 
-The stand is the shared ground for the last two roles. They form a loop: the tester finds an issue →
+The testbed is the shared ground for the last two roles. They form a loop: the tester finds an issue →
 the finding is recorded as a deterministic scenario → the scenario joins regression. The 95–99% goal
 is for the pair: without the automation side every run goes through an LLM (expensive, unstable);
 without the tester side nothing new is ever found.
 
-## 3. Definition of a stand
+## 3. Definition of a testbed
 
-> A **stand** is a system of several running components that the agent assembles itself and drives
+> A **testbed** is a system of several running components that the agent assembles itself and drives
 > fully automatically. In it one or more applications — including several instances of the same
 > application in different roles — run together in near-real conditions; the agent acts on them and
 > observes the result without a human.
 >
-> A stand is defined by a **template** (description + prepared artefacts). Every task gets its own
+> A testbed is defined by a **template** (description + prepared artefacts). Every task gets its own
 > isolated **instance**. A template is either persistent (lives in the project) or temporary (only
 > for one task).
 
@@ -67,10 +69,10 @@ Parts:
 
 Boundaries (agreed):
 
-- A stand is a system, not a test. A unit test with fakes, however large, is not a stand. Marker:
+- A testbed is a system, not a test. A unit test with fakes, however large, is not a testbed. Marker:
   several separately running, connected components.
 - No human inside. Every control and observation channel is automated. A part that cannot be
-  automated is replaced by a simulator; if that is impossible it drops out of the stand and is
+  automated is replaced by a simulator; if that is impossible it drops out of the testbed and is
   reported as unverified.
 - The agent builds it, from the project's code and configs.
 - Multiple instances of one application in different roles are a target case. Each instance has its
@@ -91,7 +93,7 @@ The agent may install what it needs, in this order, stopping at the first step t
 2. Container → for whatever runs well in one: services, databases, browsers, CLIs.
 3. Harness user-space cache (e.g. `~/.cache/v1rus/toolchains/`) → SDKs, emulator images, browser
    binaries, specific JDK/Node versions. Official sources only, checksums verified, versions written
-   to the stand manifest.
+   to the testbed manifest.
 4. System-level installs (sudo, package manager, drivers, KVM) → never by the agent. It collects them
    up front and hands the developer ready commands once, then works without stopping.
 
@@ -101,7 +103,7 @@ not reproducible); only what is installed (blocks on a fresh machine); everythin
 
 ## 4. Mobile part: an external device driver
 
-A dedicated mobile device tool can serve as the stand's **device driver**, not as the stand itself.
+A dedicated mobile device tool can serve as the testbed's **device driver**, not as the testbed itself.
 v1rus defines an abstract driver contract; the concrete tool (a dedicated driver, mobile-mcp, plain
 adb) is named in the target project's `CLAUDE.md`.
 
@@ -130,9 +132,9 @@ Backend, mocks and other non-mobile components are assembled by v1rus, not by th
 |---|---|---|
 | Test design from requirements (classes, boundaries, negatives) | `generate-test-plan`, extended to system level | high |
 | Regression / smoke by checklist | deterministic scenarios (mobile driver, Playwright) | high |
-| Configuration matrix (screens, OS versions, locales, theme, font) | stand + matrix runs | high, bounded by resources |
+| Configuration matrix (screens, OS versions, locales, theme, font) | testbed + matrix runs | high, bounded by resources |
 | Network, interruptions, process death, permissions | driver capabilities | high |
-| End-to-end (data reached the backend and the admin panel) | multi-application stand | medium–high |
+| End-to-end (data reached the backend and the admin panel) | multi-application testbed | medium–high |
 | Exploratory testing | agent over MCP + recording findings as scenarios | medium, main LLM value |
 | Design conformance | design source over MCP + visual comparison | medium |
 | Bug report: steps, video, logs, severity, ticket | agent; steps come from the scenario and evidence | high |
@@ -149,7 +151,7 @@ three things:
 
 1. Oracle: the `v1rus-workflow` source of truth extended to system level (requirements/AC, design,
    behaviour baseline).
-2. Stand: as defined above.
+2. Testbed: as defined above.
 3. Accumulation: every finding becomes a deterministic scenario; the LLM is spent only on new work
    and exploration, so regression gets cheaper over time.
 
@@ -157,11 +159,11 @@ three things:
 
 | Layer | Responsibility |
 |---|---|
-| core | stand contract, template/instance lifecycle, provisioning ladder, evidence format, verdict, place in the workflow |
+| core | testbed contract, template/instance lifecycle, provisioning ladder, evidence format, verdict, place in the workflow |
 | node, dotnet, go | services: Testcontainers, compose, in-process hosts |
 | react | browser: Playwright with traces and video |
 | android, kmp | devices through the device driver contract |
-| fullstack | several services and clients in one stand |
+| fullstack | several services and clients in one testbed |
 
 ## 7. Open questions
 
@@ -171,7 +173,7 @@ three things:
 4. Place in the workflow: an L3 pyramid level, by task type, a separate command, or several.
 5. Multi-actor coordination: inside the device driver, or v1rus coordinating one driver instance per
    role.
-6. Remote stands (k8s, cloud preview environments, shared dev stand): in scope, and how the one-time
+6. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the one-time
    confirmation works.
 7. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
    (dependency failure), migrations on a data copy.
