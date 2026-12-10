@@ -238,19 +238,105 @@ Draft rules for later integration (to be validated, not adopted):
 - `/bugfix`: the regression is still an ordinary test; a testbed scenario only when the bug is
   system-level and cannot be reproduced at L2 (e.g. a race between two clients).
 
-## 8. Open questions
+## 8. Template format (decided)
 
-1. How a template is described: own format, an existing one (compose, devcontainer) or a mix.
-2. Scenario format: own neutral format or one tool's format with converters; natural-language steps
+- A thin own manifest that references existing project configs (compose service, build command,
+  image, binary) instead of repeating them. Compose alone cannot express devices, desktop apps, agent
+  hosts, roles or surfaces; a fully own format would duplicate and drift.
+- JSON (`testbed.json`): the runner is Python stdlib only and the mirror CI runs Python 3.9 (no
+  YAML without a dependency, no `tomllib` before 3.11). No comments, so a `notes` field on any object
+  plus a `README.md` next to it.
+- Contents: components (type, source, surfaces, readiness, links, env), roles separate from
+  components (a role = an instance of a component with its own identity and seed), state and reset,
+  placeholders for ports and addresses (`${port:backend.api}`, `${url:backend.api}`) allocated per
+  instance by the runner, secrets by environment variable name only. Start order is derived from
+  `links`. `v1rus-testbed validate` checks schema, references and placeholders before `up`.
+- Not in the template: concrete drivers (only the surface type; the driver comes from the ladder),
+  scenarios (separate format).
+- Location: persistent `.claude/testbeds/<name>/` (`testbed.json`, `README.md`, `seed/`,
+  `scenarios/`); temporary `.claude/tasks/<slug>/testbed/`. Same format.
+- Configuration matrix (device profiles, locales, OS versions) is a run parameter
+  (`run --matrix …`), not part of the template: the template describes the system, the matrix is a
+  choice for one run.
+- No template composition at the start; add it when real duplication between templates appears.
+
+Example:
+
+```json
+{
+  "schema": 1,
+  "name": "chat",
+  "components": {
+    "db": {
+      "type": "store",
+      "source": { "compose": "docker-compose.test.yml", "service": "postgres" },
+      "surfaces": { "sql": { "type": "sql", "url": "${url:db.sql}" } },
+      "ready": { "sql": "select 1" }
+    },
+    "backend": {
+      "type": "service",
+      "source": { "compose": "docker-compose.test.yml", "service": "api" },
+      "env": { "DATABASE_URL": "${url:db.sql}", "JWT_SECRET": { "secret": "TEST_JWT_SECRET" } },
+      "surfaces": { "api": { "type": "http", "port": "${port:backend.api}" }, "logs": { "type": "logs" } },
+      "ready": { "http": "/health" },
+      "links": ["db"]
+    },
+    "client": {
+      "type": "app",
+      "platform": "android",
+      "source": { "build": "./gradlew :app:assembleDebug", "artifact": "app/build/outputs/apk/debug/*.apk" },
+      "env": { "API_URL": "${url:backend.api}" },
+      "surfaces": { "gui": { "type": "mobile-gui", "profile": "phone-medium" }, "logs": { "type": "logs" } },
+      "links": ["backend"]
+    }
+  },
+  "roles": {
+    "alice": { "component": "client", "seed": "seed/alice.json" },
+    "bob":   { "component": "client", "seed": "seed/bob.json" }
+  },
+  "reset": { "db": "reseed", "client": "snapshot" },
+  "notes": "Two users chatting; backend and db from the test compose file."
+}
+```
+
+### Where the files come from
+
+The template is what a manual tester gets from DevOps as a wiki page ("here is the test server, two
+test accounts, how to reset the database"), written so that a script can bring it up without an LLM.
+
+| Manual tester's world | Testbed |
+|---|---|
+| Test environment set up by DevOps, wiki page about it | `testbed.json`, written by `testbed-builder`, brought up by the runner |
+| Test accounts and data | `seed/` |
+| Test cases in a test management tool | `scenarios/` |
+| Run results, bug reports | evidence and the report |
+| The tester's judgement and exploration | the `tester` agent |
+
+Lifecycle:
+
+1. First QA pass on a project, no template → `testbed-builder` studies the project and drafts
+   `testbed.json`; the runner validates it and tries `up`; the builder iterates until it comes up;
+   the developer reviews it once, like any config change, and it is committed.
+2. Later runs → the runner uses it as is; no LLM tokens spent on setup.
+3. The project changes (new service, new env variable) → `up` or readiness fails → the builder
+   updates the template and shows the diff. A new need from testing (a third role) → added the same
+   way. Hand edits are rare.
+
+Expected size: usually one template per project, sometimes two (e.g. full system and backend only).
+What grows over time is `scenarios/` (regression) and `seed/`, not templates.
+
+## 9. Open questions
+
+1. Scenario format: own neutral format or one tool's format with converters; natural-language steps
    vs executable steps.
-3. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check
+2. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check
    passes.
-4. Multi-actor coordination: inside a driver, or v1rus coordinating one driver instance per role.
-5. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
+3. Multi-actor coordination: inside a driver, or v1rus coordinating one driver instance per role.
+4. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
    one-time confirmation works.
-6. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
+5. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
    (dependency failure), migrations on a data copy.
-7. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
-8. Which surface and stack to prototype first.
-9. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
+6. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
+7. Which surface and stack to prototype first.
+8. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
    driver is a work project).
