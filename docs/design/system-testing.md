@@ -301,8 +301,11 @@ Example:
 
 ### Where the files come from
 
-The template is what a manual tester gets from DevOps as a wiki page ("here is the test server, two
-test accounts, how to reset the database"), written so that a script can bring it up without an LLM.
+Nobody hands the agent these files: `testbed-builder` writes them itself from the project's code and
+configs, and no person is asked for them. The analogy below only explains what the files are: the
+template plays the role of the wiki page a manual tester gets about a test environment ("here is the
+test server, two test accounts, how to reset the database"), written so that a script can bring it up
+without an LLM.
 
 | Manual tester's world | Testbed |
 |---|---|
@@ -316,11 +319,16 @@ Lifecycle:
 
 1. First QA pass on a project, no template → `testbed-builder` studies the project and drafts
    `testbed.json`; the runner validates it and tries `up`; the builder iterates until it comes up;
-   the developer reviews it once, like any config change, and it is committed.
+   it is committed on the task branch like any other agent output. No separate approval step: the
+   developer sees it in the normal review of the branch.
 2. Later runs → the runner uses it as is; no LLM tokens spent on setup.
 3. The project changes (new service, new env variable) → `up` or readiness fails → the builder
    updates the template and shows the diff. A new need from testing (a third role) → added the same
    way. Hand edits are rare.
+
+The only points where a person is involved are the ones the charter already has: system-level
+installs (provisioning ladder, step 4) and secrets the agent may not acquire (it uses mocks or test
+doubles instead, and reports what that leaves unverified).
 
 Expected size: usually one template per project, sometimes two (e.g. full system and backend only).
 What grows over time is `scenarios/` (regression) and `seed/`, not templates.
