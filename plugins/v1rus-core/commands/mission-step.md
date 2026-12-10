@@ -68,10 +68,11 @@ Confirm you are on the mission branch.
      failing output in brief, your best guess at the cause>"` (commit what is worth keeping first)
    - the plan is wrong for this step → `replan` (below)
    - blocked → `"$V1RUS_MISSION_BIN" mark <slug> <step> blocked --note "<what you tried, what you saw, the exact
-     input or decision needed>"`
+     input or decision needed>"`; add `--halt` only when the blocker stops every other step too
+     (*Blocked means*, below)
 
 The runner re-runs the step's `check` itself after `done`; a claimed done that is not green becomes a
-retry. Three sessions on one step without a new commit block the mission.
+retry. Three sessions on one step without a new commit block the step.
 
 ### Found work
 
@@ -132,6 +133,16 @@ not have, or changes in the tree that are not the mission's. Not: a hard bug, a 
 unfamiliar API, a new dependency, a schema or API change — those are work, decided per *Decided, not
 asked* in the `feature-pipeline` skill and recorded in `decisions.md` as `DECISION:`.
 
+**Park or halt.** A blocked step is parked by default: the runner records it in `blocker.md`, tells
+the developer, and goes on with the steps of the milestone that do not depend on it (directly or
+through another step); the mission stops only when nothing else can run. That is the right call for a
+blocker local to this step: one platform, one tool, one denied command, one missing service. Before
+marking, finish what the step can do without the blocked part, commit it, and say in the note which
+part is left. Add `--halt` only when continuing anywhere would do harm or waste: changes in the tree
+that are not the mission's, a requirement contradiction that touches the whole goal, a broken shared
+toolchain every step builds with. Never drop the blocked part from the acceptance yourself, and never
+mark it done with the part skipped: what to cut is the developer's decision, offered in the note.
+
 **Access.** The runner loaded `env.sh` from the task folder into your environment. Never search for
 credentials and never read secret files; a missing key or service means fakes or a skipped test with
 the reason, and a `Not verified:` line in `progress.md`. Something the harness denies is never routed
@@ -163,7 +174,8 @@ preflight changes, or if a step outside `<M>` changes.
    `after`, `covers`, `acceptance` (observable, checkable without judgement), `check` (a project
    command), `notes` (files, plan section, tests to write), `status: todo`; `model: "session"` only
    for a risk-flag step. In a replan, rewrite only `todo` steps of `<M>`; never touch `done` or `split`
-   ones or steps of other milestones. You may add a later milestone (`status: todo`, no steps) when the
+   ones or steps of other milestones; a `blocked` step waits for a person: never re-plan its work under
+   another id, never drop it from a step's `after`. You may add a later milestone (`status: todo`, no steps) when the
    work clearly forms a slice of its own, and edit the text and `notes` of `todo` milestones.
 6. **Update `architecture-plan.md`**: the section of `<M>` (and the outline, if milestones changed).
 7. **Record** each change in `decisions.md`: `PLAN: <plan|replan> <M> — <what changed> — <why>`.
