@@ -4,7 +4,8 @@ Status: discussion, nothing implemented. Started 2026-12-11.
 Naming: "testbed" (chosen over "stand", "sandbox" — clashes with the Claude Code Bash sandbox — and
 "test environment" — clashes with shared QA servers in projects).
 Goal: let the harness run complex checks on assembled systems ("testbeds") that it builds itself, and
-ideally replace 95–99% of a manual tester's work.
+ideally replace 95–99% of a manual tester's work. The testbed is not tied to any platform or tool:
+mobile is one kind of component among many.
 
 ## 1. Current state of testing in the harness
 
@@ -27,23 +28,28 @@ Gaps found:
 2. The core pyramid stops at L2 and `generate-test-plan` forbids E2E/UI/device cases, while the Node
    and React layers already describe E2E (supertest, Playwright).
 3. No rules for flaky tests, coverage thresholds, mutation or property-based testing.
-4. Running the real app is formalised only as "visual match reviewed manually"; device automation
-   available through MCP is not used by the rules.
+4. Running the real app is formalised only as "visual match reviewed manually"; device and GUI
+   automation available through MCP is not used by the rules.
 5. When a network, device or service is missing, the pipeline works around it (fakes, skipped
    tests) instead of assembling it.
 
 ## 2. Roles
 
-| Role | Does | Viewpoint | In the harness today |
+| Role | Does | Viewpoint | In the harness |
 |---|---|---|---|
-| Developer | unit/integration tests of their own code (L0–L2) | white box | yes |
-| Automation engineer | deterministic scenarios on an assembled system, regression | black box, scripted | almost none (per-stack E2E, no testbed) |
-| Manual tester | test design, exploration, judging right vs wrong, triage, bug reports | black box, thinking | none |
+| Developer | writes code and its unit/integration tests (L0–L2) | white box | `implementer`, `test-writer`, `verifier`, `reviewer` |
+| Automation engineer | deterministic scenarios on an assembled system, regression | black box, scripted | the `v1rus-testbed` runner, called by `verifier` (new) |
+| Manual tester | test design, exploration, judging right vs wrong, triage, bug reports | black box, thinking | `tester` agent (new) |
 
-The testbed is the shared ground for the last two roles. They form a loop: the tester finds an issue →
-the finding is recorded as a deterministic scenario → the scenario joins regression. The 95–99% goal
-is for the pair: without the automation side every run goes through an LLM (expensive, unstable);
-without the tester side nothing new is ever found.
+The new roles **add a level, they replace nothing**. `test-writer` keeps writing L2 tests from the
+test plan, `implementer` keeps writing code, `verifier` keeps running the build and tests, `reviewer`
+keeps reviewing the diff. The testbed adds a check of the assembled system from the outside, which no
+existing role does.
+
+The testbed is the shared ground for the two black-box roles. They form a loop: the tester finds an
+issue → the finding is recorded as a deterministic scenario → the scenario joins regression. The
+95–99% goal is for the pair: without the automation side every run goes through an LLM (expensive,
+unstable); without the tester side nothing new is ever found.
 
 ## 3. Definition of a testbed
 
@@ -56,17 +62,6 @@ without the tester side nothing new is ever found.
 > isolated **instance**. A template is either persistent (lives in the project) or temporary (only
 > for one task).
 
-Parts:
-
-| Part | What it is |
-|---|---|
-| Subjects | one or more applications checked together and in interaction (two clients in one chat, mobile app + web admin, client + server, one plugin in two agent hosts) |
-| Surroundings | what the subjects depend on: real, fake or simulated (emulator, mock server, database, file system) |
-| State | initial data, configs, accounts, preconditions |
-| Control | how the agent acts on each subject: UI, API, CLI, files, events |
-| Observation | where the agent sees the result: logs, screenshots, output, files, metrics, side effects |
-| Lifecycle | build, readiness check, reset to the initial state, teardown |
-
 Boundaries (agreed):
 
 - A testbed is a system, not a test. A unit test with fakes, however large, is not a testbed. Marker:
@@ -76,14 +71,89 @@ Boundaries (agreed):
   reported as unverified.
 - The agent builds it, from the project's code and configs.
 - Multiple instances of one application in different roles are a target case. Each instance has its
-  own identity: account, data, emulator serial or container. The template names roles
+  own identity: account, data, device serial or container. The template names roles
   ("user A", "user B"), not just applications.
 - Each task gets its own copy. "Persistent" means the template and prepared artefacts (built images,
-  emulator snapshots, seeded DB dumps) survive and the next start is fast; the running instance is
-  always per task, isolated by ports, container names, serials and data directories, every resource
-  labelled with the task id.
+  snapshots, seeded data dumps) survive and the next start is fast; the running instance is always
+  per task, isolated by ports, names, serials and data directories, every resource labelled with the
+  task id.
 - Resources: the agent checks free CPU, RAM and disk before starting; if parallel copies do not fit
   it queues or serialises them, and records each such decision in the report.
+- Time: only shifting the clock through the platform's normal settings (the agent does it like a
+  user would). No accelerating timers, no code changes for time control.
+
+## 4. Model: component → surface → driver
+
+```
+testbed
+ └─ components (anything: mobile app, service, web app, CLI, database, agent host, firmware…)
+     └─ surfaces (how the component is reached: GUI, API, CLI, files, messages, logs…)
+         └─ surface driver (a concrete tool; a baseline driver always exists)
+```
+
+- **Component**: something running inside the testbed. One component may have several surfaces
+  (a mobile app: GUI, logs, its local database; a service: HTTP, logs, database, queue).
+- **Surface**: a channel through which the agent acts on or observes a component. Tool independence
+  lives here: every surface has a standard capability set; which driver implements it does not
+  matter to the testbed.
+
+### Capability groups (common to every component)
+
+| Group | Contents |
+|---|---|
+| Lifecycle | prepare, start, readiness check, reset, snapshot/restore, stop, tear down |
+| Isolation | instance label; allocation of ports, directories, identities |
+| State | seed data, establish preconditions |
+| Act | an action through a surface: tap, HTTP request, command, file, message, clock shift |
+| Observe | snapshot of visible state (screenshot, DOM, UI tree, stdout, database query), logs, traces, event stream |
+| Wait | until a condition: element, log line, database record, message in a queue |
+| Conditions and faults | network, clock, resources, kill/restart, latency, dependency errors |
+| Links | connect components: routing, each other's addresses |
+| Evidence | export everything collected in a common format |
+
+A scenario is written in the same terms: "actor A on component X: act, wait, assert", plus sync
+points between actors. Example: "admin approves the order in the web panel → the mobile app shows
+the new status → the database holds status `approved`".
+
+### Surfaces and baseline drivers
+
+| Surface | Baseline driver (no third-party tools) | Better drivers (examples) |
+|---|---|---|
+| Mobile GUI | `adb` / `emulator`, `xcrun simctl` | dedicated device tools, mobile-mcp, Maestro, Appium |
+| Web GUI | headless browser (via the provisioning ladder) | Playwright |
+| Desktop GUI | OS accessibility API, `xdotool` | computer-use tools |
+| API (HTTP, gRPC, WS) | `curl`, `grpcurl`, `websocat` | contract clients |
+| CLI / TTY | shell, pty | expect-like drivers |
+| Files | file system | — |
+| Messages | broker client | — |
+| Stores | native database client | — |
+| Agent host | `claude` / `codex` CLI in non-interactive mode | — |
+| Hardware / firmware | emulator (QEMU), virtual serial | — |
+
+Model check (it must cover these without stretching):
+
+| Example | Components | Surfaces |
+|---|---|---|
+| Chat, two users | 2 mobile clients (roles A, B), backend, database | GUI ×2, API, store |
+| Shop | web app, backend, payment mock, database | web GUI, API, store, logs |
+| CLI tool / migration | the tool, fixture directory | CLI, files |
+| v1rus itself | agent host with plugins, dummy project | agent host, files, hook logs |
+| Data pipeline | producer, broker, worker, store | messages, store, logs |
+| Firmware | QEMU with the image, sensor simulator | serial, files |
+
+### Tool independence
+
+- A baseline driver always exists for every surface, built from the platform's own tools. Without
+  any better driver the testbed still works — slower and leaning more on the LLM.
+- Capability negotiation: a driver reports what it can do; each check declares what it needs. A
+  missing capability is either built one level up (e.g. several devices as several driver instances
+  coordinated by v1rus) or the check is reported as unverified with the reason. Never a silent skip.
+- Scenarios and evidence use a neutral format, so switching drivers does not mean rewriting
+  regression. Either an own neutral format translated to each driver, or one tool's format as
+  "native" with converters — open question.
+- Driver choice ladder: named in the project's `CLAUDE.md` → found on the machine → baseline driver.
+  The choice and any lost capabilities go into the report.
+- No concrete tool is named in v1rus; a project names its drivers in its own `CLAUDE.md`.
 
 ### Tool provisioning ladder
 
@@ -92,7 +162,7 @@ The agent may install what it needs, in this order, stopping at the first step t
 1. Already installed → use it.
 2. Container → for whatever runs well in one: services, databases, browsers, CLIs.
 3. Harness user-space cache (e.g. `~/.cache/v1rus/toolchains/`) → SDKs, emulator images, browser
-   binaries, specific JDK/Node versions. Official sources only, checksums verified, versions written
+   binaries, specific runtime versions. Official sources only, checksums verified, versions written
    to the testbed manifest.
 4. System-level installs (sudo, package manager, drivers, KVM) → never by the agent. It collects them
    up front and hands the developer ready commands once, then works without stopping.
@@ -101,80 +171,86 @@ Rejected alternatives: install anything (pollutes the machine, needs sudo which 
 not reproducible); only what is installed (blocks on a fresh machine); everything in containers
 (Android emulator heavy, iOS simulator impossible outside macOS, GUI/GPU hard).
 
-## 4. Mobile part: an external device driver
+## 5. What ships
 
-A dedicated mobile device tool can serve as the testbed's **device driver**, not as the testbed itself.
-v1rus defines an abstract driver contract; the concrete tool (a dedicated driver, mobile-mcp, plain
-adb) is named in the target project's `CLAUDE.md`.
+Principle: whatever can be done deterministically is done by code; an agent only where judgement is
+needed.
 
-Driver contract (draft): start N devices from a profile; install and launch a build; prepare state
-(clear data, locale, theme, permissions, time, location, login); control (tap, text, gestures,
-deep links, test pushes); observe (screenshot, element tree, logs, crashes, video, structural diff);
-deterministic scenarios with semantic assertions and variables/secrets; headless CLI with an exit
-code and a report path; recording a scenario from the agent's own actions.
+`v1rus-core`:
 
-Capabilities a driver needs for this goal and that are typically missing from a "compare two builds"
-tool:
-
-1. Multi-actor: more than two devices, different roles, independent per-device scenarios with sync
-   points ("A sent → B waits for the message"), instead of lock-step identical steps.
-2. Parallel isolated instances, one per task.
-3. Network conditions (offline, slow, drop mid-request) and interruptions (background, process death,
-   incoming call), font scale, screen reader.
-4. Comparison against a reference (design mock-ups, previous-release screenshots), not only against
-   another build.
-
-Backend, mocks and other non-mobile components are assembled by v1rus, not by the driver.
-
-## 5. Manual tester replacement map
-
-| Tester activity | Who covers it | Feasibility |
+| Item | Kind | Purpose |
 |---|---|---|
-| Test design from requirements (classes, boundaries, negatives) | `generate-test-plan`, extended to system level | high |
-| Regression / smoke by checklist | deterministic scenarios (mobile driver, Playwright) | high |
-| Configuration matrix (screens, OS versions, locales, theme, font) | testbed + matrix runs | high, bounded by resources |
-| Network, interruptions, process death, permissions | driver capabilities | high |
-| End-to-end (data reached the backend and the admin panel) | multi-application testbed | medium–high |
-| Exploratory testing | agent over MCP + recording findings as scenarios | medium, main LLM value |
-| Design conformance | design source over MCP + visual comparison | medium |
-| Bug report: steps, video, logs, severity, ticket | agent; steps come from the scenario and evidence | high |
-| Re-test a fix and adjacent regression | `/bugfix` + bug scenario in regression | high |
-| Flaky vs real failure | re-runs + analysis | medium, needs rules |
-| "Inconvenient, ugly, confusing" | vision model gives a signal only | low |
+| `v1rus-testbed` | script (runner, like `v1rus-mission`), Python stdlib only | the whole lifecycle without an LLM: read the template, check resources, allocate ports/directories/labels, start components in order, readiness, reset, tear down; orphan collector; run deterministic scenarios; collect evidence; JSON result with an exit code |
+| `testbed` | skill | knowledge for the agent: model, contract, reading results, oracle rules, when a testbed is needed |
+| `testbed-builder` | agent | when there is no template: studies the project (compose, Dockerfiles, CI, build files) and drafts one |
+| `tester` | agent | the manual-tester role: test design, exploring a live instance, checking against the oracle, triage, bug reports, turning findings into scenarios |
+| `verifier` | existing agent | the automation role: calls the runner for regression, returns PASS/FAIL; no new agent needed since the script does the run |
+| `/testbed` | command | `up` / `down` / `status` / `list` / `run` |
+| SessionStart hook | hook | reports instances left over from earlier sessions and offers cleanup, like missions |
 
-Outside the 95–99%: real hardware specifics (vendors, camera, NFC, biometrics, Bluetooth), real
-payments and carrier SMS (partly covered by sandboxes and debug-build back doors, later a device
-farm), product/UX judgement (the agent flags, a human decides).
+Stack layers: baseline surface drivers as scripts (e.g. a mobile wrapper over `adb` / `simctl`
+exposing `screenshot`, `tree`, `tap --id`, `wait --element`); skills on assembling that stack's
+components (compose, Testcontainers, Playwright as a driver, the mobile driver ladder).
 
-The core difficulty is the **oracle**, not the run: knowing what is correct. Replacement rests on
-three things:
+Target project: `.claude/testbeds/<name>/` — template and scenarios in git.
 
-1. Oracle: the `v1rus-workflow` source of truth extended to system level (requirements/AC, design,
-   behaviour baseline).
-2. Testbed: as defined above.
-3. Accumulation: every finding becomes a deterministic scenario; the LLM is spent only on new work
-   and exploration, so regression gets cheaper over time.
+Later, if needed: the runner also exposed as an MCP server for one uniform act/observe toolset across
+surfaces. Start with CLI + skill; GUI drivers that have their own MCP are used directly.
 
-## 6. Layering sketch
+## 6. Tester behaviour
 
-| Layer | Responsibility |
-|---|---|
-| core | testbed contract, template/instance lifecycle, provisioning ladder, evidence format, verdict, place in the workflow |
-| node, dotnet, go | services: Testcontainers, compose, in-process hosts |
-| react | browser: Playwright with traces and video |
-| android, kmp | devices through the device driver contract |
-| fullstack | several services and clients in one testbed |
+- The `tester` never fixes product code. It tests and reports. Reason: the one who checks must stay
+  independent; a checker that fixes is tempted to bend the check (the charter forbids bending tests
+  to pass), like `reviewer` and `verifier` today.
+- Exception: its own artefacts — scenarios and the testbed template (broken selector, unstable wait,
+  outdated step). Before changing a failed scenario it decides, against the oracle, whether this is a
+  bug or an intended change.
+- Every finding gets a severity and an "in scope of the task / not" mark.
+- A standalone QA pass (no task, e.g. before a release) produces **only a report**: bugs with steps,
+  video, logs and severity. What to fix is the developer's call (manual `/bugfix`, a mission, or
+  tickets).
 
-## 7. Open questions
+## 7. Integration with `/feature` and `/bugfix`
+
+**Decision for the start: no integration.** The testbed lives separately (`/testbed`, standalone QA
+pass with a report). Real projects first show the cost in time and tokens, the hit rate and the false
+positives; thresholds are set from that data, not guessed.
+
+Draft rules for later integration (to be validated, not adopted):
+
+- Proportionality: not every change and not every bug deserves a testbed check.
+- Split by cost: regression on the testbed is deterministic and cheap (mostly start-up time);
+  exploration by the tester is an expensive LLM run.
+
+| When | Regression | Tester |
+|---|---|---|
+| Complexity 1–6 | no | no |
+| Complexity 7–8 | only if a template exists and the change touches its scenarios | no |
+| Complexity 9–10 | yes | yes, changed area only |
+| Cross-component change (client↔server, several roles), migration, from complexity 7 | yes | case by case |
+| Explicit request | yes | yes |
+
+- No template is built from scratch inside a feature except at complexity 9–10; otherwise the report
+  suggests creating one.
+- Inside a pipeline only blocker/critical bugs in the changed area go back to `implementer` in the
+  same run; everything else (minor, cosmetic, out of scope, pre-existing) goes to the report
+  unfixed — the minimal-diff rule.
+- `/bugfix`: the regression is still an ordinary test; a testbed scenario only when the bug is
+  system-level and cannot be reproduced at L2 (e.g. a race between two clients).
+
+## 8. Open questions
 
 1. How a template is described: own format, an existing one (compose, devcontainer) or a mix.
-2. How a check is written: natural-language steps for the agent or executable scripts.
-3. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check passes.
-4. Place in the workflow: an L3 pyramid level, by task type, a separate command, or several.
-5. Multi-actor coordination: inside the device driver, or v1rus coordinating one driver instance per
-   role.
-6. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the one-time
-   confirmation works.
-7. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
+2. Scenario format: own neutral format or one tool's format with converters; natural-language steps
+   vs executable steps.
+3. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check
+   passes.
+4. Multi-actor coordination: inside a driver, or v1rus coordinating one driver instance per role.
+5. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
+   one-time confirmation works.
+6. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
    (dependency failure), migrations on a data copy.
-8. Which stack to prototype first.
+7. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
+8. Which surface and stack to prototype first.
+9. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
+   driver is a work project).
