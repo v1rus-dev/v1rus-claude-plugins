@@ -8,6 +8,13 @@ through the `v1rus-mission` runner, milestone by milestone; the mission revises 
 reveals what it missed (planning sessions), inside the fixed requirements. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
 **$ARGUMENTS** (empty means `status`). Speak to the developer in their language (default Russian).
 
+History on the branch: after a session that committed, the runner amends its status update into that
+session's last commit, with the outcome as a `Mission: <event>` trailer, so a step is one commit, not
+two. It never amends a commit another ref holds (a remote-tracking or another local branch, a tag) or
+one a person made during a stop. A push straight to a URL leaves no ref to see: push the branch by name.
+A separate `[<slug>] mission: …` commit is left where no session commit precedes the event: milestone
+start and end, a retry or block without a commit, a rejected plan.
+
 - **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, the active
   milestone and its steps done of total, milestones done, cost so far, found work not yet planned, the
   current or blocking session, the last log lines. For a blocked mission read `blocker.md` in the task

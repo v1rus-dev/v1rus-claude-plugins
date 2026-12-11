@@ -16,7 +16,9 @@ progress.md, decisions.md, failed.md, blocker.md, followups.md, history/ (commit
 
 Milestones run in order; only the active one has detailed steps (a milestone without steps gets a
 `plan:<M>` session first). Each step runs as `claude -p "/v1rus-core:mission-step <slug>"` in a new
-session; the runner verifies it itself (a new commit and the step's check). A step may split itself
+session; the runner verifies it itself (a new commit and the step's check). The runner's bookkeeping
+after a session that committed goes into that session's last commit (amend, never a pushed commit);
+otherwise it is a commit of its own. A step may split itself
 into sub-steps or report found work the plan missed; found work and failing checks queue a
 `replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
 a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
@@ -110,6 +112,7 @@ class Mission:
         self.dir = os.path.join(self.project, ".claude", "tasks", slug)
         self.rt = os.path.join(self.dir, "runtime")
         self.file = os.path.join(self.dir, "mission.json")
+        self.fold_base = None             # while a session's outcome is applied: HEAD when it started
 
     def p(self, *parts):
         return os.path.join(self.dir, *parts)
@@ -500,8 +503,31 @@ def commit_bookkeeping(m, message):
     if not files:
         return
     git(m.project, "add", "--", *files)
-    if git(m.project, "diff", "--cached", "--quiet", "--", *files).returncode:
-        git(m.project, "commit", "-q", "-m", message, "--", *files)   # never what a session left staged
+    if not git(m.project, "diff", "--cached", "--quiet", "--", *files).returncode:
+        return
+    # `--only` paths: never what a session left staged. After a session that committed, the runner's
+    # files join that commit instead of a commit of their own; the event stays in its message as a trailer.
+    event = message.split("mission: ", 1)[-1]
+    if foldable(m) and not git(m.project, "commit", "-q", "--amend", "--no-edit", "--trailer",
+                               "Mission: " + event, "--", *files).returncode:
+        return
+    git(m.project, "commit", "-q", "-m", message, "--", *files)
+
+
+def foldable(m):
+    """True when HEAD is a commit the session just finished made: past where this launch started, a single
+    parent, and no ref but the checked-out branch holds it. Amending it rewrites nothing anyone else has."""
+    base = m.fold_base
+    sha = head(m.project)
+    if not base or not sha or sha == base:
+        return False
+    if git(m.project, "merge-base", "--is-ancestor", base, sha).returncode:
+        return False
+    if len(git(m.project, "rev-list", "--parents", "-n", "1", sha).stdout.split()) != 2:
+        return False
+    own = git(m.project, "symbolic-ref", "-q", "HEAD").stdout.strip()
+    refs = git(m.project, "for-each-ref", "--contains", sha, "--format=%(refname)").stdout.split()
+    return not [r for r in refs if r not in (own, "refs/stash")]
 
 
 # --------------------------------------------------------------------------- processes (per platform)
@@ -1222,6 +1248,9 @@ def run(m, clock):
         if resume_step and resume_step != session_step:
             resume_id = None
         model, mcp = session_model(m, data, st, session_step, log)
+        # Only what this launch commits is the session's to amend: a person may have committed during a stop
+        # or a wait, and a replayed outcome cannot tell its session's commits from theirs (no fold then).
+        launch = head(m.project)
         if replaying:
             code, res, raw = 0, None, ""
         else:
@@ -1311,14 +1340,18 @@ def run(m, clock):
             append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\nThe harness denied %d tool call(s): %s. "
                    "Find a path that does not need them, or mark the step blocked.\n" % (
                        stamp(clock), session_step, n, len(denials), ", ".join(names)))
-        if kind in ("plan", "replan"):
-            r = finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock, log)
-        elif kind == "close":
-            r = finish_close(m, st, b, verdict, note, progressed, ref, clock, log)
-        elif kind == "final":
-            r = finish_final(m, st, b, verdict, note, progressed, n, log)
-        else:
-            r = finish_step(m, st, b, outcome, verdict, note, progressed, ref, n, clock, log)
+        m.fold_base = launch
+        try:
+            if kind in ("plan", "replan"):
+                r = finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock, log)
+            elif kind == "close":
+                r = finish_close(m, st, b, verdict, note, progressed, ref, clock, log)
+            elif kind == "final":
+                r = finish_final(m, st, b, verdict, note, progressed, n, log)
+            else:
+                r = finish_step(m, st, b, outcome, verdict, note, progressed, ref, n, clock, log)
+        finally:
+            m.fold_base = None
         if r is not None:
             return r
 
@@ -1355,7 +1388,6 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
         queue = "the step asks for it"
     elif verdict == "done":
         step["status"] = "done"
-        step["commit"] = head(m.project)
         st["no_progress"].pop(sid, None)
         log("step %s done" % sid)
         found = (outcome or {}).get("found") or []
