@@ -754,7 +754,31 @@ What still needs a person is only what is collected up front: system-level insta
 ladder step 4) and secrets the agent may not acquire. Neither stops a run in the middle: the affected
 parts are worked around (fakes, mocks) or reported as unverified.
 
-## 18. Open questions
+## 18. Runtime cost (estimates, to be measured in slice 4)
+
+| Who | When | Order of tokens |
+|---|---|---|
+| Runner (regression, smoke, matrix) | every run | 0 — no LLM |
+| `verifier` reading a run result | when a pipeline calls the runner | ~5–15k per run |
+| `judge` step decided by `tester` | per step | ~3–6k (screenshot or tree + criterion) |
+| `testbed-builder`, first template | once per project | ~50–200k |
+| `testbed-builder`, repair | when `up` breaks | ~10–50k per repair |
+| `tester`, oracle snapshot | per QA pass | ~10–50k (reading requirements) |
+| `tester`, exploration | per area of a QA pass | ~0.2–1M input (each action re-sends the context; prompt caching makes most of it cheap), a few tens of thousands output |
+
+The exploration line dominates; everything else is small. Levers that keep it down:
+
+- Recorded scenarios replace exploration over time: a found bug or covered flow becomes regression that
+  costs nothing to re-run.
+- Element tree before screenshots (tens to hundreds of tokens vs thousands), screenshots only at
+  checkpoints and failures.
+- One fresh session per area (mission-style) keeps each context small instead of one session growing
+  across the whole app.
+- `tester` runs on a mid-size model by default; the strongest model only for judgement-heavy areas.
+- A cost cap per QA pass (the mission runner's budget), and exploration scoped to the changed area
+  inside pipelines (section 7).
+
+## 19. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
