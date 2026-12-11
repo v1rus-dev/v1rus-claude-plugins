@@ -4,7 +4,7 @@
 - Mode: manual
 - Tier: T2 — new CLI contract and a large new script across runner, demo and tests; no risk flag beyond the public CLI
 - Branch: feature/testbed-core-runner (from design/system-testing)
-- Current phase: quality
+- Current phase: done
 - Complexity: 9 (critical band)
 
 ## Environment (Phase 0 probe)
@@ -32,8 +32,8 @@
 - [x] development     (P1–P7, implementer in 3 chunks)
 - [x] tests-written     (115 tests; late-signal bug found and fixed: Interrupts.ignore_after_interrupt)
 - [x] verified          (291 tests OK, docker 115 OK, check-plugins 0 errors, validate strict, py3.9 ast)
-- [ ] quality           (review round 1: 21 findings fixed; re-review of fixes pending)
-- [ ] report
+- [x] quality           (review rounds 1–2 fixed; see REPORT.md)
+- [x] report
 
 ## Test loop log
 ## Notes
