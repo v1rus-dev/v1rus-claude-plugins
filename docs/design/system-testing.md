@@ -652,10 +652,27 @@ for a human.
 The agent learns about a driver's own MCP server (for looking around) from `describe`, not from v1rus
 rules.
 
-## 14. Open questions
+## 14. Remote testbeds (decided)
 
-1. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
-   one-time confirmation works.
-2. Which surface and stack to prototype first.
-3. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
+"Remote" means part or all of the testbed runs off the developer's machine. Four different cases:
+
+| Case | Example | Difference from local |
+|---|---|---|
+| Shared existing environment | the company's dev / stage / QA server used instead of a local backend | others use it: no reset, no kill, no test-data pollution; needs access (credentials) |
+| Per-branch preview environment | CI deploys the branch to Kubernetes | belongs to the task but is controlled only through CI or the cluster |
+| Remote compute for an own testbed | emulators and containers on a server (not enough RAM locally) or in CI | the same local testbed on another machine; needs access, may cost money |
+| Device farm | cloud real-device services | real hardware, but paid, slow, limited control |
+
+Decision: none of them in the first version, except one cheap case kept in the model — the
+**external component**: `source: external` with the address of an already running service. The
+testbed acts on and observes it but does not manage its lifecycle; steps that need reset, `kill` or
+`restart` on it become `unverified`, like any missing capability. In the first version it is used
+only with what is reachable without secrets, or with secrets the developer has put into environment
+variables. Remote compute and CI wait until local resources become the bottleneck; preview
+environments until a project that has them; device farms together with real hardware (out of scope).
+
+## 15. Open questions
+
+1. Which surface and stack to prototype first.
+2. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
