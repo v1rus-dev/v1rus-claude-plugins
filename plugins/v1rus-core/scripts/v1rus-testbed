@@ -11,7 +11,8 @@
 A template lives in <project>/.claude/testbeds/<name>/testbed.json (or --path DIR); its scenarios in
 <template>/scenarios/**/*.json, shared fragments in scenarios/common/ (included, never run alone).
 Instances live in <project>/.claude/testbeds/.instances/<id>/, evidence in
-<project>/.claude/testbeds/runs/<run-id>/; both directories carry their own `.gitignore`.
+<project>/.claude/testbeds/runs/<run-id>/; both directories carry their own `.gitignore`, .instances also
+`.ignore` and `.rgignore` (ripgrep skips it outside git).
 
 Exit codes: 0 pass; 1 a scenario failed; 2 error (the testbed could not start, a step errored, the run
 was interrupted, the instance is locked, Windows); 3 something is unverified; 4 invalid template,
@@ -614,7 +615,7 @@ class Scope:
             if self.tb is not None:
                 self.tb.note_env(arg, v)
             elif self.redactor is not None:
-                self.redactor.add(v, arg)
+                add_secret(self.redactor, v, arg)
             return v
         if ns in ("port", "url", "dir", "instance"):
             if self.tb is None:
@@ -703,74 +704,141 @@ def cli_argv(raw, scope):
     return [fmt_value(subst_str(a, scope)) if isinstance(a, str) else fmt_value(a) for a in items]
 
 
-# Programs that run an argument as code (S-1): name pattern -> (inline-code option letters, long
-# options, option letters that take a value, option letters after which the rest is the program's
-# own arguments). The argument after the option is re-parsed, so a value substituted into it is
-# code, not data.
-INLINE_CODE = (
-    (re.compile(r"^(sh|bash|zsh|dash|ksh|ash|mksh)$"), "c", (), "o", ""),
-    (re.compile(r"^python[0-9.]*$"), "c", (), "WX", "m"),
-    (re.compile(r"^(node|nodejs)$"), "ep", ("--eval", "--print"), "r", ""),
-    (re.compile(r"^perl[0-9.]*$"), "eE", (), "", ""),
-    (re.compile(r"^ruby[0-9.]*$"), "e", (), "rI", ""),
+# Interpreters that run an argument as code (S-1), and how each takes it:
+#   code       option letters whose argument is code (shell: `-c` is a flag, the code is the first operand)
+#   attached   `-eCODE` counts as code; otherwise the code is the argument after the cluster (`node -pe`)
+#   value      letters whose value is the rest of the cluster, or the next argument when the rest is empty
+#   rest       letters whose value is only the rest of the cluster (`perl -Mfeature=say`, `perl -pi.bak`)
+#   digits     letters followed by an optional number (`perl -l`, `-0`)
+#   stops      letters after which every argument belongs to the program (`python -m`)
+#   long_code / long_value   long options taking code / a value when written without `=`
+def _interp(rx, code, shell=False, attached=True, value="", rest="", digits="", stops="", long_code=(),
+            long_value=()):
+    return dict(rx=re.compile(rx), code=code, shell=shell, attached=attached, value=value, rest=rest,
+                digits=digits, stops=stops, long_code=long_code, long_value=long_value)
+
+
+INTERPRETERS = (
+    _interp(r"^(sh|bash|zsh|dash|ksh|ash|mksh)$", "c", shell=True, value="oO",
+            long_value=("--rcfile", "--init-file")),
+    _interp(r"^(python|pypy)[0-9.]*$", "c", value="WX", stops="m", long_value=("--check-hash-based-pycs",)),
+    _interp(r"^(node|nodejs)$", "ep", attached=False, value="rC", long_code=("--eval", "--print"),
+            long_value=("--require", "--import", "--loader", "--experimental-loader", "--conditions",
+                        "--input-type", "--title")),
+    _interp(r"^perl[0-9.]*$", "eE", value="I", rest="MmixdDC", digits="l0"),
+    _interp(r"^ruby[0-9.]*$", "e", value="rICE", rest="FiTWxK", digits="0"),
 )
 
 
-def inline_script(argv):
-    """argv (raw, before substitution) -> (program, index of the inline code argument) or None.
-
-    `sh -c CODE` (any option cluster with c; CODE is the first operand), `python -c CODE`, `node -e`,
-    `perl -e`, `ruby -e`; a leading `env [VAR=x]...` is looked through. Arguments after CODE are data.
-    """
-    i = 0
-    if argv and os.path.basename(argv[0]) == "env":
-        i = 1
-        while i < len(argv) and ("=" in argv[i] or argv[i].startswith("-")):
-            i += 1
-    if i >= len(argv) or "${" in argv[i]:
-        return None
-    prog = os.path.basename(argv[i])
-    if prog.endswith(".exe"):
-        prog = prog[:-4]
-    for rx, letters, longs, takes_value, stops in INLINE_CODE:
-        if not rx.match(prog):
-            continue
-        is_shell = letters == "c" and "o" in takes_value
-        has_c, j = False, i + 1
-        while j < len(argv):
-            a = argv[j]
-            if a in longs:
-                return prog, j + 1
-            if a == "--" or not a.startswith(("-", "+")) or a in ("-", "+"):
-                break
-            if a.startswith("--"):
-                j += 1
-                continue
-            opts = a[1:]
-            for k, ch in enumerate(opts):
-                if ch in stops:
-                    return None
-                if ch in letters:
-                    if is_shell:
-                        has_c = True
-                        break
-                    return prog, (j if opts[k + 1:] else j + 1)    # -e'code' or -e code
-                if ch in takes_value:
-                    if not opts[k + 1:]:
-                        j += 1                # the value is the next argument
-                    break
+def _interp_code(spec, args):
+    """The options after an interpreter's name -> its inline code, or None (a script file runs)."""
+    shell_c, j = False, 0
+    while j < len(args):
+        a = args[j]
+        if a == "--":
             j += 1
-        if is_shell and has_c:
-            if j < len(argv) and argv[j] == "--":
-                j += 1
-            return prog, j
-        return None
+            break
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if name in spec["long_code"]:
+                return val if eq else (args[j + 1] if j + 1 < len(args) else None)
+            j += 2 if name in spec["long_value"] and not eq else 1
+            continue
+        if not a.startswith(("-", "+")) or a in ("-", "+"):
+            break                         # the first operand: a script, or a shell's code
+        opts, k, skip, code_next = a[1:], 0, 0, False
+        while k < len(opts):
+            ch, tail = opts[k], opts[k + 1:]
+            if ch in spec["stops"]:
+                return None
+            if ch in spec["code"]:
+                if spec["shell"]:
+                    shell_c = True
+                elif not spec["attached"]:
+                    code_next = True      # node: the code is the next argument whatever follows
+                elif tail:
+                    return tail           # -eCODE
+                else:
+                    return args[j + 1] if j + 1 < len(args) else None
+            elif ch in spec["value"]:
+                skip = 0 if tail else 1
+                break
+            elif ch in spec["rest"]:
+                break
+            elif ch in spec["digits"]:
+                while k + 1 < len(opts) and opts[k + 1].isdigit():
+                    k += 1
+            k += 1
+        if code_next:
+            return args[j + 1 + skip] if j + 1 + skip < len(args) else None
+        j += 1 + skip
+    if spec["shell"] and shell_c and j < len(args):
+        return args[j]
     return None
 
 
-STEP_CODE_HINT = ('use "shell": true (values reach the script through the environment) or pass it as a '
-                  "separate argument")
-TEMPLATE_CODE_HINT = "pass it as a separate argument or through the component env"
+def _env_split_strings(args):
+    """`env -S STRING` / `--split-string=STRING`: env splits STRING into a command line of its own."""
+    out, j = [], 0
+    while j < len(args) and args[j].startswith("-") and args[j] != "--":
+        a = args[j]
+        if a in ("-S", "--split-string"):
+            if j + 1 < len(args):
+                out.append(args[j + 1])
+            j += 1
+        elif a.startswith("--split-string="):
+            out.append(a.partition("=")[2])
+        elif a.startswith("-S"):
+            out.append(a[2:])
+        elif a in ("-u", "-C", "--unset", "--chdir"):
+            j += 1
+        j += 1
+    return out
+
+
+def inline_codes(argv, _depth=0):
+    """argv (raw, before substitution) -> [(program, inline code)] for every interpreter in it.
+
+    Threat model (S-1): substituted values are untrusted - they come from the product under test. The
+    scenario or template author (an agent) is trusted but makes natural mistakes, so this catches the
+    natural forms, not deliberate obfuscation. Every argv position is checked for a known interpreter
+    name, which covers wrappers without knowing them: `env [-u X] [VAR=x]`, `env -S "..."` (its string is
+    split again), `timeout 5`, `nice -n 5`, `stdbuf -oL`, `xargs`, `busybox`, `docker [compose] exec ... svc`,
+    `docker run ... image`, `kubectl exec ... --`. Recognised: `sh|bash|zsh|... -c CODE` (any cluster with c,
+    `-o`/`-O`/`--rcfile`/`--init-file` values skipped), `python -c` (`-Ic`), `node -e|-p|-pe|--eval[=]`,
+    `perl -e` (`-ne`; `-Mmod=x` is not -e), `ruby -e`.
+    Not recognised: an interpreter named through a variable or substitution, `exec -a`, aliases; and
+    other programs that execute their argument as code - `awk 'prog'`, `psql -c`, `sqlite3 db "sql"`,
+    `jq 'filter'` and the like: keep values out of those too.
+    """
+    out = []
+    for i, a in enumerate(argv):
+        if "${" in a:
+            continue
+        prog = os.path.basename(a.replace("\\", "/"))
+        if prog.endswith(".exe"):
+            prog = prog[:-4]
+        if prog == "env" and _depth < 2:
+            for s in _env_split_strings(argv[i + 1:]):
+                try:
+                    out += inline_codes(shlex.split(s), _depth + 1)
+                except ValueError:
+                    pass
+            continue
+        for spec in INTERPRETERS:
+            if spec["rx"].match(prog):
+                code = _interp_code(spec, argv[i + 1:])
+                if code is not None:
+                    out.append((prog, code))
+                break
+    return out
+
+
+ARG_CODE_HINT = ("pass the value as an argument after the code, where it stays data: "
+                 "sh -c 'echo \"$1\"' _ ${%(name)s} (python3 -c CODE ${%(name)s} reads it as sys.argv[1])")
+STEP_CODE_HINT = ARG_CODE_HINT + '; or use "shell": true and write ${%(name)s} in that shell command itself'
+TEMPLATE_CODE_HINT = ARG_CODE_HINT + "; or pass it through the component env"
+SHELL_CODE_HINT = ARG_CODE_HINT
 
 
 def inline_script_problem(cmd, hint=STEP_CODE_HINT):
@@ -784,17 +852,58 @@ def inline_script_problem(cmd, hint=STEP_CODE_HINT):
         argv = cmd
     else:
         return None
-    hit = inline_script(argv)
-    if hit is None or hit[1] >= len(argv):
-        return None
+    for prog, code in inline_codes(argv):
+        try:
+            names = [t for k, t in tokenize(code) if k == "ph"]
+        except SubstError:
+            continue
+        if names:
+            return "placeholder ${%s} inside the code %s runs: the value would be parsed as code; %s" % (
+                names[0], prog, hint % {"name": names[0]})
+    return None
+
+
+SHELL_OPERATORS = ";&|()`\n"
+
+
+def shell_inline_problem(raw):
+    """inline_script_problem over each simple command of a shell step (split on ; & | && || ( ) ` and
+    newlines): `sh -c "echo ${x}"` is as unsafe there as in argv form."""
+    lex = shlex.shlex(raw, posix=True, punctuation_chars=SHELL_OPERATORS)
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
     try:
-        names = [t for k, t in tokenize(argv[hit[1]]) if k == "ph"]
-    except SubstError:
+        tokens = list(lex)
+    except ValueError:
         return None
-    if not names:
-        return None
-    return "placeholder ${%s} inside the code %s runs: the value would be parsed as code; %s" % (
-        names[0], hit[0], hint)
+    seg = []
+    for t in tokens + [";"]:
+        if t and all(c in SHELL_OPERATORS for c in t):
+            msg = inline_script_problem(seg, SHELL_CODE_HINT) if seg else None
+            if msg:
+                return msg
+            seg = []
+        else:
+            seg.append(t)
+    return None
+
+
+DECLARE_INT_RX = re.compile(r"(declare|typeset|local)[ \t]+(?:[-+][A-Za-z]+[ \t]+)*-[A-Za-z]*i")
+ARITH_TEST_OPS = frozenset({"-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+
+
+def bracket_arith(raw, i, j):
+    """Inside `[[ ]]`: is the placeholder raw[i:j+1] an operand of an arithmetic comparison or inside an
+    index? Quoting does not help there: `[[ "$v" -eq 1 ]]` still evaluates the value."""
+    head = raw[:i]
+    word_head = re.search(r"\S*$", head).group(0)
+    prev = head[:len(head) - len(word_head)].rsplit(None, 1)
+    tail = raw[j + 1:]
+    word_tail = re.match(r"\S*", tail).group(0)
+    nxt = tail[len(word_tail):].split(None, 1)
+    if (prev and prev[-1] in ARITH_TEST_OPS) or (nxt and nxt[0] in ARITH_TEST_OPS):
+        return True
+    return re.search(r"[A-Za-z_]\w*\[[^\]]*$", word_head) is not None
 
 
 def shell_cmd(raw, scope=None):
@@ -808,17 +917,22 @@ def shell_cmd(raw, scope=None):
     here-documents are rejected rather than guessed at. With scope=None only the checks run.
 
     Limit: "one literal value" holds only where the shell does not evaluate the value again. In
-    `$((...))`, `((...))`, `[[ ... ]]`, `let` and `eval` it does (bash evaluates a variable's value as
-    an arithmetic expression, `a[$(cmd)]` included), so a placeholder there is rejected. Other
-    re-parsers inside the script - `declare -i`, `printf -v`, array subscripts, `sh -c "$V1RUS_ARG_1"`,
-    `source` - are not recognised: keep values out of them.
+    `$((...))`, `$[...]`, `((...))`, `let`, `declare -i` (`typeset -i`, `local -i`), `eval` and the
+    operands of `[[ ... -eq|-ne|-lt|-le|-gt|-ge ... ]]` or an index inside `[[ ]]` it does (bash
+    evaluates a variable's value as an arithmetic expression, `a[$(cmd)]` included), so a placeholder
+    there is rejected; string tests in `[[ ]]` (`-n "${x}"`, `"${x}" == ok`) are fine. A placeholder in
+    the code of `sh -c`, `python -c`, ... in any simple command is rejected too (see inline_codes for the
+    threat model). Other re-parsers - `printf -v`, array subscripts outside `[[ ]]`, a later assignment
+    to a variable declared `-i`, `sh -c "$V1RUS_ARG_1"`, `source` - are not recognised: keep values out
+    of them.
     Returns (command, env).
     """
     out, env, nums = [], {}, {}
     state = None                          # None | "'" | '"' | "$'"
     arith = 0                             # open parens of a $((...)) / ((...)) being scanned
+    arith_sq = 0                          # open brackets of a $[...] being scanned
     dbl_bracket = False                   # inside [[ ... ]]
-    evaluating = None                     # "let" / "eval" up to the end of that command
+    evaluating = None                     # "let" / "eval" / "declare -i" up to the end of that command
     i, n = 0, len(raw)
     while i < n:
         if state in (None, '"'):
@@ -828,12 +942,21 @@ def shell_cmd(raw, scope=None):
                 i += k
                 arith = 2
                 continue
+            if arith == 0 and arith_sq == 0 and raw.startswith("$[", i):
+                out.append("$[")
+                i += 2
+                arith_sq = 1
+                continue
             if arith and raw[i] == "(":
                 arith += 1
             elif arith and raw[i] == ")":
                 arith -= 1
-        if state is None and arith == 0:
-            word_start = i == 0 or raw[i - 1] in " \t\n;&|("
+            elif arith_sq and raw[i] == "[":
+                arith_sq += 1
+            elif arith_sq and raw[i] == "]":
+                arith_sq -= 1
+        if state is None and arith == 0 and arith_sq == 0:
+            word_start = i == 0 or raw[i - 1] in " \t\n;&|(`"
             if word_start and raw.startswith("[[", i) and raw[i + 2:i + 3] in (" ", "\t", "\n"):
                 dbl_bracket = True
             elif dbl_bracket and raw.startswith("]]", i):
@@ -844,6 +967,9 @@ def shell_cmd(raw, scope=None):
                 for w in ("let", "eval"):
                     if raw.startswith(w, i) and raw[i + len(w):i + len(w) + 1] in (" ", "\t"):
                         evaluating = w
+                m = DECLARE_INT_RX.match(raw, i)
+                if m:
+                    evaluating = m.group(1) + " -i"
         if raw.startswith("$${", i):
             out.append("${")
             i += 3
@@ -857,7 +983,9 @@ def shell_cmd(raw, scope=None):
             if state in ("'", "$'"):
                 raise SubstError("placeholder ${%s} inside single quotes would not be expanded; "
                                  "use double quotes or none" % name)
-            where = "$((...))" if arith else "[[ ... ]]" if dbl_bracket else evaluating
+            where = ("$((...))" if arith else "$[...]" if arith_sq else
+                     "[[ ... ]] (an arithmetic test or index)" if dbl_bracket and bracket_arith(raw, i, j)
+                     else evaluating)
             if where:
                 raise SubstError("placeholder ${%s} inside %s: the shell evaluates the value again as code; "
                                  "compare or compute outside the shell, or pass it to a command as an argument"
@@ -911,6 +1039,9 @@ def shell_cmd(raw, scope=None):
         i += 1
     if state is not None:
         raise SubstError("unterminated quote in shell command")
+    msg = shell_inline_problem(raw)
+    if msg:
+        raise SubstError(msg)
     return "".join(out), env
 
 
@@ -943,10 +1074,12 @@ class Locations:
 
     def ensure_instances(self):
         make_private_dir(self.instances)
-        gi = os.path.join(self.instances, ".gitignore")
-        if not os.path.exists(gi):
-            with open(gi, "w") as f:
-                f.write("*\n")
+        # .ignore/.rgignore: ripgrep (and the Grep tool built on it) skips the directory outside git too.
+        for name in (".gitignore", ".ignore", ".rgignore"):
+            path = os.path.join(self.instances, name)
+            if not os.path.exists(path):
+                with open(path, "w") as f:
+                    f.write("*\n")
 
 
 class Problems:
@@ -2928,7 +3061,7 @@ class Testbed:
     def note_env(self, name, value):
         with self._lock:
             self.env_values[name] = value
-        self.ctx.redactor.add(value, name)
+        add_secret(self.ctx.redactor, value, name)
 
     def scope(self, allowed=TEMPLATE_NS, **kw):
         return Scope(allowed, tb=self, cli_vars=self.vars, **kw)
@@ -3004,13 +3137,14 @@ class Testbed:
                 if urllib.parse.urlsplit(u).scheme not in ("http", "https") or not urllib.parse.urlsplit(u).hostname:
                     raise TestbedError(c, "start", "%s is not an http(s) URL" % v)
                 # The stored form differs from the value the redactor knows (no userinfo, no trailing
-                # slash): register it, and the parts that are secrets on their own (S-5).
+                # slash): register it, and the parts that are secrets on their own (S-5). A URL from a
+                # plain var is not a secret: it only loses its userinfo.
                 ns, name = split_name(tokenize(v)[0][1])
                 urls[s] = strip_userinfo(u).rstrip("/")
                 if ns == "env":
                     for form in (u.rstrip("/"), urls[s]):
                         self.ctx.redactor.add(form, name)
-                register_url_parts(self.ctx.redactor, u, name)
+                    register_url_parts(self.ctx.redactor, u, name)
             self.inst.data["components"][c]["urls"] = urls
 
     def component_env(self, c):
@@ -3366,17 +3500,7 @@ def load_redaction(ctx, inst):
     """Secrets of an instance into the redactor, with the forms the instance stores URLs in (S-5)."""
     values, env_values = inst.load_secrets()
     for k, v in list(values.items()) + list(env_values.items()):
-        ctx.redactor.add(v, k)
-    for k, v in env_values.items():
-        if is_http_url(v):
-            for form in (v.rstrip("/"), strip_userinfo(v).rstrip("/")):
-                ctx.redactor.add(form, k)
-            register_url_parts(ctx.redactor, v, k)
-    for k, v in ((inst.data or {}).get("vars") or {}).items():
-        register_url_parts(ctx.redactor, v, k)
-    for rec in ((inst.data or {}).get("components") or {}).values():
-        for u in ((rec or {}).get("urls") or {}).values():
-            register_url_parts(ctx.redactor, u, "url")
+        add_secret(ctx.redactor, v, k)
 
 
 def is_http_url(v):
@@ -3395,9 +3519,19 @@ def strip_userinfo(url):
     return urllib.parse.urlunsplit(u._replace(netloc=u.netloc.rsplit("@", 1)[-1]))
 
 
+def add_secret(redactor, value, name):
+    """A secret value, and when it is a URL also the forms output shows it in and its secret parts."""
+    redactor.add(value, name)
+    if is_http_url(value):
+        for form in (value.rstrip("/"), strip_userinfo(value).rstrip("/")):
+            redactor.add(form, name)
+        register_url_parts(redactor, value, name)
+
+
 def register_url_parts(redactor, url, name):
-    """The password and the query values of a URL are secrets on their own: a later rewrite of the URL
-    (normalised, stripped, cut) must not show them."""
+    """The password and the query values of a secret URL (`${env:...}`, a resolved secret) are secrets
+    on their own: a later rewrite of the URL (normalised, stripped, cut) must not show them. Not for
+    plain var URLs: their query values (`region=us-east-1`) are data, only the userinfo is stripped."""
     if not is_http_url(url):
         return
     u = urllib.parse.urlsplit(url)
@@ -5229,8 +5363,6 @@ class Runner:
         self.reset_first = False
         self.ledger = FlakyLedger(ctx.loc.runs)
         self.evidence_summary = {"total_bytes": None, "cap_bytes": None, "truncated": [], "deleted": []}
-        for k, v in cli_vars.items():
-            register_url_parts(ctx.redactor, v, k)
 
     def fragment(self, real):
         if real not in self.fragments:

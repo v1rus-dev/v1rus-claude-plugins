@@ -179,6 +179,38 @@ class SecretsGuardTest(unittest.TestCase):
                 r = secrets_bash(command)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_hooks_json_wires_the_guard_for_grep_and_glob(self):
+        hooks = json.loads((SECRETS_HOOK.parent / "hooks.json").read_text())["hooks"]["PreToolUse"]
+        matchers = [set(e.get("matcher", "").split("|")) for e in hooks
+                    if any("secrets-guard.py" in h.get("command", "") for h in e["hooks"])]
+        self.assertEqual(len(matchers), 1)
+        self.assertLessEqual({"Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob", "Bash"},
+                             matchers[0])
+
+    def test_bash_slash_glob_and_recursive_forms_are_blocked(self):
+        blocked = ["cat .claude/testbeds/.instances//chat-1a2b3c4d/secrets.json",
+                   "cat .claude/testbeds/.instances//chat-1a2b3c4d//compose.env",
+                   "cat .claude/testbeds/.inst*/chat-1a2b3c4d/secrets.json",
+                   "ls .claude/testbeds/.*",
+                   "cd .claude/testbeds && cat .i*/chat-1a2b3c4d/compose.env",
+                   "grep -r token .claude", "grep -rn token .claude/testbeds/", "egrep -R tok /p/.claude",
+                   "grep --recursive tok .claude/testbeds", "rg token .claude", "rg -uu token .claude/testbeds",
+                   "find .claude -type f -exec cat {} +", "find .claude/testbeds -name '*.json' | xargs cat",
+                   "cd /p && grep -ril token .claude"]
+        for command in blocked:
+            with self.subTest(command=command):
+                r = secrets_bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        allowed = ["ls .claude/testbeds/.instances//chat-1a2b3c4d/data/",
+                   "grep -r --exclude-dir=.instances token .claude",
+                   "rg -g '!.instances' token .claude", "grep -r token src", "grep -rn foo .claude/skills",
+                   "find .claude -name '*.md'", "rg token plugins", "grep token .claude/settings.json",
+                   "ls -a .idea", "ls .claude/testbeds/chat"]
+        for command in allowed:
+            with self.subTest(command=command):
+                r = secrets_bash(command)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

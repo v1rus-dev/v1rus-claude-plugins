@@ -2333,6 +2333,88 @@ class TestReviewUnits(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(tb.inline_script_problem(cmd))
 
+    def test_inline_code_behind_wrappers_and_option_clusters(self):  # S1, re-review
+        hits = [["env", "-u", "HOME", "sh", "-c", "echo ${x}"], ["env", "-S", "sh -c 'echo ${x}'"],
+                ["env", "--split-string=sh -c 'echo ${x}'"], ["/usr/bin/env", "-i", "sh", "-c", "echo ${x}"],
+                ["busybox", "sh", "-c", "echo ${x}"], ["timeout", "5", "sh", "-c", "echo ${x}"],
+                ["nice", "-n", "5", "sh", "-c", "echo ${x}"], ["stdbuf", "-oL", "sh", "-c", "echo ${x}"],
+                ["xargs", "-0", "sh", "-c", "echo ${x}"], "docker compose exec db sh -c 'psql -c \"select ${x}\"'",
+                ["docker", "run", "--rm", "alpine", "sh", "-c", "echo ${x}"],
+                ["kubectl", "exec", "pod", "--", "sh", "-c", "echo ${x}"],
+                ["bash", "--rcfile", "/dev/null", "-c", "echo ${x}"], ["bash", "-O", "extglob", "-c", "echo ${x}"],
+                ["bash", "-c", "--", "echo ${x}"], ["python3", "-I", "-c", "print('${x}')"],
+                ["python3", "-Ic", "print('${x}')"], ["python3", "-X", "dev", "-c", "print('${x}')"],
+                ["node", "-pe", "'${x}'"], ["node", "--eval=console.log('${x}')"], ["node", "--print", "'${x}'"],
+                ["node", "--require", "m", "-e", "console.log('${x}')"], ["node", "-r", "m", "-e", "'${x}'"],
+                ["perl", "-Mfeature=say", "-e", "say '${x}'"], ["perl", "-ne", "print '${x}'"],
+                ["perl", "-l", "-e", "print '${x}'"], ["ruby", "-rjson", "-e", "p '${x}'"],
+                ["ruby", "-r", "json", "-e", "p '${x}'"], ["sh", "-c", "exec \"$@\"", "_", "python3", "-c", "${x}"]]
+        for cmd in hits:
+            with self.subTest(cmd=cmd):
+                msg = tb.inline_script_problem(cmd) or ""
+                self.assertIn("placeholder ${x}", msg)
+                self.assertIn("sh -c 'echo \"$1\"' _ ${x}", msg)          # the hint shows the safe form
+        safe = [["sh", "-c", 'echo "$1"', "_", "${x}"], ["timeout", "5", "sh", "-c", 'echo "$1"', "_", "${x}"],
+                ["perl", "-Mfeature=say", "script.pl", "${x}"], ["perl", "-pi.bak", "file", "${x}"],
+                ["node", "-r", "${x}", "app.js"], ["node", "app.js", "-e", "${x}"], ["ruby", "-I", "lib", "app.rb", "${x}"],
+                ["env", "-S", "sh script.sh ${x}"], ["bash", "-o", "pipefail", "script.sh", "${x}"],
+                # documented as not checked: programs whose own argument is code
+                ["awk", "BEGIN{print \"${x}\"}"], ["psql", "-c", "select '${x}'"], ["jq", ".${x}"]]
+        for cmd in safe:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(tb.inline_script_problem(cmd))
+
+    def test_shell_form_checks_inline_code_per_simple_command(self):  # S1, re-review
+        for cmd in ('sh -c "echo ${x}"', 'docker compose exec db sh -c "psql -c \\"select ${x}\\""',
+                    'echo a; bash -lc "echo ${x}"', 'true && python3 -c "print(${x})" | cat',
+                    'y=$(sh -c "echo ${x}")', 'echo `sh -c "echo ${x}"`', 'echo a\ntimeout 5 sh -c "x${x}"'):
+            with self.subTest(cmd=cmd), self.assertRaises(tb.SubstError) as cm:
+                tb.shell_cmd(cmd)
+            self.assertIn("sh -c 'echo \"$1\"' _ ${x}", str(cm.exception))
+        for cmd in ("sh -c 'echo \"$1\"' _ ${x}", 'python3 -c "import sys; print(sys.argv[1])" ${x}',
+                    'echo "sh -c ${x}"', "echo ${x} | sh -c 'cat'"):
+            with self.subTest(cmd=cmd):
+                tb.shell_cmd(cmd)
+        cmd, env = tb.shell_cmd("sh -c 'echo \"$1\"' _ ${x}", tb.Scope(tb.STEP_NS, vars={"x": "$(id)"}))
+        out = subprocess.run(["/bin/sh", "-c", cmd], env=dict(env, PATH=os.environ["PATH"]), capture_output=True,
+                             text=True, check=True).stdout
+        self.assertEqual(out, "$(id)\n")                                    # the safe form keeps the value data
+
+    def test_more_shell_arithmetic_forms(self):  # S7, re-review
+        for cmd in ("echo $[ ${x} + 1 ]", 'echo "$[${x}]"', "echo `let n=${x}`", "declare -i n=${x}",
+                    "typeset -i n=${x}", "f() { local -ri n=${x}; }", "declare -r -i n=${x}",
+                    "[[ ${x} -eq 1 ]]", '[[ "${x}" -gt 1 ]]', "[[ 1 -le ${x} ]]", "[[ -v arr[${x}] ]]"):
+            with self.subTest(cmd=cmd), self.assertRaises(tb.SubstError):
+                tb.shell_cmd(cmd)
+        for cmd in ('[[ -n "${x}" ]]', '[[ "${x}" == ok ]] && echo y', "[[ ${x} = a* ]]", "[[ -z ${x} ]]",
+                    "declare -r n=${x}", "echo $[1] ${x}", 'echo "declare -i ${x}"'):
+            with self.subTest(cmd=cmd):
+                tb.shell_cmd(cmd)
+
+    def test_only_secret_urls_register_query_values(self):  # S4, re-review
+        r = tb.Redactor()
+        inst = types.SimpleNamespace(
+            load_secrets=lambda: ({}, {"DB_URL": "https://u:pw-Secret-1@db/?token=tok-Secret-2"}),
+            data={"vars": {"api": "https://u2:pw-var-3@api/?region=us-east-1"},
+                  "components": {"b": {"urls": {"api": "https://api/?region=us-east-1"}}}})
+        tb.load_redaction(types.SimpleNamespace(redactor=r), inst)
+        self.assertEqual(r.redact("pw-Secret-1 tok-Secret-2 region=us-east-1"),
+                         "[REDACTED:DB_URL] [REDACTED:DB_URL] region=us-east-1")
+        r2 = tb.Redactor()
+        s = tb.Scope(frozenset({"env", "var"}), cli_vars={"api": "https://h/?region=eu-west-2"}, redactor=r2,
+                     environ={"HOOK": "https://h/?sig=sig-Secret-4"})
+        s.get("var:api")
+        s.get("env:HOOK")
+        self.assertEqual(r2.redact("eu-west-2 sig-Secret-4"), "eu-west-2 [REDACTED:HOOK]")
+
+    def test_instances_dir_is_ignored_by_ripgrep_too(self):  # S guard, re-review
+        loc = tb.Locations(self.tmp)
+        loc.ensure_instances()
+        for name in (".gitignore", ".ignore", ".rgignore"):
+            with open(os.path.join(loc.instances, name)) as f:
+                self.assertEqual(f.read(), "*\n", name)
+        self.assertEqual(tb.list_instances(loc), [])
+
     def test_flaky_ledger_is_capped(self):  # P8
         ledger = tb.FlakyLedger(self.tmp)
         self.assertEqual(tb.FlakyLedger.KEEP, 500)
