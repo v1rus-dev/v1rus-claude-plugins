@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "capability",
+  "title": "Conditions and GUI steps without a capable driver are unverified",
+  "covers": ["AC-8"],
+  "tags": ["demo-neg"],
+  "testbed": "chat",
+  "steps": [
+    {"network": {"offline": true}, "actor": "alice"},
+    {"clock": {"advance": "1h"}},
+    {"actor": "alice", "surface": "web", "do": "tap", "target": {"id": "send"}},
+    {"actor": "bob", "surface": "web", "wait": {"visible": {"text": "hello"}}, "timeout": "2s"}
+  ]
+}

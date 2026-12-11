@@ -108,5 +108,37 @@ class GitGuardTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+SECRETS_HOOK = HOOK.parent / "secrets-guard.py"
+
+
+class SecretsGuardTest(unittest.TestCase):
+    """The testbed instance state (resolved secrets, --var values, raw logs) is closed to file tools."""
+
+    def hook(self, tool, path):
+        event = {"tool_name": tool, "tool_input": {"file_path": path}}
+        return subprocess.run([sys.executable, str(SECRETS_HOOK)], input=json.dumps(event), capture_output=True,
+                              text=True, timeout=30)
+
+    def test_testbed_instance_files_are_blocked(self):
+        inst = "/p/.claude/testbeds/.instances/chat-1a2b3c4d/"
+        for tool in ("Read", "Edit", "Write"):
+            for rel in ("secrets.json", "instance.json", "logs/backend.log", "logs"):
+                with self.subTest(tool=tool, path=rel):
+                    r = self.hook(tool, inst + rel)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("BLOCKED", r.stderr)
+        r = self.hook("Read", "C:\\p\\.claude\\testbeds\\.instances\\chat-1a2b3c4d\\secrets.json")
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_testbed_outputs_and_templates_stay_open(self):
+        for path in ("/p/.claude/testbeds/runs/20261211-120000-abcdef/result.json",
+                     "/p/.claude/testbeds/runs/20261211-120000-abcdef/report.md",
+                     "/p/.claude/testbeds/chat/testbed.json",
+                     "/p/.claude/testbeds/.instances/chat-1a2b3c4d/data/backend/chat.db"):
+            with self.subTest(path=path):
+                r = self.hook("Read", path)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

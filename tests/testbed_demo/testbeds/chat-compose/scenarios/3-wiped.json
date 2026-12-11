@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "wiped",
+  "title": "After a reset the data volume is fresh and the role seed ran again",
+  "covers": ["AC-11"],
+  "tags": ["compose"],
+  "testbed": "chat-compose",
+  "steps": [
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/login", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 200}, "capture": {"token": {"from": "json:token", "secret": true}}},
+    {"actor": "alice", "surface": "api", "request": {"method": "GET", "path": "/messages", "headers": {"Authorization": "Bearer ${token}"}}, "expect": {"status": 200, "json": [{"path": "messages", "equals": []}]}}
+  ]
+}

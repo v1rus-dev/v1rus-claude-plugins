@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "smoke",
+  "title": "alice logs in and sends a message through the compose-run service",
+  "covers": ["AC-3"],
+  "tags": ["compose"],
+  "testbed": "chat-compose",
+  "steps": [
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/login", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 200}, "capture": {"token": {"from": "json:token", "secret": true}}},
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/messages", "headers": {"Authorization": "Bearer ${token}"}, "json": {"text": "hello from compose"}}, "expect": {"status": 201}},
+    {"actor": "alice", "surface": "api", "request": {"method": "GET", "path": "/messages", "headers": {"Authorization": "Bearer ${token}"}}, "expect": {"status": 200, "json": [{"path": "messages.0.text", "equals": "hello from compose"}]}},
+    {"component": "backend", "surface": "logs", "wait": {"regex": "POST /messages", "timeout": "10s"}}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "kill-restart",
+  "title": "The container survives a kill and a restart with its data",
+  "covers": ["AC-8"],
+  "tags": ["compose"],
+  "testbed": "chat-compose",
+  "steps": [
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/login", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 200}, "capture": {"token": {"from": "json:token", "secret": true}}},
+    {"kill": "backend", "grace": "2s"},
+    {"restart": "backend"},
+    {"actor": "alice", "surface": "api", "request": {"method": "GET", "path": "/me", "headers": {"Authorization": "Bearer ${token}"}}, "expect": {"status": 200, "json": [{"path": "name", "equals": "alice"}]}}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "chat-never-ready",
+  "notes": "The chat service with a readiness check that never passes (404 on /never), short timeout.",
+  "components": {
+    "backend": {
+      "type": "service",
+      "source": {"process": {
+        "cmd": ["python3", "chat.py", "--port", "${port:backend.api}", "--db", "${dir:backend}/chat.db"],
+        "cwd": "../../../service"
+      }},
+      "surfaces": {"api": {"type": "http"}},
+      "ready": {"http": "/never", "timeout": "1s"}
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "invariant-log",
+  "title": "A FATAL log line is a suspect, not a failure",
+  "covers": ["AC-17"],
+  "tags": ["demo-neg"],
+  "testbed": "chat",
+  "steps": [
+    {"component": "backend", "surface": "api", "request": {"method": "GET", "path": "/warn"}, "expect": {"status": 200}}
+  ]
+}

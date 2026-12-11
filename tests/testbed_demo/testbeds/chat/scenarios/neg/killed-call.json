@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "killed-call",
+  "title": "A step on a component this scenario killed fails",
+  "covers": ["AC-8"],
+  "tags": ["demo-neg"],
+  "testbed": "chat",
+  "steps": [
+    {"kill": "backend", "grace": "200ms"},
+    {"component": "backend", "surface": "api", "request": {"method": "GET", "path": "/health"}, "expect": {"status": 200}}
+  ]
+}

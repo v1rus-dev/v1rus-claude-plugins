@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "parallel-send",
+  "title": "Alice and Bob send at the same time; both messages are stored",
+  "covers": ["AC-6"],
+  "tags": ["demo-pass"],
+  "testbed": "chat",
+  "setup": [
+    {"include": "common/login.json", "as": "alice"},
+    {"include": "common/login.json", "as": "bob"}
+  ],
+  "steps": [
+    {"parallel": {
+      "alice": [
+        {"surface": "api", "request": {"method": "POST", "path": "/messages", "headers": {"Authorization": "Bearer ${actor.token}"}, "json": {"text": "from alice"}}, "expect": {"status": 201}, "capture": {"alice_id": "json:id"}}
+      ],
+      "bob": [
+        {"surface": "api", "request": {"method": "POST", "path": "/messages", "headers": {"Authorization": "Bearer ${actor.token}"}, "json": {"text": "from bob"}}, "expect": {"status": 201}, "capture": {"bob_id": "json:id"}}
+      ]
+    }},
+    {"component": "backend", "surface": "db", "expect": {"query": "select count(*) from messages", "equals": 2}},
+    {"component": "backend", "surface": "db", "expect": {"query": "select count(*) from messages where id in (:a, :b)", "params": {"a": "${alice_id}", "b": "${bob_id}"}, "equals": 2}}
+  ]
+}

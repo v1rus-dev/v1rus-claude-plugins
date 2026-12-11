@@ -29,6 +29,9 @@ BLOCKED_PATHS = [
     r"local\.properties$",
     r"(^|[/\\])fastlane[/\\].*[Mm]atch",
     r"google-services\.json$|GoogleService-Info\.plist$",
+    # v1rus-testbed instance state: resolved secrets, --var values, raw (unredacted) component logs.
+    # Agents read instances through `v1rus-testbed status`.
+    r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances[/\\][^/\\]+[/\\](secrets\.json$|instance\.json$|logs([/\\]|$))",
 ]
 
 BLOCKED_BASH = [

@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "name": "chat-compose",
+  "notes": "The demo chat service under docker compose (opt-in: V1RUS_TESTBED_DOCKER_TESTS=1). One compose project per instance; the host port is allocated by the runner and passed as CHAT_PORT.",
+  "components": {
+    "backend": {
+      "type": "service",
+      "source": {"compose": {
+        "file": "../../../compose/compose.yml",
+        "services": ["chat"],
+        "env": {"CHAT_PORT": "${port:backend.api}"}
+      }},
+      "env": {"CHAT_SECRET": {"secret": "CHAT_SECRET"}},
+      "surfaces": {
+        "api": {"type": "http"},
+        "logs": {"type": "logs"}
+      },
+      "ready": {"compose": true, "http": "/health", "timeout": "90s"},
+      "reset": "restart",
+      "invariants": {"settle": "200ms"}
+    }
+  },
+  "roles": {
+    "alice": {
+      "component": "backend",
+      "vars": {"name": "alice", "password": "alice-pass-1"},
+      "seed": [
+        {"surface": "api", "request": {"method": "POST", "path": "/users", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 201}}
+      ]
+    }
+  }
+}

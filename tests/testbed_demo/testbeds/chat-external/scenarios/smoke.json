@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "external-smoke",
+  "title": "The external service answers; killing it is not possible",
+  "covers": ["AC-3", "AC-8"],
+  "tags": ["demo-pass"],
+  "testbed": "chat-external",
+  "steps": [
+    {"component": "chat", "surface": "api", "request": {"method": "GET", "path": "/health"}, "expect": {"status": 200}},
+    {"kill": "chat"}
+  ]
+}

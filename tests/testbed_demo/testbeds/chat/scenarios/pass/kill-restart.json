@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "kill-restart",
+  "title": "The backend survives a kill and a restart with its data",
+  "covers": ["AC-8"],
+  "tags": ["demo-pass"],
+  "testbed": "chat",
+  "setup": [{"include": "common/login.json", "as": "alice"}],
+  "steps": [
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/messages", "headers": {"Authorization": "Bearer ${actor.token}"}, "json": {"text": "before the kill"}}, "expect": {"status": 201}},
+    {"kill": "backend", "grace": "200ms"},
+    {"restart": "backend"},
+    {"component": "backend", "surface": "api", "request": {"method": "GET", "path": "/health"}, "expect": {"status": 200}},
+    {"component": "backend", "surface": "db", "expect": {"query": "select count(*) from messages", "equals": 1}}
+  ]
+}

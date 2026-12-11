@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "name": "chat-external",
+  "notes": "An already running chat service; its URL comes from CHAT_URL. No lifecycle: kill is unverified.",
+  "components": {
+    "chat": {
+      "type": "service",
+      "source": {"external": {"urls": {"api": "${env:CHAT_URL}"}}},
+      "surfaces": {"api": {"type": "http"}},
+      "ready": {"http": "/health", "timeout": "5s"}
+    }
+  }
+}

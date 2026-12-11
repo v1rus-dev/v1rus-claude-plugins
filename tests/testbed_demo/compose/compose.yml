@@ -1,0 +1,25 @@
+# Demo chat service under docker compose (opt-in tests: V1RUS_TESTBED_DOCKER_TESTS=1).
+# The runner passes CHAT_PORT and CHAT_SECRET through its generated --env-file; the port is
+# published on 127.0.0.1 only. Inside the container the service listens on 0.0.0.0:8000.
+services:
+  chat:
+    image: python:3-alpine
+    working_dir: /app
+    command: ["python3", "chat.py", "--host", "0.0.0.0", "--port", "8000", "--db", "/data/chat.db"]
+    environment:
+      CHAT_SECRET: ${CHAT_SECRET:-}
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ../service:/app:ro
+      - data:/data
+    ports:
+      - "127.0.0.1:${CHAT_PORT:?CHAT_PORT is set by the testbed runner}:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    stop_grace_period: 2s
+
+volumes:
+  data: {}

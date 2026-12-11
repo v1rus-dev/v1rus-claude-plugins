@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "include-two-roles",
+  "title": "The same login fragment for two roles keeps their tokens apart",
+  "covers": ["AC-6"],
+  "tags": ["demo-pass"],
+  "testbed": "chat",
+  "steps": [
+    {"include": "common/login.json", "as": "alice"},
+    {"include": "common/login.json", "as": "bob"},
+    {"actor": "alice", "surface": "api", "request": {"method": "GET", "path": "/me", "headers": {"Authorization": "Bearer ${actor.token}"}}, "expect": {"status": 200, "json": [{"path": "name", "equals": "${actor.name}"}]}},
+    {"component": "backend", "surface": "api", "request": {"method": "GET", "path": "/me", "headers": {"Authorization": "Bearer ${role.bob.token}"}}, "expect": {"status": 200, "json": [{"path": "name", "equals": "bob"}]}}
+  ]
+}

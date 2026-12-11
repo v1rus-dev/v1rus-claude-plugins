@@ -4,7 +4,7 @@
 - Mode: manual
 - Tier: T2 — new CLI contract and a large new script across runner, demo and tests; no risk flag beyond the public CLI
 - Branch: feature/testbed-core-runner (from design/system-testing)
-- Current phase: development (artifacts written, awaiting gate)
+- Current phase: quality
 - Complexity: 9 (critical band)
 
 ## Environment (Phase 0 probe)
@@ -29,9 +29,9 @@
 - [x] plan              (architecture-plan.md + test-plan.md)
 - [x] design            skipped — no UI, no Figma
 - [x] confirmation-gate
-- [ ] development
-- [ ] tests-written     ("skipped — complexity N" when ≤6)
-- [ ] verified          (tests green at ≥7, build-only at ≤6)
+- [x] development     (P1–P7, implementer in 3 chunks)
+- [x] tests-written     (115 tests; late-signal bug found and fixed: Interrupts.ignore_after_interrupt)
+- [x] verified          (291 tests OK, docker 115 OK, check-plugins 0 errors, validate strict, py3.9 ast)
 - [ ] quality           (finalize PASS; T1: one review round)
 - [ ] report
 

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "id": "login",
+  "notes": "Logs the `as` role in; the token lands in that role's variables (${actor.token}).",
+  "steps": [
+    {"surface": "api", "request": {"method": "POST", "path": "/login", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 200, "json": [{"path": "token", "exists": true}]}, "capture": {"token": {"from": "json:token", "secret": true}}}
+  ]
+}

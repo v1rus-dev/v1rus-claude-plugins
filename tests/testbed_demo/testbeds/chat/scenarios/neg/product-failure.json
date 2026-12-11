@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "product-failure",
+  "title": "A deleted message is gone (fails: the demo service never deletes)",
+  "covers": ["AC-9"],
+  "tags": ["demo-neg"],
+  "testbed": "chat",
+  "setup": [{"include": "common/login.json", "as": "alice"}],
+  "steps": [
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/messages", "headers": {"Authorization": "Bearer ${actor.token}"}, "json": {"text": "delete me"}}, "expect": {"status": 201}, "capture": {"msg_id": "json:id"}},
+    {"actor": "alice", "surface": "api", "request": {"method": "DELETE", "path": "/messages/${msg_id}", "headers": {"Authorization": "Bearer ${actor.token}"}}, "expect": {"status": 204}},
+    {"component": "backend", "surface": "db", "expect": {"query": "select count(*) from messages where id = :id", "params": {"id": "${msg_id}"}, "equals": 0}}
+  ]
+}

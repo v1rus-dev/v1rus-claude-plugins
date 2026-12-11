@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "two-actors",
+  "title": "Alice sends a message, Bob sees it",
+  "covers": ["AC-6"],
+  "tags": ["demo-pass", "smoke"],
+  "testbed": "chat",
+  "vars": {"text": "hello ${run.id}"},
+  "setup": [
+    {"include": "common/login.json", "as": "alice"},
+    {"include": "common/login.json", "as": "bob"}
+  ],
+  "steps": [
+    {"actor": "alice", "surface": "api", "request": {"method": "POST", "path": "/messages", "headers": {"Authorization": "Bearer ${actor.token}"}, "json": {"text": "${text}"}}, "expect": {"status": 201}, "capture": {"msg_id": "json:id"}},
+    {"actor": "bob", "surface": "api", "request": {"method": "GET", "path": "/messages", "headers": {"Authorization": "Bearer ${actor.token}"}}, "expect": {"status": 200, "json": [{"path": "messages.0.text", "equals": "${text}"}]}, "wait": "2s"},
+    {"component": "backend", "surface": "db", "expect": {"query": "select count(*) from messages where text = :text", "params": {"text": "${text}"}, "equals": 1}},
+    {"checkpoint": "bob-received"}
+  ]
+}

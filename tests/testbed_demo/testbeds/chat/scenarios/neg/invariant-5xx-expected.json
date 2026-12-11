@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "invariant-5xx-expected",
+  "title": "An expected 500 passes",
+  "covers": ["AC-17"],
+  "tags": ["demo-neg"],
+  "testbed": "chat",
+  "steps": [
+    {"component": "backend", "surface": "api", "request": {"method": "GET", "path": "/boom"}, "expect": {"status": 500}}
+  ]
+}

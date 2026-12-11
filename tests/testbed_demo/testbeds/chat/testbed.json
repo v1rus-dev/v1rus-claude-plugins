@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "name": "chat",
+  "notes": "Demo chat service as a process component with two roles. Used by tests/test_testbed.py from a temporary copy; the service lives in <project>/service.",
+  "components": {
+    "backend": {
+      "type": "service",
+      "source": {"process": {
+        "cmd": ["python3", "chat.py", "--port", "${port:backend.api}", "--db", "${dir:backend}/chat.db",
+                "--refuse-restart-flag", "../scratch/refuse-restart"],
+        "cwd": "../../../service"
+      }},
+      "env": {"CHAT_SECRET": {"secret": "CHAT_SECRET"}},
+      "surfaces": {
+        "api": {"type": "http"},
+        "logs": {"type": "logs"},
+        "db": {"type": "sql", "path": "${dir:backend}/chat.db"},
+        "fs": {"type": "files"},
+        "scratch": {"type": "files", "root": "scratch"},
+        "sh": {"type": "cli", "cwd": "scratch"},
+        "web": {"type": "web-gui", "notes": "No GUI in slice 1: steps on it are unverified (capability missing)."}
+      },
+      "ready": {"http": "/health", "timeout": "5s"},
+      "reset": "restart",
+      "invariants": {"settle": "20ms"}
+    }
+  },
+  "roles": {
+    "alice": {
+      "component": "backend",
+      "vars": {"name": "alice", "password": "alice-pass-1"},
+      "seed": [
+        {"surface": "api", "request": {"method": "POST", "path": "/users", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 201}}
+      ]
+    },
+    "bob": {
+      "component": "backend",
+      "vars": {"name": "bob", "password": "bob-pass-1"},
+      "seed": [
+        {"surface": "api", "request": {"method": "POST", "path": "/users", "json": {"name": "${actor.name}", "password": "${actor.password}"}}, "expect": {"status": 201}}
+      ]
+    }
+  }
+}
