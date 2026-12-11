@@ -341,8 +341,9 @@ sessions, not here.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
    `budget` keys only to override the defaults (3 sessions per step without progress, sessions per
-   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps, the
-   milestone count doubles or a milestone needs more than 3 replans; no wall-clock limit). Anything the
+   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps (sub-steps
+   of a split and work the developer added do not count), the milestone count doubles or a milestone
+   needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the
    steps need from the environment is in `env.sh` (the runner loads it for every session and check); an
    access gap the interview left open is not something a mission can resolve.
 

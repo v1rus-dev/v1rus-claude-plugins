@@ -1,6 +1,6 @@
 ---
-description: Control a mission (a planned task run one step per fresh session in the background) — status, watch, resume after a blocker or a pause, or stop
-argument-hint: [status | watch <slug> [--problems-only] | resume <slug> | stop <slug>]
+description: Control a mission (a planned task run one step per fresh session in the background) — status, watch, resume after a blocker or a pause, add work the developer asks for, or stop
+argument-hint: [status | watch <slug> [--problems-only] | resume <slug> | add <slug> <work> | stop <slug>]
 ---
 
 Missions are started by `/feature` for long, multi-step work (tier T3). They run in the background
@@ -25,11 +25,12 @@ start and end, a retry or block without a commit, a rejected plan.
   watching it; the runner itself continues the session that was cut off. **Paused** (nothing is broken;
   the mission waits for a look): say what tripped it and what resuming means, then run it on the
   developer's go:
-  - `growth` / `milestones` — the plan grew past twice its planned size: show the steps it added
+  - `growth` / `milestones` — the plan grew past twice its planned size on its own (sub-steps of a
+    split and work the developer added are not counted): show the steps it added
     (`git log -p` of `mission.json` since the pause's milestone started, the `PLAN:` entries in
     `decisions.md`); resuming accepts the plan as it is now;
-  - `replans` — a milestone needed more than three plan revisions: show `failed.md` and the open found
-    work; resuming allows three more;
+  - `replans` — a milestone needed more than three plan revisions in a row without a step done (the
+    plan does not converge): show `failed.md` and the open found work; resuming allows three more;
   - `cost` — the cost cap is reached: resuming needs a higher `budget.cost_usd` in `mission.json`
     (the developer names it; commit `[<slug>] mission: raise cost cap`);
   - `between` — a milestone is done and the mission waits before the next one, as asked in the
@@ -45,6 +46,15 @@ start and end, a retry or block without a commit, a rejected plan.
   A blocked or rejected planning session needs no edit: the runner already put the plan back where it
   started (its work is kept under `refs/v1rus-mission/<slug>/…` and in `git stash list`, as
   `blocker.md` says) and runs it again on resume. Failed-attempt counters start afresh after a block.
+- **`add <slug> <what the developer wants>`** — new work the developer asks for during a mission.
+  The tree must be quiet: if the runner is alive, `RUNNER stop <slug> --after-session` and wait until
+  `RUNNER status` shows it stopped (the session in flight finishes its step). Append a found entry to
+  `mission.json`: next free `F<n>` id, `"by": "developer"`, `milestone` (the active one), `"now": true`
+  when the rest of the milestone depends on it, `text` (what, why, acceptance, pointers to any audit or
+  notes file in the task folder), `"status": "open"`. Record `DECISION: developer added F<n> — <what>`
+  in `decisions.md`, run `RUNNER validate <slug>`, commit `[<slug>] mission: add F<n>`, then
+  `RUNNER run <slug> --detach` and start watching it. A planning session turns the entry into steps;
+  those steps do not count as plan growth.
 - **`stop <slug>`** — `RUNNER stop <slug>` interrupts the running session cleanly and the runner
   exits; nothing of the mission keeps running. Uncommitted work of the step stays in the working tree
   and a later `resume` continues that same session. Add `--after-session` to let it finish its step

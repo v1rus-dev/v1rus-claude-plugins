@@ -183,8 +183,11 @@ preflight changes, or if a step outside `<M>` changes.
    `"$V1RUS_MISSION_BIN" mark <slug> "$V1RUS_MISSION_STEP" done`.
 
 The runner pauses the mission for a person when a milestone grows past twice its planned steps, the
-milestone count doubles, or a milestone needs more than three replans. That is not a failure: plan
-what the work needs, not what fits the limit.
+milestone count doubles, or a milestone needs more than three replans in a row without a step done.
+Sub-steps of a split count as their parent, and steps whose `from` names a found entry with
+`"by": "developer"` (work the developer added) are not growth. That is not a failure: plan what the
+work needs, not what fits the limit. A developer entry is the developer's request: plan it unless it
+says otherwise; never mark it `followup` on your own.
 
 ## Close session (`close:<M>`)
 
