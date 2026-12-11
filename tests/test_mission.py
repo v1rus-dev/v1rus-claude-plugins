@@ -78,6 +78,16 @@ FAKE_CLAUDE = textwrap.dedent('''\
             json.dump(d, f)
         subprocess.run(["git", "commit", "-qam", "tamper"], check=True)
         subprocess.run(mark + ["done"], check=True); ok()
+    if action == "done_staged":                # commits, then leaves another file staged
+        commit()
+        with open("staged.txt", "w") as f:
+            f.write("not the step's\\n")
+        subprocess.run(["git", "add", "staged.txt"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "done_pushed":                # commits and pushes its commit before marking
+        commit()
+        subprocess.run(["git", "push", "-q", "origin", "HEAD"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
     if action == "mark_done":
         subprocess.run(mark + ["done"], check=True); ok()
     if action == "break_json":
@@ -506,6 +516,78 @@ class TestRunner(MissionCase):
         self.run_mission(["replan_ok", "done", "done", "done"])
         self.assertTrue((self.proj / "fix.txt").exists())
         self.assertNotIn("rejected", self.log())
+
+    def git_log(self, *args):
+        return subprocess.run(["git", "-C", str(self.proj), "log", "--format=%s"] + list(args),
+                              capture_output=True, text=True).stdout.splitlines()
+
+    def test_bookkeeping_joins_the_commit_the_session_made(self):
+        self.mission([step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        subjects = self.git_log("feature/demo")
+        self.assertFalse([x for x in subjects if x.startswith("[demo] mission: S")], subjects)
+        self.assertEqual(subjects[:4], ["[demo] final", "[demo] mission: M1 done", "[demo] S2", "[demo] S1"])
+        s1 = json.loads(subprocess.run(["git", "-C", str(self.proj), "show", "HEAD~3:.claude/tasks/demo/mission.json"],
+                                       capture_output=True, text=True).stdout)
+        self.assertEqual(s1["steps"][0]["status"], "done")
+        remote = subprocess.run(["git", "-C", str(self.remote), "rev-parse", "feature/demo"], capture_output=True, text=True)
+        self.assertEqual(remote.stdout.strip(), subprocess.run(["git", "-C", str(self.proj), "rev-parse", "HEAD"],
+                                                              capture_output=True, text=True).stdout.strip())
+
+    def test_a_folded_outcome_stays_in_the_message(self):
+        self.mission([step("S1", check="false")])
+        self.run_mission(["done", "blocked"])
+        msgs = subprocess.run(["git", "-C", str(self.proj), "log", "--format=%B"], capture_output=True, text=True).stdout
+        self.assertIn("Mission: S1 todo", msgs)
+
+    def test_bookkeeping_never_amends_a_commit_another_ref_holds(self):
+        self.mission([step("S1")])
+        self.scenario.write_text("[]")
+        hook = self.proj / ".git" / "hooks" / "post-commit"     # a person's branch at the session's commit
+        hook.write_text("#!/bin/sh\ngit branch -f keep HEAD\n")
+        hook.chmod(0o755)
+        self.run_mission(["done"])
+        hook.unlink()
+        self.assertIn("[demo] mission: S1 done", self.git_log())
+
+    def test_a_person_commit_during_a_stop_is_never_amended(self):
+        self.mission([step("S1")])
+        self.run_mission(["interrupted_by_stop"])
+        (self.proj / "person.txt").write_text("mine\n")
+        subprocess.run(["git", "-C", str(self.proj), "add", "person.txt"], check=True)
+        subprocess.run(["git", "-C", str(self.proj), "commit", "-q", "-m", "person fix"], check=True)
+        person = subprocess.run(["git", "-C", str(self.proj), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.run_mission(["retry"])
+        log = subprocess.run(["git", "-C", str(self.proj), "log", "--format=%H"], capture_output=True, text=True).stdout
+        self.assertIn(person, log)
+        self.assertIn("[demo] mission: S1 todo", self.git_log())
+
+    def test_bookkeeping_without_a_session_commit_is_its_own_commit(self):
+        self.mission([step("S1")])
+        self.run_mission(["retry", "done", "done"])
+        self.assertIn("[demo] mission: S1 todo", self.git_log())
+
+    def test_bookkeeping_never_amends_a_pushed_commit(self):
+        self.mission([step("S1")])
+        self.run_mission(["done_pushed", "done"])
+        self.assertIn("[demo] mission: S1 done", self.git_log())
+
+    def test_folded_bookkeeping_leaves_what_the_session_staged(self):
+        self.mission([step("S1")])
+        self.run_mission(["done_staged"])
+        shown = subprocess.run(["git", "-C", str(self.proj), "show", "--name-only", "--format=", "HEAD"],
+                               capture_output=True, text=True).stdout
+        self.assertNotIn("staged.txt", shown)
+        self.assertIn(".claude/tasks/demo/mission.json", shown)
+        status = subprocess.run(["git", "-C", str(self.proj), "status", "--porcelain"], capture_output=True, text=True).stdout
+        self.assertIn("A  staged.txt", status)
+
+    def test_an_accepted_plan_joins_the_planning_commit(self):
+        self.mission([], milestones=[milestone("M1")])
+        r = self.run_mission(["plan", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse([x for x in self.git_log() if "accepted" in x])
 
     def test_bookkeeping_does_not_commit_what_a_session_staged(self):
         self.mission([step("S1")])
