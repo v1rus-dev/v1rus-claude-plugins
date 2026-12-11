@@ -150,7 +150,8 @@ Model check (it must cover these without stretching):
   coordinated by v1rus) or the check is reported as unverified with the reason. Never a silent skip.
 - Scenarios and evidence use a neutral format, so switching drivers does not mean rewriting
   regression (scenario format: section 9).
-- Driver choice ladder: named in the project's `CLAUDE.md` → found on the machine → baseline driver.
+- Driver choice ladder: named by the project → found on the machine → baseline driver (discovery
+  protocol: section 13).
   The choice and any lost capabilities go into the report.
 - No concrete tool is named in v1rus; a project names its drivers in its own `CLAUDE.md`.
 
@@ -595,10 +596,66 @@ tags, run modes or step types. Only two need new mechanics (marked).
 | Long soak runs | not a manual tester's job; cost |
 | API contract tests | already the developer's L2 level in the stack layers |
 
-## 13. Open questions
+## 13. Driver discovery (decided)
+
+v1rus never knows a concrete tool. The dependency is inverted: v1rus publishes a neutral **testbed
+driver protocol**, and a tool becomes a driver by describing itself in that protocol. A new tool on
+the machine is picked up without any change to v1rus.
+
+### Two kinds of drivers
+
+1. **Native driver**: an executable that speaks the protocol. Best option for tools whose authors want
+   to support testbeds.
+2. **Mapped MCP driver**: a descriptor file that maps protocol capabilities to the tools of an existing
+   MCP server. The tool itself does not change; only the mapping is written. More fragile (tool names
+   and arguments may change), so the runner checks the mapping against the server's tool list before
+   use.
+
+The runner is a script without an LLM, so a driver used in deterministic runs must be reachable
+without the agent: a CLI for native drivers, or a stdio MCP server that the runner talks to with a
+small stdlib JSON-RPC client for mapped ones.
+
+### Protocol (draft)
+
+Native drivers are executables named `testbed-driver-<name>` (the pattern of `git-*` and `kubectl-*`
+plugins), JSON in and out:
+
+| Command | Returns |
+|---|---|
+| `describe` | protocol version, name, version, surfaces served (`mobile-gui`, `web-gui`, …), platforms, capabilities, limits (e.g. max parallel instances), optional MCP server the agent may use to look around |
+| `check` | readiness of the machine: what is missing and how to install it |
+| `start --instance <id> --spec <json>` | started device or session per role, with handles |
+| `act` / `observe` / `wait` | the step result with evidence paths |
+| `reset`, `stop` | instance state |
+| `cleanup --label <task-id>` | removes everything left with that label |
+
+Capability names come from section 4 (act, observe, wait, conditions and faults…), refined per
+surface type.
+
+### Discovery order
+
+1. **Project choice**: `.claude/testbeds/drivers.json` (preferred driver per surface, optional
+   settings). The project may also say it in its `CLAUDE.md`; the JSON is what the runner reads.
+2. **Registered descriptors**: `~/.config/testbed-drivers/*.json` (user level; a tool's installer can
+   drop one there, or `v1rus-testbed driver add <file>`) and `.claude/testbeds/drivers/*.json`
+   (project level). A descriptor names the executable or the MCP server and, for mapped drivers, the
+   mapping.
+3. **PATH scan** for `testbed-driver-*` executables.
+4. **Baseline driver** for the surface (always present).
+
+For every candidate the runner calls `describe` and `check`, keeps those that serve the surface and
+pass `check`, and picks the one that covers the most capabilities the run's scenarios need; the
+project choice wins when it passes `check`. The choice, the rejected candidates with reasons, and the
+capabilities left uncovered go into the run manifest. `v1rus-testbed drivers` prints the same table
+for a human.
+
+The agent learns about a driver's own MCP server (for looking around) from `describe`, not from v1rus
+rules.
+
+## 14. Open questions
 
 1. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
    one-time confirmation works.
 2. Which surface and stack to prototype first.
-3. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
-   driver is a work project).
+3. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
+   repository when a driver is a work project).
