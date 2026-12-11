@@ -737,7 +737,24 @@ Python 3.9 compatible.
 - **No MCP server added by v1rus** (CLI first, section 5), so no tool list grows in every session. A
   driver's own MCP server is the user's configuration, not the testbed's.
 
-## 17. Open questions
+## 17. Autonomy (decided)
+
+The testbed works on its own like a mission: it never stops at the first error and never waits for a
+person mid-run. Every level degrades instead of stopping and puts what it could not do in the report.
+
+| Level | On a problem |
+|---|---|
+| Runner, scenario | a failed or errored scenario ends only itself; the instance is reset (dead components restarted) and the next scenario runs; only an unrecoverable testbed ends the run, with a report of everything that did run |
+| Runner, step | missing capability or judgement → `unverified`, the scenario goes on |
+| `testbed-builder` | a testbed that does not come up is repaired from the error (component and stage) and retried, a bounded number of times; still broken → that part is reported as untestable, the rest is tested |
+| `tester` | a bug does not stop exploration: it is recorded and testing goes on; an area it cannot reach is parked and reported, like a blocked mission step, while the other areas continue |
+| Long QA pass | runs in the background on the mission runner (fresh session per area, usage-limit and network waits, resume), so it survives limits and outages |
+
+What still needs a person is only what is collected up front: system-level installs (provisioning
+ladder step 4) and secrets the agent may not acquire. Neither stops a run in the middle: the affected
+parts are worked around (fakes, mocks) or reported as unverified.
+
+## 18. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
