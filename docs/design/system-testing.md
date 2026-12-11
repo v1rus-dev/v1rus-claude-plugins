@@ -39,14 +39,14 @@ Gaps found:
 |---|---|---|---|
 | Developer | writes code and its unit/integration tests (L0–L2) | white box | `implementer`, `test-writer`, `verifier`, `reviewer` |
 | Automation engineer | deterministic scenarios on an assembled system, regression | black box, scripted | the `v1rus-testbed` runner, called by `verifier` (new) |
-| Manual tester | test design, exploration, judging right vs wrong, triage, bug reports | black box, thinking | `tester` agent (new) |
+| Manual tester | test strategy by risk, test design, exploration, judging right vs wrong, triage, bug reports | by risk and test type; uses black-, grey- and white-box techniques, expected values only from the oracle | `tester` agent (new) |
 
 The new roles **add a level, they replace nothing**. `test-writer` keeps writing L2 tests from the
 test plan, `implementer` keeps writing code, `verifier` keeps running the build and tests, `reviewer`
 keeps reviewing the diff. The testbed adds a check of the assembled system from the outside, which no
 existing role does.
 
-The testbed is the shared ground for the two black-box roles. They form a loop: the tester finds an
+The testbed is the shared ground for the two roles that test the assembled system from outside. They form a loop: the tester finds an
 issue → the finding is recorded as a deterministic scenario → the scenario joins regression. The
 95–99% goal is for the pair: without the automation side every run goes through an LLM (expensive,
 unstable); without the tester side nothing new is ever found.
@@ -183,6 +183,7 @@ needed.
 | `testbed` | skill | knowledge for the agent: model, contract, reading results, oracle rules, when a testbed is needed |
 | `testbed-builder` | agent | when there is no template: studies the project (compose, Dockerfiles, CI, build files) and drafts one |
 | `tester` | agent | the manual-tester role: test design, exploring a live instance, checking against the oracle, triage, bug reports, turning findings into scenarios |
+| `test-reviewer` | agent | independent review of the tester's work in a fresh context (section 20): oracle review, test conditions, scenarios entering regression, the second look at serious fails; returns findings, never approvals |
 | `verifier` | existing agent | the automation role once pipelines integrate the testbed (section 7): calls the runner for regression, returns PASS/FAIL; unchanged until then |
 | `/testbed` | command | `up` / `down` / `status` / `list` / `run` |
 | SessionStart report | extension of `mission-hooks.py` | reports instances left over from earlier sessions and offers cleanup, in the same SessionStart output as missions (no new hook) |
@@ -734,13 +735,23 @@ script, skill, agents, command; nothing breaks).
    existing web/mobile MCP tools, no own driver: measure findings, false positives and tokens per
    area, and define the "95–99%" metric (share of a manual checklist covered and defects found versus
    a manual pass). Slices 2–4 are re-planned from the result.
-   **Seeded bugs make the spike measurable.** 5–10 known defects are planted in the demo service
-   behind a switch (wrong status, missing permission check, lost update, broken empty state, a
-   race between roles), or injected by a mock component without rebuilding the product. Measured:
-   recall (share of seeded bugs found, per run and for the union of runs), the false-fail rate, and
-   verdict agreement — the same evidence judged twice gives the same verdict. Two runs that design
-   different scenarios are not instability: exploration is expected to vary; verdicts are not.
-4. **Agents.** `testbed` skill, `testbed-builder` and `tester` agents, `/testbed` command,
+   **Seeded bugs make the spike measurable.** At least 30 defects, generated mechanically rather
+   than hand-picked by the same model (wrong status, missing permission check, lost update, broken
+   empty state, a race between roles, …), planted in the demo service behind a switch or injected by
+   a mock component without rebuilding the product; several runs per configuration — with 5–10 bugs
+   one find moves recall by 10–20 points and no comparison means anything. Separately, defects are
+   seeded into the tester's own work (a status-only assertion, an expected value taken from the code,
+   a skipped requirement, a false `pass` on `judge`): product bugs measure the whole chain, these
+   measure the reviewers. Measured:
+   - recall (share of seeded bugs found, per run and for the union of runs), the false-fail rate,
+     verdict agreement (the same evidence judged twice gives the same verdict);
+   - independence from the developer (section 21): interruptions per run and the share of reported
+     bugs that turn out false;
+   - the marginal value of review: no reviewer / one reviewer / one reviewer plus a second model
+     family. More reviewers are added only for a significant recall gain at their cost.
+   Two runs that design different scenarios are not instability: exploration is expected to vary;
+   verdicts are not.
+4. **Agents.** `testbed` skill, `testbed-builder`, `tester` and `test-reviewer` agents, `/testbed` command,
    SessionStart hook; the first real QA pass on a real project: the builder assembles the template
    itself, the tester explores and writes a report.
 
@@ -765,7 +776,7 @@ Python 3.9 compatible.
 
 ### Session context
 
-- **Always loaded:** only the descriptions of the new skill, two agents and one command — a few short
+- **Always loaded:** only the descriptions of the new skill, three agents and one command — a few short
   lines, each within the 300-character description budget the checker enforces. The charter gets
   nothing at the start.
 - **SessionStart hook:** prints only when instances from earlier sessions are left over; otherwise
@@ -889,17 +900,100 @@ A QA engineer's review and a critic pass on it (2026-12-12). Adopted:
   again from the oracle source (not from the first verdict or the evidence alone). It targets the main
   source of false fails — a stale or misread requirement. Other fails are not re-checked: the flaky
   re-run already covers non-determinism.
-Not adopted now: three reviewers per black / grey / white box (a second requirements-only agent repeats
-the tester's errors; untested changed paths are found cheaper by runtime coverage against the diff).
-Deferred to slice 4: a review gate when a scenario enters the regression suite (a weak assertion there
-hides future bugs), runtime coverage in the stack layers, cross-model `judge` if the spike shows
-unstable verdicts.
+
+Second QA round and a four-agent adversarial pass on it (critic, red-team, a QA-lead review by ISTQB
+practice, a research pass on multi-LLM review), 2026-12-12. Findings: a box is a category of test
+design techniques and of what the tester knows about the system, not a reviewer role; LLM errors are
+strongly correlated (one model in three roles is not a consilium; diversity comes from another model
+family, other information or other evidence); a white-box reviewer contradicts "expected values only
+from the oracle"; reviewers that approve on their own either block forever or rubber-stamp. Everything
+below is internal machinery of the system — the developer never reads or approves it (section 21).
+Adopted:
+- **Oracle review** before any test: completeness, contradictions and testability of `oracle.md` —
+  the cheapest check, and the oracle is the main source of false fails.
+- **Risk-based strategy** (`strategy.md`, written by the tester per QA pass): areas ranked by product
+  risk; per risk class an intensity (smoke / standard / thorough), the mandatory techniques and the
+  test types in scope; what is deliberately not tested (residual risk).
+- **Entry and exit criteria** per QA pass and area, not per task (there is no pipeline integration,
+  section 7), checked by the script wherever possible. Entry: oracle collected and fresh, conflicts
+  listed, template valid, required capabilities present, smoke green. Exit: every oracle entry of the
+  area covered, no open blocker or critical, the `unverified` share under a threshold. A failed entry
+  criterion never waits for a human: the area becomes `unverified: not ready` with the reason and the
+  rest continues.
+- **Test conditions** (`conditions.md`: condition → oracle entry → technique → risk class) between the
+  oracle and the scenarios; test-design gaps are cheapest to catch there.
+- **One reviewer**, fresh context, three checklists (requirements completeness, techniques applied,
+  changed paths per the diff — not expected values). It reviews the conditions and every scenario
+  entering regression; this gate moves from slice 4 to the spike. It returns findings with the
+  severity scale of section 10, never an approval: the exit criteria decide. One round of
+  "finding → tester fixes"; what is still open becomes `disputed` in the report. The supervisor
+  script, not a model, stops the loop.
+- **Defect ledger** next to the flaky ledger: fingerprint deduplication across runs; a fix closes a
+  defect only after its scenario and the affected regression pass (confirmation test).
+- **Traceability from the runner**: requirement → scenarios → result → defects from `covers` and
+  `oracle.md`, uncovered entries listed in `report.md`; zero tokens. Every report has a "not tested,
+  by type" section, and the 95–99% metric counts only the types in scope.
+Not adopted: three reviewers per black / grey / white box (decided by the spike measurement, and then
+grown towards another model family or other evidence, not more roles); self-approval by reviewers;
+a separate business-logic validator agent (it duplicates tier 3 and the second look); a severity /
+priority split and other ceremonies that exist to coordinate people (priority is the developer's).
+Still deferred: runtime coverage against the diff in the stack layers (the deterministic replacement
+for a white-box reviewer), cross-model `judge` if the spike shows unstable verdicts.
 
 Still open from the critic: overlap with stack-layer E2E guidance (Node: supertest/Testcontainers,
 React: Playwright) — the testbed is the system level above them; reconcile when integrating with the
 pipelines (section 7).
 
-## 21. Open questions
+## 21. The developer is a recipient, not a participant (decided)
+
+The system is built to run without the developer, who is not a tester. Full QA practice is used only
+as internal machinery: agents write the artefacts, scripts check them, the developer never reads,
+approves or maintains them. Because no human sits inside, the internal checks matter more, not less:
+in a QA team a person catches a false pass at acceptance; here nobody would.
+
+A practice is adopted only if it (1) replaces a decision the developer would otherwise make, (2) runs
+without the developer, and (3) measurably improves the result on seeded bugs (section 15).
+
+The contract with the developer:
+- **Input**: "test this feature / this project", or nothing (a standalone pass).
+- **Output**: one short report written for a developer, not for QA: what was checked; what is broken
+  (steps, evidence, the likely place in the code); what could not be checked and why; how confident
+  the system is.
+- **Asking the developer**: only when nothing else works — missing access, or requirements that
+  conflict so that the choice changes the result. Everything else is decided and logged.
+- **Measured** in the spike: interruptions per run and the share of reported bugs that are false.
+  Every false bug is the developer's time, that is, dependence on the developer.
+
+## 22. Where findings go (decided)
+
+Having access is not permission. The system writes only where the project allowed it; everything
+else stays local. Writing to an outside system is an outward-facing action under the charter, never
+done just because a token exists.
+
+- **Configured once per project** (`.claude/testbeds/sinks.json` or the project's CLAUDE.md). Nothing
+  is discovered: what is not listed does not exist. Same principle as drivers (section 13).
+- **A mode per sink**: `off` (do not touch, even with access); `draft` (the issue is prepared in full —
+  title, steps, expected and actual, logs, screenshots — and not sent; the developer files it if they
+  want; the default for any tracker); `create` (filed by the system).
+- **The local defect ledger is always on**: a folder per defect with the description, evidence and
+  screenshots, and a fingerprint for deduplication. Outside sinks mirror it; the ledger keeps the
+  external id, so a filed bug is never filed twice.
+- **Tracker adapters** (Jira, Linear, GitHub, …) are external and speak a protocol, like drivers;
+  the harness depends on none of them.
+- **Viewing**: the runner renders a static HTML report over the ledger (list, filters, screenshots,
+  links to evidence), opened as a file; nothing runs. A local service (`v1rus-testbed serve`) for
+  changing statuses by clicks ("fixed", "not a bug", "duplicate") is added only if needed, over the
+  same ledger.
+- **Screenshots and video** come from the evidence folders (GUI drivers, slice 2). Text secrets are
+  redacted; a picture is not: a token or personal data on screen stays in the image. Fine locally;
+  outside sinks attach images only in `draft` unless the project opts in.
+- Data from a work project never goes to a personal outside service (for example a personal
+  repository's issues): for such projects only the local ledger and `draft` are used.
+
+Order: the ledger and the static report first (with slice 4 agents); tracker adapters and the local
+service later.
+
+## 23. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
