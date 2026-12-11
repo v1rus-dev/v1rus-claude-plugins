@@ -1,0 +1,8 @@
+{
+ "layers": {
+  "0": {"id": "core", "title": "Core", "description": "Stack-agnostic baseline: charter, guards, workflow gates, agents, planning skills and missions."},
+  "1": {"id": "languages", "title": "Languages", "description": "One language or toolkit on top of core: style, async, build and dependency rules."},
+  "2": {"id": "frameworks", "title": "Frameworks", "description": "UI and server frameworks on top of a language."},
+  "3": {"id": "platforms", "title": "Platforms", "description": "A concrete platform or a combination of frameworks."}
+ }
+}

@@ -30,6 +30,7 @@ claude plugin validate . --strict                        # marketplace + every p
 for p in plugins/*; do claude plugin validate $p --strict; done
 python3 scripts/check-plugins.py --all                   # also: --staged | --base <ref>
 python3 -m unittest discover -s tests                    # checker tests
+python3 atlas/generate.py check                          # atlas understands every plugin file (atlas/README.md)
 ```
 
 Test hooks by piping events (set the env the host would set):
