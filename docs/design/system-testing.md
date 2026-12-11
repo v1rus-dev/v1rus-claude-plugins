@@ -551,12 +551,54 @@ Suspicions go to the report as `suspect` with the reasoning and evidence. They n
 their own and never go back to `implementer` automatically; the developer decides. Invariant
 violations are ordinary `fail`s.
 
-## 12. Open questions
+## 12. Kinds of checks (decided)
+
+Selection criteria: what a manual tester does day to day, what the model (sections 4, 9–11) already
+supports, and what the baseline drivers can do. Most kinds are not new mechanisms: they are scenario
+tags, run modes or step types. Only two need new mechanics (marked).
+
+### First version
+
+| Kind | How it is expressed |
+|---|---|
+| Functional end-to-end by acceptance criteria | scenarios with `covers: [AC-…]` |
+| Regression | all recorded scenarios of a testbed |
+| Smoke | tag `smoke`, run first and fast (`run --tags smoke`) |
+| Exploratory | `tester` exploring a live instance, findings saved as scenarios |
+| Multi-actor and cross-component | roles and one timeline (section 9) |
+| Negative and edge cases (invalid input, limits, empty states) | scenarios and exploration |
+| App lifecycle: background and return, rotation, process death, restart, relogin | step types (`background`, `kill`, `restart`) |
+| Resilience, basic: network offline or slow on a client, a component killed or restarted, a dependency answering errors through a mock | step types (`network`, `kill`, `restart`) and mock components |
+| Configuration matrix: device profiles, OS versions, locales, theme, font size | `run --matrix`, bounded by machine resources |
+| Localisation: untranslated keys, text overflow | heuristic-oracle invariants plus the locale matrix |
+| Install, permission grant and denial paths, deep links, test pushes | step types, where the driver has the capability |
+| Passive timings: step and screen latency recorded as evidence | evidence only, no thresholds |
+
+### Later, high value
+
+| Kind | Why later |
+|---|---|
+| Visual comparison against baseline screenshots and design frames (**new mechanics**) | needs tolerance, masks for dynamic areas and baseline approval; until then design conformance is a `judge` step |
+| Upgrade: install the previous release with data, update, data and session intact; database migration on a data copy (**new mechanics**) | needs prepared old builds and data snapshots in the template |
+| Accessibility audit (labels, touch target size, contrast, screen reader order) | depends on a driver capability |
+| Deeper fault injection between services (latency, dropped connections, partitions) | needs a proxy component in the template |
+| Performance thresholds (start-up time, frame drops) | needs stable measurements first; timings are already collected |
+| Cross-platform consistency (the same flow on Android and iOS) | depends on iOS drivers |
+
+### Out of scope
+
+| Kind | Why |
+|---|---|
+| Load and stress testing | a separate discipline with its own tools; not a manual tester's job |
+| Security testing beyond the invariants | needs dedicated tools and an explicit mandate; leaking secrets into logs is already an invariant |
+| Real-device and vendor compatibility | no real hardware inside a testbed |
+| Long soak runs | not a manual tester's job; cost |
+| API contract tests | already the developer's L2 level in the stack layers |
+
+## 13. Open questions
 
 1. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
    one-time confirmation works.
-2. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
-   (dependency failure), migrations on a data copy.
-3. Which surface and stack to prototype first.
-4. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
+2. Which surface and stack to prototype first.
+3. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
    driver is a work project).
