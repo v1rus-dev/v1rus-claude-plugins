@@ -778,7 +778,46 @@ The exploration line dominates; everything else is small. Levers that keep it do
 - A cost cap per QA pass (the mission runner's budget), and exploration scoped to the changed area
   inside pipelines (section 7).
 
-## 19. Open questions
+## 19. Token economy (decided)
+
+Same architecture as missions: a deterministic Python supervisor does everything code can do; models
+run in short, narrow sessions only where meaning or judgement is needed. The model does not click
+through the app — the script does.
+
+- **Invariants checked by code**: crashes and ANRs from logs, 5xx from captured responses, `null` /
+  `%s` / raw keys from the element tree, endless loading (screen unchanged for N seconds), navigation
+  dead ends, role inconsistency via store checks. Free, on every step. Models keep only plausibility
+  and conformance to requirements.
+- **Script crawl** (`v1rus-testbed explore`): taps every actionable element, builds a screen graph,
+  runs invariants per screen. Destructive actions are allowed because the instance is disposable and
+  reset afterwards. Screens are deduplicated by fingerprint; depth and time limits.
+- **Scenario-first**: a model writes a whole scenario from requirements (text → JSON, one short call),
+  the runner executes it, the model sees only the result and failed steps.
+- **Short sessions from the supervisor**: narrow tasks ("check AC-3 on screen X", with its summary and
+  oracle entry) as fresh `claude -p` sessions; context never grows; limits and outages survived like
+  a mission.
+- **Compact screens**: interactive elements and text with stable ids (100–300 tokens), diffs after an
+  action, seen screens referenced by fingerprint.
+- **Batched `judge`**: judgement steps collected with evidence and decided in one session.
+- **Cache across runs**: screen graph and oracle snapshot keyed by build and source versions; only
+  what changed (git diff, changed requirement versions) is explored again.
+- **Model tiers with escalation**:
+
+| Tier | Who | Does |
+|---|---|---|
+| 0 | script | crawl, screen graph, invariants, replay |
+| 1 | cheap model | unblocks the crawler (plausible form input, test accounts from the template), names screens, turns recorded paths into scenario JSON, picks the next unexplored branch |
+| 2 | mid model | writes scenarios from requirements, drives goal-directed multi-step flows |
+| 3 | strong model | oracle conformance, `judge` steps, triage and severity, conflicting requirements |
+
+  A tier that makes no progress in N actions hands the task up. **A cheap model never issues a
+  verdict**: pass/fail comes from a script check or the strong model.
+
+Slices 1–2 lay the foundation (invariant checks in the runner, compact screen summaries in the driver
+protocol); the rest belongs to slice 4. Expected effect: exploration from hundreds of thousands of
+tokens per area to tens of thousands — an estimate to be measured.
+
+## 20. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
