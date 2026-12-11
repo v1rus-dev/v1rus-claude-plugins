@@ -183,9 +183,9 @@ needed.
 | `testbed` | skill | knowledge for the agent: model, contract, reading results, oracle rules, when a testbed is needed |
 | `testbed-builder` | agent | when there is no template: studies the project (compose, Dockerfiles, CI, build files) and drafts one |
 | `tester` | agent | the manual-tester role: test design, exploring a live instance, checking against the oracle, triage, bug reports, turning findings into scenarios |
-| `verifier` | existing agent | the automation role: calls the runner for regression, returns PASS/FAIL; no new agent needed since the script does the run |
+| `verifier` | existing agent | the automation role once pipelines integrate the testbed (section 7): calls the runner for regression, returns PASS/FAIL; unchanged until then |
 | `/testbed` | command | `up` / `down` / `status` / `list` / `run` |
-| SessionStart hook | hook | reports instances left over from earlier sessions and offers cleanup, like missions |
+| SessionStart report | extension of `mission-hooks.py` | reports instances left over from earlier sessions and offers cleanup, in the same SessionStart output as missions (no new hook) |
 
 Stack layers: baseline surface drivers as scripts (e.g. a mobile wrapper over `adb` / `simctl`
 exposing `screenshot`, `tree`, `tap --id`, `wait --element`); skills on assembling that stack's
@@ -315,6 +315,14 @@ without an LLM.
 | Run results, bug reports | evidence and the report |
 | The tester's judgement and exploration | the `tester` agent |
 
+Rule for repairs: the builder may fix how a component starts, but it never makes a check weaker
+(longer or looser readiness, a real component replaced by a mock, a surface removed) silently. Such a
+change is recorded in the template's `notes` and reported, and the checks it affects are reported as
+`unverified` until the developer accepts it.
+
+External URLs in a committed template come only through `${env:NAME}` (validate rejects literal
+hosts), so internal hostnames never land in git.
+
 Lifecycle:
 
 1. First QA pass on a project, no template → `testbed-builder` studies the project and drafts
@@ -436,6 +444,9 @@ Run verdict and runner exit code:
 | 1 | FAIL | at least one product failure |
 | 2 | ERROR | no product failure, but the testbed or a driver broke |
 | 3 | PARTIAL | no failures or errors, some steps unverified |
+| 4 | INVALID | invalid template, scenario or arguments; nothing ran |
+
+Priority: a product failure (1) is never hidden by a later testbed error or interruption.
 
 A `judge` step decided by `tester` is marked `judged` with the criterion, the reasoning and the
 evidence it looked at, so a reader knows it is a model's judgement, not a script's check.
@@ -445,9 +456,10 @@ evidence it looked at, so a reader knows it is a model's judgement, not a script
 - A failed scenario is re-run once automatically, after a full reset of the instance. Deterministic,
   no LLM.
 - Fails twice → `fail`. Fails then passes → `pass` marked `flaky`, never silently green.
-- Flaky marks are appended to a ledger in the template folder (`flaky.json`, committed). A scenario
-  flaky in several runs is reported to `tester` for triage: an unstable wait or selector is fixed in
-  the scenario, a real race is a bug.
+- Flaky marks are appended to a ledger next to the evidence (`.claude/testbeds/runs/flaky.json`,
+  never committed: a tracked file changing on every run would dirty the tree). A scenario flaky in
+  several runs is reported to `tester` for triage: an unstable wait or selector is fixed in the
+  scenario, a real race is a bug.
 - An `error` is not re-run blindly: the runner reports the failing component and stage (build, start,
   readiness, driver) so `testbed-builder` can repair the template.
 
@@ -681,7 +693,8 @@ script, skill, agents, command; nothing breaks).
 1. **Core and backend.** The whole runner: `validate`, `up`, `down`, `run`, `status`; placeholders,
    instance labels, orphan cleanup; verdicts and exit codes, the flaky re-run, `result.json` and
    `report.md`. Surfaces without GUI: `http` (stdlib `urllib`), `cli`, `files`, `logs`, `sql`.
-   Components: plain processes and `external`. No Docker needed: a demo service on stdlib
+   Components: plain processes, `compose` (`docker compose -p <instance>`, so the slice works on real
+   projects) and `external`. The default tests need no Docker: a demo service on stdlib
    `http.server`, so the tests run anywhere, including the mirror CI on Python 3.9. Two roles and one
    timeline on the demo service (a small chat over HTTP).
 2. **Driver protocol and GUI surfaces.** The `testbed-driver-*` protocol with discovery (section 13)
@@ -693,6 +706,10 @@ script, skill, agents, command; nothing breaks).
    across everything: an admin approves an order in the web panel → the backend changes the status
    and logs the event → the database holds `approved` → the mobile client shows the new status.
    Passing on baseline drivers and on external drivers proves the model.
+   **Agent spike (right after slice 1, before slice 2).** `tester` on a real project with the
+   existing web/mobile MCP tools, no own driver: measure findings, false positives and tokens per
+   area, and define the "95–99%" metric (share of a manual checklist covered and defects found versus
+   a manual pass). Slices 2–4 are re-planned from the result.
 4. **Agents.** `testbed` skill, `testbed-builder` and `tester` agents, `/testbed` command,
    SessionStart hook; the first real QA pass on a real project: the builder assembles the template
    itself, the tester explores and writes a report.
@@ -789,7 +806,8 @@ through the app — the script does.
   dead ends, role inconsistency via store checks. Free, on every step. Models keep only plausibility
   and conformance to requirements.
 - **Script crawl** (`v1rus-testbed explore`): taps every actionable element, builds a screen graph,
-  runs invariants per screen. Destructive actions are allowed because the instance is disposable and
+  runs invariants per screen. Never on `external` components (they cannot be reset and may be shared):
+  mutating steps against them need an explicit opt-in. Destructive actions are allowed because the instance is disposable and
   reset afterwards. Screens are deduplicated by fingerprint; depth and time limits.
 - **Scenario-first**: a model writes a whole scenario from requirements (text → JSON, one short call),
   the runner executes it, the model sees only the result and failed steps.
@@ -817,7 +835,24 @@ Slices 1–2 lay the foundation (invariant checks in the runner, compact screen 
 protocol); the rest belongs to slice 4. Expected effect: exploration from hundreds of thousands of
 tokens per area to tens of thousands — an estimate to be measured.
 
-## 20. Open questions
+## 20. Review findings folded in (2026-12-11)
+
+A red-team pass on slice 1 and a critic pass on the whole design. Slice 1 requirements absorbed the
+red-team findings (reset re-seeds roles, variable scoping and escaping, pid start-time checks and
+instance locks, secret leaks through `${env:}` and encodings, exit-code priority, port registry,
+log offsets, SQLite URIs, argv-before-substitution, lane-local captures). From the critic the
+developer chose: keep the own manifest and scenario format, add the `compose` source to slice 1, and
+run an agent spike right after slice 1. Also adopted: flaky ledger out of git, log-pattern invariants
+as suspicions by default, exit code 4 for invalid input, no silent weakening by `testbed-builder`,
+no crawl on `external`, external URLs only via `${env:}`, the SessionStart report folded into
+`mission-hooks.py`. Rejected: Robot Framework (pip dependency, no `unverified`), adapters to
+Hurl/Playwright/Maestro as primary executors (tool dependence).
+
+Still open from the critic: overlap with stack-layer E2E guidance (Node: supertest/Testcontainers,
+React: Playwright) — the testbed is the system level above them; reconcile when integrating with the
+pipelines (section 7).
+
+## 21. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
