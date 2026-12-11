@@ -413,15 +413,86 @@ Example:
 }
 ```
 
-## 10. Open questions
+## 10. Evidence and verdict (decided)
 
-1. Evidence and verdict: what is collected (`.claude/tasks/<slug>/evidence/`?) and when a check
-   passes.
-2. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
+### Verdicts
+
+Step verdicts: `pass`, `fail`, `unverified` (missing capability, or a `judge` step in a run without
+`tester`), `error` (the testbed or a driver broke, not the product).
+
+The key distinction is **product failure vs testbed failure**. A readiness timeout, a crashed driver,
+a template that no longer starts is `error`: it says nothing about the product and must never be
+reported as a bug.
+
+Scenario verdict, first match wins: any `fail` → `fail`; any `error` → `error`; any `unverified` →
+`unverified` (with the reasons); otherwise `pass`. A step after a failed or errored one is not run
+and is listed as `not reached`.
+
+Run verdict and runner exit code:
+
+| Exit | Verdict | Meaning |
+|---|---|---|
+| 0 | PASS | every scenario passed |
+| 1 | FAIL | at least one product failure |
+| 2 | ERROR | no product failure, but the testbed or a driver broke |
+| 3 | PARTIAL | no failures or errors, some steps unverified |
+
+A `judge` step decided by `tester` is marked `judged` with the criterion, the reasoning and the
+evidence it looked at, so a reader knows it is a model's judgement, not a script's check.
+
+### Flaky results
+
+- A failed scenario is re-run once automatically, after a full reset of the instance. Deterministic,
+  no LLM.
+- Fails twice → `fail`. Fails then passes → `pass` marked `flaky`, never silently green.
+- Flaky marks are appended to a ledger in the template folder (`flaky.json`, committed). A scenario
+  flaky in several runs is reported to `tester` for triage: an unstable wait or selector is fixed in
+  the scenario, a real race is a bug.
+- An `error` is not re-run blindly: the runner reports the failing component and stage (build, start,
+  readiness, driver) so `testbed-builder` can repair the template.
+
+### Evidence
+
+Collected per run:
+
+- Run manifest: template and its content hash, instance id, matrix values, variables (secrets
+  redacted), the driver bound to each surface and the capabilities it lacked, tool versions, timings.
+- Per step: verdict, duration, the action as executed (resolved target, how it was resolved:
+  id / text / label / coordinates).
+- GUI: screenshot plus element tree at every `checkpoint` and on every failure; video per GUI actor
+  for the whole scenario.
+- API and stores: request and response of each API step, the query and result of each store step.
+- Logs of every component for the scenario's time window; crash and ANR reports.
+
+Retention: a passed scenario keeps the manifest, step list and checkpoint screenshots; videos and full
+logs are kept only for failed, errored and flaky scenarios. A size cap per run; the oldest runs are
+pruned first.
+
+Secret redaction: the runner knows the secret values it injected and removes them from every text
+artefact (logs, API bodies, manifest) before writing.
+
+Location: evidence never goes to git. Runs live in `.claude/testbeds/runs/<run-id>/` (git-ignored by
+the runner). What is committed inside a task is only the summary (`result.json` and the report), which
+links to the run folder.
+
+### Outputs
+
+- `result.json`: the machine-readable run (verdicts, reasons, evidence paths), what `verifier` and the
+  pipelines read.
+- `report.md`: the human report — run verdict, what was unverified and why, failures with their
+  evidence, flaky list, testbed errors.
+- Bug report (written by `tester`, one per finding): title; severity (blocker, critical, major, minor,
+  trivial); in scope of the task or not; steps = the scenario id, so it reproduces with one command;
+  expected, with the oracle reference (AC, design frame, baseline); actual; evidence links;
+  environment (template hash, drivers, matrix values); frequency (e.g. 2 of 2 runs).
+
+## 11. Open questions
+
+1. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
    one-time confirmation works.
-3. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
+2. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
    (dependency failure), migrations on a data copy.
-4. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
-5. Which surface and stack to prototype first.
-6. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
+3. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
+4. Which surface and stack to prototype first.
+5. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
    driver is a work project).
