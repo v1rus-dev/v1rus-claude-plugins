@@ -729,6 +729,11 @@ Python 3.9 compatible.
   the report summary. A long QA pass can run as a mission in the background.
 - **Evidence stays on disk:** the runner prints a compact verdict and paths; an agent opens only the
   evidence it needs, element tree before screenshot.
+- **Budget, measured 2026-12-11:** always-on descriptions of `v1rus-core` ≈ 1.9k tokens, charter
+  ≈ 0.7k. The testbed adds about 0.25k (four descriptions of ~250 characters): +13% to core,
+  ≈ +7% to a KMP install, ≈ +2% to a fullstack install. Constraints to keep it there: one skill, not
+  several; stack layers ship drivers as scripts (zero context) and fold testbed knowledge into their
+  existing `*-testing` skills instead of adding new skills.
 - **No MCP server added by v1rus** (CLI first, section 5), so no tool list grows in every session. A
   driver's own MCP server is the user's configuration, not the testbed's.
 
