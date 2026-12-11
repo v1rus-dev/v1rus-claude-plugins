@@ -700,7 +700,39 @@ script, skill, agents, command; nothing breaks).
 Still to choose: the demo mobile app for slice 2 (it must not come from a work project) and the real
 project for slice 4.
 
-## 16. Open questions
+## 16. Footprint on the rest of the harness and on session context (decided)
+
+### What changes in the harness
+
+Only additions to `v1rus-core` at the start (later, baseline drivers and skills in stack layers):
+
+| New | Existing files touched |
+|---|---|
+| `scripts/v1rus-testbed`, `skills/testbed/`, `agents/testbed-builder.md`, `agents/tester.md`, `commands/testbed.md`, a SessionStart hook script | `hooks/hooks.json` (one more SessionStart entry), `plugin.json` (minor bump), README |
+
+Untouched until the integration decision (section 7): `v1rus-workflow`, `check`, `verifier`,
+`feature-pipeline`, `/feature`, `/bugfix`, the charter. Things to verify while building, not to
+change: `secrets-guard` must not block the runner's own secret resolution, `git-guard` is not
+involved (the runner never commits), the mirror sync carries the new files and the runner stays
+Python 3.9 compatible.
+
+### Session context
+
+- **Always loaded:** only the descriptions of the new skill, two agents and one command — a few short
+  lines, each within the 300-character description budget the checker enforces. The charter gets
+  nothing at the start.
+- **SessionStart hook:** prints only when instances from earlier sessions are left over; otherwise
+  empty output, zero cost.
+- **On demand:** the `testbed` skill body loads only when a testbed is actually used.
+- **Heavy work stays out of the main session:** `tester` and `testbed-builder` run as subagents, so
+  screenshots, element trees, logs and exploration stay in their context; the main session receives
+  the report summary. A long QA pass can run as a mission in the background.
+- **Evidence stays on disk:** the runner prints a compact verdict and paths; an agent opens only the
+  evidence it needs, element tree before screenshot.
+- **No MCP server added by v1rus** (CLI first, section 5), so no tool list grows in every session. A
+  driver's own MCP server is the user's configuration, not the testbed's.
+
+## 17. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
