@@ -121,7 +121,6 @@ the new status → the database holds status `approved`".
 |---|---|---|
 | Mobile GUI | `adb` / `emulator`, `xcrun simctl` | dedicated device tools, mobile-mcp, Maestro, Appium |
 | Web GUI | headless browser (via the provisioning ladder) | Playwright |
-| Desktop GUI | OS accessibility API, `xdotool` | computer-use tools |
 | API (HTTP, gRPC, WS) | `curl`, `grpcurl`, `websocat` | contract clients |
 | CLI / TTY | shell, pty | expect-like drivers |
 | Files | file system | — |
@@ -242,7 +241,7 @@ Draft rules for later integration (to be validated, not adopted):
 ## 8. Template format (decided)
 
 - A thin own manifest that references existing project configs (compose service, build command,
-  image, binary) instead of repeating them. Compose alone cannot express devices, desktop apps, agent
+  image, binary) instead of repeating them. Compose alone cannot express devices, browsers, agent
   hosts, roles or surfaces; a fully own format would duplicate and drift.
 - JSON (`testbed.json`): the runner is Python stdlib only and the mirror CI runs Python 3.9 (no
   YAML without a dependency, no `tomllib` before 3.11). No comments, so a `notes` field on any object
@@ -590,6 +589,7 @@ tags, run modes or step types. Only two need new mechanics (marked).
 
 | Kind | Why |
 |---|---|
+| Desktop applications (any desktop GUI, native or web-based) | excluded by decision; the model does not preclude a desktop surface later |
 | Load and stress testing | a separate discipline with its own tools; not a manual tester's job |
 | Security testing beyond the invariants | needs dedicated tools and an explicit mandate; leaking secrets into logs is already an invariant |
 | Real-device and vendor compatibility | no real hardware inside a testbed |
@@ -671,8 +671,36 @@ only with what is reachable without secrets, or with secrets the developer has p
 variables. Remote compute and CI wait until local resources become the bottleneck; preview
 environments until a project that has them; device farms together with real hardware (out of scope).
 
-## 15. Open questions
+## 15. First prototype (decided)
 
-1. Which surface and stack to prototype first.
-2. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
+The prototype must prove the model is general: backend, web and mobile, and all of them together.
+Desktop is excluded. Four slices; each works on its own and proves one part of the design. Each slice
+is its own branch with tests in `tests/`, like missions; `v1rus-core` gets a minor version bump (new
+script, skill, agents, command; nothing breaks).
+
+1. **Core and backend.** The whole runner: `validate`, `up`, `down`, `run`, `status`; placeholders,
+   instance labels, orphan cleanup; verdicts and exit codes, the flaky re-run, `result.json` and
+   `report.md`. Surfaces without GUI: `http` (stdlib `urllib`), `cli`, `files`, `logs`, `sql`.
+   Components: plain processes and `external`. No Docker needed: a demo service on stdlib
+   `http.server`, so the tests run anywhere, including the mirror CI on Python 3.9. Two roles and one
+   timeline on the demo service (a small chat over HTTP).
+2. **Driver protocol and GUI surfaces.** The `testbed-driver-*` protocol with discovery (section 13)
+   and a baseline driver per GUI surface: `web-gui` first (headless browser from the provisioning
+   ladder; fast, stable tests, the easiest place to debug the protocol), then `mobile-gui` (`adb` /
+   `emulator`). Baseline drivers speak the same protocol as external ones. An external mobile driver
+   is checked on one scenario: chosen when present, the baseline used when absent.
+3. **The combined testbed — the acceptance test of the whole design.** One testbed, one scenario
+   across everything: an admin approves an order in the web panel → the backend changes the status
+   and logs the event → the database holds `approved` → the mobile client shows the new status.
+   Passing on baseline drivers and on external drivers proves the model.
+4. **Agents.** `testbed` skill, `testbed-builder` and `tester` agents, `/testbed` command,
+   SessionStart hook; the first real QA pass on a real project: the builder assembles the template
+   itself, the tester explores and writes a report.
+
+Still to choose: the demo mobile app for slice 2 (it must not come from a work project) and the real
+project for slice 4.
+
+## 16. Open questions
+
+1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
