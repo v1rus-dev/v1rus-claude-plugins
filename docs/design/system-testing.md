@@ -480,19 +480,83 @@ links to the run folder.
 - `result.json`: the machine-readable run (verdicts, reasons, evidence paths), what `verifier` and the
   pipelines read.
 - `report.md`: the human report — run verdict, what was unverified and why, failures with their
-  evidence, flaky list, testbed errors.
+  evidence, suspicions from the heuristic oracle (section 11), flaky list, testbed errors.
 - Bug report (written by `tester`, one per finding): title; severity (blocker, critical, major, minor,
   trivial); in scope of the task or not; steps = the scenario id, so it reproduces with one command;
   expected, with the oracle reference (AC, design frame, baseline); actual; evidence links;
   environment (template hash, drivers, matrix values); frequency (e.g. 2 of 2 runs).
 
-## 11. Open questions
+## 11. Oracle (decided)
+
+The oracle is what tells `tester` that a behaviour is right or wrong. Two principles:
+
+1. Explicit requirements when they can be found — and always their **latest** version.
+2. When there are none, a heuristic oracle: the action roughly did what it promised, nothing on the
+   screen broke, nothing unexpected happened.
+
+### Oracle snapshot
+
+Before testing, `tester` compiles `oracle.md` for the run: a list of expectations, each with an id,
+its source (path or URL), the source's version or revision, its last-modified date and when it was
+read. Areas with no explicit source are listed as gaps ("no requirement for X → heuristic oracle").
+Every verdict and every bug report cites the oracle entry, so it is always clear which version of
+which document a finding was judged against.
+
+### Freshness — the main rule
+
+A stale source is worse than none: the agent confidently reports correct behaviour as a bug.
+
+- Sources versioned with the code win over external ones: a spec, requirements or test plan in the
+  repository on the branch under test matches the build by construction.
+- An external page (wiki, Confluence and the like) is never taken as found. Before using it, check for
+  a newer version: its revision and modification date; newer pages with the same or a similar title;
+  child and sibling pages ("v2", "new", "actual"); labels and banners such as "deprecated",
+  "archived", "see the new version"; what the task's ticket links to. The page linked from the task's
+  own ticket is preferred over one found by search.
+- Precedence, newest and most specific first: the task statement → the task's ticket → specs and
+  requirements in the repository → external documentation → design. A newer, more specific source
+  overrides an older, general one; the override is recorded in `oracle.md`.
+- Conflict that precedence cannot settle (two current sources disagree, text disagrees with design):
+  never pick silently. The affected checks become `unverified: oracle conflict`, and the report lists
+  both sources with versions for the developer to decide.
+- Unreachable source (connector not authorised, page removed): reported as `oracle source
+  unavailable`; the area falls back to the heuristic oracle with that note.
+- Across runs the snapshot is reused only while every source's version is unchanged; a changed
+  version means re-reading it.
+
+### Heuristic oracle (no explicit requirement)
+
+Two strengths, kept apart in the report:
+
+**Universal invariants — a failure even without requirements:**
+
+- crash, ANR, unhandled exception, server 5xx, error-level log lines caused by the step;
+- stuck state: endless loading, blank screen, a control that does nothing;
+- broken rendering: clipped or overlapping text, content off screen, raw placeholders (`null`,
+  `undefined`, `%s`, untranslated resource keys);
+- broken navigation: back does not return, a dead end with no way out;
+- lost data: what was saved is gone after reload, restart or relogin;
+- inconsistency between roles or surfaces: the sender sees the message as sent, the receiver never
+  gets it; the UI says "saved", the store has nothing.
+
+**Plausibility — a suspicion, not a failure:**
+
+- the action's effect roughly matches what the control promises ("Save" saves, "Delete" removes,
+  "Send" sends);
+- nothing unexpected happened: no extra screens, duplicate submissions, unrequested side effects;
+- behaviour is consistent with the rest of the product and with the previous release (behaviour
+  baseline, when one exists).
+
+Suspicions go to the report as `suspect` with the reasoning and evidence. They never fail a run on
+their own and never go back to `implementer` automatically; the developer decides. Invariant
+violations are ordinary `fail`s.
+
+## 12. Open questions
 
 1. Remote testbeds (k8s, cloud preview environments, shared dev testbed): in scope, and how the
    one-time confirmation works.
 2. Which kinds of complex checks are in scope: end-to-end by AC, load and performance, chaos
    (dependency failure), migrations on a data copy.
-3. The oracle at system level: how requirements, design and behaviour baselines feed the tester.
-4. Which surface and stack to prototype first.
-5. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
+3. Which surface and stack to prototype first.
+4. Requirements for concrete drivers (derived from the contract; kept outside this repository when a
    driver is a work project).
