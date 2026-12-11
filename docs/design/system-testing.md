@@ -210,6 +210,30 @@ a GUI driver's own MCP is used directly only to look around.
   video, logs and severity. What to fix is the developer's call (manual `/bugfix`, a mission, or
   tickets).
 
+### Test design
+
+The format, the bug report and the kinds of checks are fixed elsewhere (sections 9, 10, 12); this
+is how the `tester` decides *what* to check and when an area is done. The model knows the techniques;
+the point is to require them and leave artefacts a script can check, not to teach them.
+
+- **Charter per area**: goal, boundaries (in / out), done criterion. An area is done when every
+  oracle entry in it is covered by at least one scenario (`covers`) and the techniques below were
+  applied, not when the budget runs out; the cost cap (section 18) only stops a runaway.
+- **Techniques**: equivalence classes and boundary values for inputs; state transitions for flows;
+  a role × action matrix for permissions; negative paths; empty, error and loading states;
+  interruption (kill / restart, network loss) where the testbed allows it.
+- **Expected values come from the oracle, never from the code.** Reading the implementation to derive
+  "expected" freezes today's behaviour as correct. Code may be read to find *where* to look (changed
+  paths, hidden states), not *what* the answer is.
+- **Assertion strength**: a mutating step is checked by its effect (store, another role's view,
+  logs), not only by a status code or a visible element. `validate` warns on a scenario whose
+  checks are only statuses or visibility.
+- **No weakening when repairing**: fixing an own flaky scenario (selector, wait) must not remove or
+  loosen an assertion; a repair that does is a finding for the developer, not a silent edit.
+- No golden example scenarios in the skill: examples pull every project towards their shape. The
+  skill carries anti-examples instead (status-only check, expected derived from code, click-only
+  check).
+
 ## 7. Integration with `/feature` and `/bugfix`
 
 **Decision for the start: no integration.** The testbed lives separately (`/testbed`, standalone QA
@@ -710,6 +734,12 @@ script, skill, agents, command; nothing breaks).
    existing web/mobile MCP tools, no own driver: measure findings, false positives and tokens per
    area, and define the "95–99%" metric (share of a manual checklist covered and defects found versus
    a manual pass). Slices 2–4 are re-planned from the result.
+   **Seeded bugs make the spike measurable.** 5–10 known defects are planted in the demo service
+   behind a switch (wrong status, missing permission check, lost update, broken empty state, a
+   race between roles), or injected by a mock component without rebuilding the product. Measured:
+   recall (share of seeded bugs found, per run and for the union of runs), the false-fail rate, and
+   verdict agreement — the same evidence judged twice gives the same verdict. Two runs that design
+   different scenarios are not instability: exploration is expected to vary; verdicts are not.
 4. **Agents.** `testbed` skill, `testbed-builder` and `tester` agents, `/testbed` command,
    SessionStart hook; the first real QA pass on a real project: the builder assembles the template
    itself, the tester explores and writes a report.
@@ -824,12 +854,14 @@ through the app — the script does.
 | Tier | Who | Does |
 |---|---|---|
 | 0 | script | crawl, screen graph, invariants, replay |
-| 1 | cheap model | unblocks the crawler (plausible form input, test accounts from the template), names screens, turns recorded paths into scenario JSON, picks the next unexplored branch |
+| 1 | cheap model | unblocks the crawler (plausible form input, test accounts from the template), names screens, turns recorded paths into scenario steps (actions only), picks the next unexplored branch |
 | 2 | mid model | writes scenarios from requirements, drives goal-directed multi-step flows |
 | 3 | strong model | oracle conformance, `judge` steps, triage and severity, conflicting requirements |
 
   A tier that makes no progress in N actions hands the task up. **A cheap model never issues a
-  verdict**: pass/fail comes from a script check or the strong model.
+  verdict**: pass/fail comes from a script check or the strong model. Assertions in a scenario are
+  deferred verdicts of every future regression run, so they are written by tier 2 or above; a tier 1
+  model may record the actions of a path, never what is expected of it.
 
 Slices 1–2 lay the foundation (invariant checks in the runner, compact screen summaries in the driver
 protocol); the rest belongs to slice 4. Expected effect: exploration from hundreds of thousands of
@@ -847,6 +879,21 @@ as suspicions by default, exit code 4 for invalid input, no silent weakening by 
 no crawl on `external`, external URLs only via `${env:}`, the SessionStart report folded into
 `mission-hooks.py`. Rejected: Robot Framework (pip dependency, no `unverified`), adapters to
 Hurl/Playwright/Maestro as primary executors (tool dependence).
+
+A QA engineer's review and a critic pass on it (2026-12-12). Adopted:
+- Test design in section 6 (charter and done criterion, techniques, expected values from the oracle,
+  assertion strength, no weakening on repair, anti-examples instead of golden examples).
+- Seeded bugs as the spike metric (section 15), assertions only from tier 2+ (section 19).
+- **A second look at serious fails**: a fail of severity blocker or critical, before it is reported
+  or handed to `implementer`, is re-checked once in a fresh context that derives the expected value
+  again from the oracle source (not from the first verdict or the evidence alone). It targets the main
+  source of false fails — a stale or misread requirement. Other fails are not re-checked: the flaky
+  re-run already covers non-determinism.
+Not adopted now: three reviewers per black / grey / white box (a second requirements-only agent repeats
+the tester's errors; untested changed paths are found cheaper by runtime coverage against the diff).
+Deferred to slice 4: a review gate when a scenario enters the regression suite (a weak assertion there
+hides future bugs), runtime coverage in the stack layers, cross-model `judge` if the spike shows
+unstable verdicts.
 
 Still open from the critic: overlap with stack-layer E2E guidance (Node: supertest/Testcontainers,
 React: Playwright) — the testbed is the system level above them; reconcile when integrating with the
