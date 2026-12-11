@@ -13,6 +13,7 @@ that are secrets everywhere.
 from __future__ import annotations  # `str | None` on Python 3.9, the macOS system python3
 
 import json
+import os
 import re
 import sys
 
@@ -29,9 +30,15 @@ BLOCKED_PATHS = [
     r"local\.properties$",
     r"(^|[/\\])fastlane[/\\].*[Mm]atch",
     r"google-services\.json$|GoogleService-Info\.plist$",
-    # v1rus-testbed instance state: resolved secrets, --var values, raw (unredacted) component logs.
-    # Agents read instances through `v1rus-testbed status`.
-    r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances[/\\][^/\\]+[/\\](secrets\.json$|instance\.json$|logs([/\\]|$))",
+    # v1rus-testbed instance state: resolved secrets, --var values, compose.env, raw (unredacted)
+    # component logs, temporary files. Only the component data under data/ stays open; agents read
+    # instances through `v1rus-testbed status`.
+    r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances[/\\][^/\\]+[/\\](?!data([/\\]|$))",
+]
+
+# Grep/Glob read whole directories: the instance directory itself (or .instances) is closed too.
+BLOCKED_SEARCH_PATHS = [
+    r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances([/\\][^/\\]+)?[/\\]?$",
 ]
 
 BLOCKED_BASH = [
@@ -42,6 +49,11 @@ BLOCKED_BASH = [
     r"\bscp\b",
     r">\s*/dev/tcp/",
     r"\bgit\b[^|;&]*\bpush\b[^|;&]*\bhttps?://[^\s@]+:[^\s@]+@",
+    # v1rus-testbed instance state (see BLOCKED_PATHS): `.instances/<id>` itself or anything in it but
+    # data/, the whole `testbeds/.instances` directory, and `..` climbing out of an instance's data/.
+    r"\.instances[/\\][^/\\\s'\";|&]+(?:[/\\](?![/\\]*data(?:[/\\]|[\s'\";|&)]|$))|[\s'\";|&)]|$)",
+    r"testbeds[/\\]+\.instances[/\\]*(?:[\s'\";|&)]|$)",
+    r"\.instances[/\\][^\s'\";|&]*\.\.",
 ]
 
 
@@ -50,6 +62,11 @@ def blocked(value: str, patterns: list[str]) -> str | None:
         if re.search(pattern, value, re.IGNORECASE):
             return pattern
     return None
+
+
+def path_blocked(path: str, patterns: list[str]) -> str | None:
+    """The path as given and normalised: `data/../secrets.json` must not slip past a pattern."""
+    return blocked(path, patterns) or blocked(os.path.normpath(path), patterns)
 
 
 def deny(message: str) -> None:
@@ -76,8 +93,13 @@ def main() -> None:
             if nested:
                 candidates.append(nested)
         for path in candidates:
-            if blocked(path, BLOCKED_PATHS):
+            if path_blocked(path, BLOCKED_PATHS):
                 deny(f"access to '{path}' is denied by the v1rus security policy.")
+
+    if tool in ("Grep", "Glob"):
+        path = tool_input.get("path")
+        if isinstance(path, str) and path and path_blocked(path, BLOCKED_PATHS + BLOCKED_SEARCH_PATHS):
+            deny(f"searching '{path}' is denied by the v1rus security policy.")
 
     if tool == "Bash":
         command = tool_input.get("command", "")

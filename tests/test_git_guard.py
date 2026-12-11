@@ -111,18 +111,25 @@ class GitGuardTest(unittest.TestCase):
 SECRETS_HOOK = HOOK.parent / "secrets-guard.py"
 
 
+def secrets_bash(command):
+    event = {"tool_name": "Bash", "tool_input": {"command": command}}
+    return subprocess.run([sys.executable, str(SECRETS_HOOK)], input=json.dumps(event), capture_output=True,
+                          text=True, timeout=30)
+
+
 class SecretsGuardTest(unittest.TestCase):
     """The testbed instance state (resolved secrets, --var values, raw logs) is closed to file tools."""
 
-    def hook(self, tool, path):
-        event = {"tool_name": tool, "tool_input": {"file_path": path}}
+    def hook(self, tool, path, key="file_path"):
+        event = {"tool_name": tool, "tool_input": {key: path}}
         return subprocess.run([sys.executable, str(SECRETS_HOOK)], input=json.dumps(event), capture_output=True,
                               text=True, timeout=30)
 
     def test_testbed_instance_files_are_blocked(self):
         inst = "/p/.claude/testbeds/.instances/chat-1a2b3c4d/"
         for tool in ("Read", "Edit", "Write"):
-            for rel in ("secrets.json", "instance.json", "logs/backend.log", "logs"):
+            for rel in ("secrets.json", "instance.json", "logs/backend.log", "logs", "compose.env", ".tmp-x1y2",
+                        "lock.json", "data/../secrets.json", "data/backend/../../compose.env"):
                 with self.subTest(tool=tool, path=rel):
                     r = self.hook(tool, inst + rel)
                     self.assertEqual(r.returncode, 2, r.stderr)
@@ -137,6 +144,39 @@ class SecretsGuardTest(unittest.TestCase):
                      "/p/.claude/testbeds/.instances/chat-1a2b3c4d/data/backend/chat.db"):
             with self.subTest(path=path):
                 r = self.hook("Read", path)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_searches_of_the_instance_directory_are_blocked(self):
+        for tool in ("Grep", "Glob"):
+            for path in ("/p/.claude/testbeds/.instances", "/p/.claude/testbeds/.instances/",
+                         "/p/.claude/testbeds/.instances/chat-1a2b3c4d", ".claude/testbeds/.instances/chat-1a2b3c4d/logs",
+                         "/p/.claude/testbeds/.instances/chat-1a2b3c4d/data/.."):
+                with self.subTest(tool=tool, path=path):
+                    self.assertEqual(self.hook(tool, path, key="path").returncode, 2)
+            for path in ("/p/.claude/testbeds/.instances/chat-1a2b3c4d/data/backend", "/p/.claude/testbeds/runs", "/p"):
+                with self.subTest(tool=tool, path=path):
+                    self.assertEqual(self.hook(tool, path, key="path").returncode, 0)
+
+    def test_bash_reads_of_instance_state_are_blocked(self):
+        blocked = ["cat .claude/testbeds/.instances/chat-1a2b3c4d/secrets.json",
+                   "cat .claude/testbeds/.instances/*/compose.env",
+                   "grep -r token .claude/testbeds/.instances",
+                   "ls /p/.claude/testbeds/.instances/chat-1a2b3c4d",
+                   "tail -f '.claude/testbeds/.instances/chat-1a2b3c4d/logs/backend.log'",
+                   "cat .claude/testbeds/.instances/chat-1a2b3c4d/data/../instance.json",
+                   "cd .claude/testbeds && cat .instances/chat-1a2b3c4d/lock.json"]
+        for command in blocked:
+            with self.subTest(command=command):
+                r = secrets_bash(command)
+                self.assertEqual(r.returncode, 2, r.stderr)
+        allowed = ["sqlite3 .claude/testbeds/.instances/chat-1a2b3c4d/data/backend/chat.db 'select 1'",
+                   "ls .claude/testbeds/.instances/chat-1a2b3c4d/data/",
+                   "cat .claude/testbeds/runs/20261211-120000-abcdef/report.md",
+                   "python3 plugins/v1rus-core/scripts/v1rus-testbed status",
+                   "python3 plugins/v1rus-core/scripts/v1rus-testbed down --all --project /tmp/proj"]
+        for command in allowed:
+            with self.subTest(command=command):
+                r = secrets_bash(command)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 

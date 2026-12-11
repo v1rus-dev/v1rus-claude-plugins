@@ -32,7 +32,7 @@
 - [x] development     (P1–P7, implementer in 3 chunks)
 - [x] tests-written     (115 tests; late-signal bug found and fixed: Interrupts.ignore_after_interrupt)
 - [x] verified          (291 tests OK, docker 115 OK, check-plugins 0 errors, validate strict, py3.9 ast)
-- [ ] quality           (finalize PASS; T1: one review round)
+- [ ] quality           (review round 1: 21 findings fixed; re-review of fixes pending)
 - [ ] report
 
 ## Test loop log

@@ -73,7 +73,7 @@ DEFAULTS = {
     "cli": 60.0,                  # one cli step
     "sql": 5.0,                   # sqlite busy timeout
     "grace": 5.0,                 # SIGTERM -> SIGKILL
-    "settle": 0.2,                # log invariant settle interval
+    "settle": 0.2,                # log invariants: longest wait for a quiet log after a step
     "keep_runs": 20,
     "max_evidence_mb": 50,
     "tail_bytes": 64 * 1024,      # log excerpt per component
@@ -116,10 +116,10 @@ SECRET_PATH_PATTERNS = [
     r"local\.properties$",
     r"(^|[/\\])fastlane[/\\].*[Mm]atch",
     r"google-services\.json$|GoogleService-Info\.plist$",
-    r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances[/\\][^/\\]+[/\\](secrets\.json$|instance\.json$|logs([/\\]|$))",
+    r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances[/\\][^/\\]+[/\\](?!data([/\\]|$))",
     r"(^|[/\\])\.claude[/\\]testbeds[/\\]\.instances([/\\]|$)",
 ]
-SECRET_PATH_RX = [re.compile(p) for p in SECRET_PATH_PATTERNS]
+SECRET_PATH_RX = [re.compile(p, re.IGNORECASE) for p in SECRET_PATH_PATTERNS]   # as case-blind as the guard
 SENSITIVE_HEADERS = ("authorization", "cookie", "set-cookie", "proxy-authorization")
 BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "USER", "SHELL")
 MARKER_ENV = "V1RUS_TESTBED_INSTANCE"
@@ -368,13 +368,16 @@ class Redactor:
                json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
         return out
 
-    def add(self, value, name):
+    def add(self, value, name, warn=True):
+        """`warn=False`: a too-short value is skipped silently (derived values such as URL query parts)."""
         if value is None:
             return
         v = fmt_value(value)
         if not v:
             return
         if len(v) < self.MIN_LEN:
+            if not warn:
+                return
             w = "secret %s is shorter than %d characters and is not redacted" % (name, self.MIN_LEN)
             with self._lock:
                 if w not in self.warnings:
@@ -416,13 +419,26 @@ class Redactor:
             return {self.redact(k) if isinstance(k, str) else k: self.redact_obj(v) for k, v in obj.items()}
         return obj
 
+    def _pieces(self, text):
+        """[(start, end, text, is_marker)] of `text` with every secret form replaced by its marker."""
+        rx, forms = self._compiled()
+        if rx is None:
+            return [(0, len(text), text, False)]
+        pieces, pos = [], 0
+        for m in rx.finditer(text):
+            if m.start() > pos:
+                pieces.append((pos, m.start(), text[pos:m.start()], False))
+            pieces.append((m.start(), m.end(), self.marker(forms[m.group(0)]), True))
+            pos = m.end()
+        pieces.append((pos, len(text), text[pos:], False))
+        return pieces
+
     def tail(self, data, n):
         """Last ~n characters of `data` (bytes or str), redacted before the cut.
 
         The window read is n + the longest secret form, so a secret straddling the cut is still matched
         whole; the cut is made in original coordinates and keeps a straddling marker whole.
         """
-        rx, forms = self._compiled()
         extra = max(self.max_len, 1)
         truncated_window = False
         if isinstance(data, bytes):
@@ -436,31 +452,36 @@ class Redactor:
                 text = text[-(n + extra):]
                 truncated_window = True
         cut = max(len(text) - n, extra if truncated_window else 0)
-        if rx is None:
-            return text[cut:]
-        out, pos = [], 0
-        pieces = []
-        for m in rx.finditer(text):
-            if m.start() > pos:
-                pieces.append((pos, m.start(), text[pos:m.start()], False))
-            pieces.append((m.start(), m.end(), self.marker(forms[m.group(0)]), True))
-            pos = m.end()
-        pieces.append((pos, len(text), text[pos:], False))
-        for start, end, piece, is_marker in pieces:
+        out = []
+        for start, end, piece, is_marker in self._pieces(text):
             if end <= cut:
                 continue
-            if is_marker or start >= cut:
-                out.append(piece)
-            else:
-                out.append(piece[cut - start:])
+            out.append(piece if is_marker or start >= cut else piece[cut - start:])
         return "".join(out)
 
     def cap(self, data, n):
-        """First n characters of the redacted text -> (text, truncated)."""
-        text = self.redact(data)
-        if len(text) <= n:
-            return text, False
-        return text[:n], True
+        """First ~n characters of `data` (bytes or str), redacted before the cut -> (text, truncated).
+
+        Mirror of tail(): only a window of n + the longest secret form is decoded and scanned (4 bytes
+        per character for bytes), the cut is made in original coordinates and a marker straddling it
+        stays whole.
+        """
+        extra = max(self.max_len, 1)
+        if isinstance(data, (bytes, bytearray)):
+            window = 4 * (n + extra)
+            text = bytes(data[:window]).decode("utf-8", "replace")
+            truncated = len(data) > window or len(text) > n
+        else:
+            text = data[:n + extra]
+            truncated = len(data) > n
+        if not truncated:
+            return self.redact(text), False
+        out = []
+        for start, end, piece, is_marker in self._pieces(text):
+            if start >= n:
+                break
+            out.append(piece if is_marker or end <= n else piece[:n - start])
+        return "".join(out), True
 
 
 def mask_headers(headers):
@@ -682,6 +703,100 @@ def cli_argv(raw, scope):
     return [fmt_value(subst_str(a, scope)) if isinstance(a, str) else fmt_value(a) for a in items]
 
 
+# Programs that run an argument as code (S-1): name pattern -> (inline-code option letters, long
+# options, option letters that take a value, option letters after which the rest is the program's
+# own arguments). The argument after the option is re-parsed, so a value substituted into it is
+# code, not data.
+INLINE_CODE = (
+    (re.compile(r"^(sh|bash|zsh|dash|ksh|ash|mksh)$"), "c", (), "o", ""),
+    (re.compile(r"^python[0-9.]*$"), "c", (), "WX", "m"),
+    (re.compile(r"^(node|nodejs)$"), "ep", ("--eval", "--print"), "r", ""),
+    (re.compile(r"^perl[0-9.]*$"), "eE", (), "", ""),
+    (re.compile(r"^ruby[0-9.]*$"), "e", (), "rI", ""),
+)
+
+
+def inline_script(argv):
+    """argv (raw, before substitution) -> (program, index of the inline code argument) or None.
+
+    `sh -c CODE` (any option cluster with c; CODE is the first operand), `python -c CODE`, `node -e`,
+    `perl -e`, `ruby -e`; a leading `env [VAR=x]...` is looked through. Arguments after CODE are data.
+    """
+    i = 0
+    if argv and os.path.basename(argv[0]) == "env":
+        i = 1
+        while i < len(argv) and ("=" in argv[i] or argv[i].startswith("-")):
+            i += 1
+    if i >= len(argv) or "${" in argv[i]:
+        return None
+    prog = os.path.basename(argv[i])
+    if prog.endswith(".exe"):
+        prog = prog[:-4]
+    for rx, letters, longs, takes_value, stops in INLINE_CODE:
+        if not rx.match(prog):
+            continue
+        is_shell = letters == "c" and "o" in takes_value
+        has_c, j = False, i + 1
+        while j < len(argv):
+            a = argv[j]
+            if a in longs:
+                return prog, j + 1
+            if a == "--" or not a.startswith(("-", "+")) or a in ("-", "+"):
+                break
+            if a.startswith("--"):
+                j += 1
+                continue
+            opts = a[1:]
+            for k, ch in enumerate(opts):
+                if ch in stops:
+                    return None
+                if ch in letters:
+                    if is_shell:
+                        has_c = True
+                        break
+                    return prog, (j if opts[k + 1:] else j + 1)    # -e'code' or -e code
+                if ch in takes_value:
+                    if not opts[k + 1:]:
+                        j += 1                # the value is the next argument
+                    break
+            j += 1
+        if is_shell and has_c:
+            if j < len(argv) and argv[j] == "--":
+                j += 1
+            return prog, j
+        return None
+    return None
+
+
+STEP_CODE_HINT = ('use "shell": true (values reach the script through the environment) or pass it as a '
+                  "separate argument")
+TEMPLATE_CODE_HINT = "pass it as a separate argument or through the component env"
+
+
+def inline_script_problem(cmd, hint=STEP_CODE_HINT):
+    """A placeholder in the inline code of `sh -c`, `python -c`, ... -> message, else None."""
+    if isinstance(cmd, str):
+        try:
+            argv = shlex.split(cmd)
+        except ValueError:
+            return None
+    elif isinstance(cmd, list) and all(isinstance(x, str) for x in cmd):
+        argv = cmd
+    else:
+        return None
+    hit = inline_script(argv)
+    if hit is None or hit[1] >= len(argv):
+        return None
+    try:
+        names = [t for k, t in tokenize(argv[hit[1]]) if k == "ph"]
+    except SubstError:
+        return None
+    if not names:
+        return None
+    return "placeholder ${%s} inside the code %s runs: the value would be parsed as code; %s" % (
+        names[0], hit[0], hint)
+
+
 def shell_cmd(raw, scope=None):
     """Shell form (S-1): values never enter the command string.
 
@@ -691,12 +806,44 @@ def shell_cmd(raw, scope=None):
     identifier character follows). Either way the shell expands it to exactly one literal value.
     A placeholder inside single quotes (or `$'...'`) would stay literal there, so it is rejected;
     here-documents are rejected rather than guessed at. With scope=None only the checks run.
+
+    Limit: "one literal value" holds only where the shell does not evaluate the value again. In
+    `$((...))`, `((...))`, `[[ ... ]]`, `let` and `eval` it does (bash evaluates a variable's value as
+    an arithmetic expression, `a[$(cmd)]` included), so a placeholder there is rejected. Other
+    re-parsers inside the script - `declare -i`, `printf -v`, array subscripts, `sh -c "$V1RUS_ARG_1"`,
+    `source` - are not recognised: keep values out of them.
     Returns (command, env).
     """
     out, env, nums = [], {}, {}
     state = None                          # None | "'" | '"' | "$'"
+    arith = 0                             # open parens of a $((...)) / ((...)) being scanned
+    dbl_bracket = False                   # inside [[ ... ]]
+    evaluating = None                     # "let" / "eval" up to the end of that command
     i, n = 0, len(raw)
     while i < n:
+        if state in (None, '"'):
+            if arith == 0 and (raw.startswith("$((", i) or (state is None and raw.startswith("((", i))):
+                k = 3 if raw[i] == "$" else 2
+                out.append(raw[i:i + k])
+                i += k
+                arith = 2
+                continue
+            if arith and raw[i] == "(":
+                arith += 1
+            elif arith and raw[i] == ")":
+                arith -= 1
+        if state is None and arith == 0:
+            word_start = i == 0 or raw[i - 1] in " \t\n;&|("
+            if word_start and raw.startswith("[[", i) and raw[i + 2:i + 3] in (" ", "\t", "\n"):
+                dbl_bracket = True
+            elif dbl_bracket and raw.startswith("]]", i):
+                dbl_bracket = False
+            elif raw[i] in ";&|\n":
+                evaluating = None
+            elif word_start and evaluating is None:
+                for w in ("let", "eval"):
+                    if raw.startswith(w, i) and raw[i + len(w):i + len(w) + 1] in (" ", "\t"):
+                        evaluating = w
         if raw.startswith("$${", i):
             out.append("${")
             i += 3
@@ -710,6 +857,11 @@ def shell_cmd(raw, scope=None):
             if state in ("'", "$'"):
                 raise SubstError("placeholder ${%s} inside single quotes would not be expanded; "
                                  "use double quotes or none" % name)
+            where = "$((...))" if arith else "[[ ... ]]" if dbl_bracket else evaluating
+            if where:
+                raise SubstError("placeholder ${%s} inside %s: the shell evaluates the value again as code; "
+                                 "compare or compute outside the shell, or pass it to a command as an argument"
+                                 % (name, where))
             k = nums.setdefault(name, len(nums) + 1)
             var = "V1RUS_ARG_%d" % k
             if scope is not None:
@@ -1242,6 +1394,9 @@ class TemplateValidator:
             if not ((isinstance(cmd, str) and cmd) or
                     (isinstance(cmd, list) and cmd and all(isinstance(x, str) for x in cmd))):
                 P.add(f, jp(path, "cmd"), "must be an argv list or a command string")
+            msg = inline_script_problem(cmd, TEMPLATE_CODE_HINT)
+            if msg:
+                P.add(f, jp(path, "cmd"), msg)
         if "compose" in ready:
             if ready["compose"] is not True:
                 P.add(f, jp(path, "compose"), "must be true")
@@ -1453,7 +1608,16 @@ class StepChecker:
         if not isinstance(steps, list):
             self.P.add(file, path, "must be a list of steps")
             return
+        seen = {}
         for i, st in enumerate(steps):
+            # the runtime name is <prefix>.<name or position>: two equal names would share one record
+            # and one evidence directory
+            final = str(st.get("name") or (i + 1)) if isinstance(st, dict) else str(i + 1)
+            if final in seen:
+                self.P.add(file, jp(path, i, "name") if isinstance(st, dict) and st.get("name") else jp(path, i),
+                           "duplicate step name '%s' at this level (also %s)" % (final, jp(path, seen[final])))
+            else:
+                seen[final] = i
             self.step(st, file, jp(path, i), ctx)
 
     def step(self, st, file, path, ctx):
@@ -2140,6 +2304,7 @@ class Source:
     kind = None
     capabilities = frozenset()
     config_keys = frozenset({"notes"})
+    cheap_alive = True                    # alive() costs no external call: checked before every step
 
     def __init__(self, tb, c, spec):
         self.tb = tb
@@ -2160,7 +2325,8 @@ class Source:
     def start(self):
         raise NotImplementedError
 
-    def alive(self):
+    def alive(self, cached=False):
+        """`cached`: a source that polls something external may answer from its last poll."""
         return True
 
     def exited_reason(self):
@@ -2206,6 +2372,9 @@ class ProcessSource(Source):
                 shlex.split(cmd)
             except ValueError as e:
                 tv.P.add(file, jp(path, "cmd"), "cannot split: %s" % e)
+        msg = inline_script_problem(cmd, TEMPLATE_CODE_HINT)
+        if msg:
+            tv.P.add(file, jp(path, "cmd"), msg)
         cwd = spec.get("cwd")
         if cwd is not None:
             if not isinstance(cwd, str) or "${" in cwd or os.path.isabs(cwd):
@@ -2239,7 +2408,7 @@ class ProcessSource(Source):
         self.rec.update({"source": "process", "state": "up", "pgid": p.pid, "start": proc_start(p.pid),
                          "log": os.path.relpath(log, tb.inst.dir), "log_offset": offset})
 
-    def alive(self):
+    def alive(self, cached=False):
         if self.popen is not None:
             return self.popen.poll() is None
         r = self.rec
@@ -2279,6 +2448,7 @@ class ComposeSource(Source):
     kind = "compose"
     capabilities = frozenset({"lifecycle", "kill", "restart", "logs", "data_dir"})
     config_keys = frozenset({"file", "services", "env", "notes"})
+    cheap_alive = False                   # every alive() is a `docker compose ps`
 
     @classmethod
     def check_config(cls, spec, file, path, tv, c, compose_files):
@@ -2306,6 +2476,7 @@ class ComposeSource(Source):
         Source.__init__(self, tb, c, spec)
         self.follower = None
         self.last_ps = None
+        self.last_states = None
 
     @property
     def services(self):
@@ -2347,7 +2518,10 @@ class ComposeSource(Source):
                 raise TestbedError(c, "start", "cannot follow the compose logs: %s" % (e.strerror or e))
         self.follower = p
         self.rec["follower"] = {"pgid": p.pid, "start": proc_start(p.pid)}
-        self.check_published()
+        info = tb.inst.data["compose"]
+        if not info.get("published_checked"):  # the compose file does not change during an instance's life
+            info["published_checked"] = True
+            self.check_published()
 
     def ps(self):
         """Containers of this component's services (`ps -a --format json`; array or JSON lines)."""
@@ -2360,19 +2534,21 @@ class ComposeSource(Source):
         self.last_ps = json_records(out)
         return self.last_ps
 
-    def states(self):
+    def states(self, cached=False):
+        """{service: ps record} (None when ps failed); `cached` reuses the last poll if there is one."""
+        if cached and self.last_ps is not None:
+            return self.last_states
         recs = self.ps()
-        if recs is None:
-            return None
-        return {r.get("Service"): r for r in recs if isinstance(r, dict)}
+        self.last_states = None if recs is None else {r.get("Service"): r for r in recs if isinstance(r, dict)}
+        return self.last_states
 
-    def alive(self):
-        st = self.states()
+    def alive(self, cached=False):
+        st = self.states(cached)
         return st is not None and all((st.get(s) or {}).get("State") == "running" for s in self.services)
 
-    def healthy(self):
+    def healthy(self, cached=False):
         """-> (ok, description): every service running and healthy (or running without a healthcheck)."""
-        st = self.states()
+        st = self.states(cached)
         if st is None:
             return False, "docker compose ps failed"
         for s in self.services:
@@ -2576,9 +2752,32 @@ def http_call(base, method, path, query=None, headers=None, body=None, timeout=1
     try:
         conn.request(method, full, body=body, headers=headers or {})
         r = conn.getresponse()
-        return r.status, r.getheaders(), r.read()
+        # bounded like cli output: a huge or endless body must not fill memory (the rest is dropped)
+        return r.status, r.getheaders(), r.read(CAPTURE_LIMIT)
     finally:
         conn.close()
+
+
+class LogScanner:
+    """Incremental regex search in a growing component log from a byte offset: each poll reads only
+    the new bytes plus the partial last line of the previous read (one line of overlap), never the
+    whole window again. A pattern that spans a line break across two polls is not seen."""
+
+    def __init__(self, tb, c, start):
+        self.tb = tb
+        self.c = c
+        self.pos = start or 0
+        self.carry = b""
+
+    def search(self, rx):
+        if self.pos > self.tb.log_size(self.c):          # the log was replaced: start over
+            self.pos, self.carry = 0, b""
+        new = self.tb.log_bytes(self.c, self.pos)
+        self.pos += len(new)
+        buf = self.carry + new
+        cut = buf.rfind(b"\n") + 1
+        self.carry = buf[cut:]
+        return re.search(rx, buf.decode("utf-8", "replace")) is not None
 
 
 def wait_ready(tb, c, src):
@@ -2587,6 +2786,7 @@ def wait_ready(tb, c, src):
     timeout = parse_duration(ready.get("timeout"), DEFAULTS["ready"])
     pending = [(k, ready[k]) for k in READY_ORDER if k in ready]
     deadline = time.monotonic() + timeout
+    scanner = LogScanner(tb, c, (tb.inst.data["components"].get(c) or {}).get("log_offset"))
     last = ""
     while True:
         if tb.ctx.cancel.is_set():
@@ -2596,7 +2796,7 @@ def wait_ready(tb, c, src):
             raise ReadyFailure("process %s before it became ready" % src.exited_reason(),
                                port_conflict=bool(PORT_CONFLICT_RX.search(tail)))
         while pending:
-            ok, last = ready_check(tb, c, pending[0][0], pending[0][1], deadline)
+            ok, last = ready_check(tb, c, pending[0][0], pending[0][1], deadline, scanner)
             if not ok:
                 break
             pending.pop(0)
@@ -2607,8 +2807,8 @@ def wait_ready(tb, c, src):
         tb.ctx.cancel.wait(DEFAULTS["poll"])
 
 
-def ready_check(tb, c, kind, val, deadline):
-    """-> (ok, description of the last attempt)."""
+def ready_check(tb, c, kind, val, deadline, scanner=None):
+    """-> (ok, description of the last attempt). `scanner`: the LogScanner of a `log` check."""
     remaining = max(0.2, deadline - time.monotonic())
     if kind == "http":
         if isinstance(val, dict):
@@ -2635,14 +2835,15 @@ def ready_check(tb, c, kind, val, deadline):
         except (OSError, Undefined) as e:
             return False, "tcp %s: %s" % (val, e)
     if kind == "log":
-        text = tb.raw_log(c, None, since_start=True)
-        return bool(re.search(val, text)), "log /%s/ not seen yet" % val
+        if scanner is None:
+            scanner = LogScanner(tb, c, (tb.inst.data["components"].get(c) or {}).get("log_offset"))
+        return scanner.search(val), "log /%s/ not seen yet" % val
     if kind == "sql":
         path = tb.sql_path(c)
         if path is None or not os.path.exists(path):
             return False, "sql: database file not there yet"
         try:
-            conn = sqlite3.connect(sqlite_uri(path, "ro"), uri=True, timeout=min(1.0, remaining))
+            conn = sqlite_connect(path, "ro", min(1.0, remaining))
             try:
                 conn.execute(val).fetchall()
             finally:
@@ -2666,7 +2867,8 @@ def ready_check(tb, c, kind, val, deadline):
         return code == 0, "cmd exited with %d" % code
     if kind == "compose":
         src = tb.source(c)
-        return src.healthy() if isinstance(src, ComposeSource) else (False, "compose: not a compose component")
+        # wait_ready polled `ps` for alive() in this iteration already: one ps per iteration
+        return src.healthy(cached=True) if isinstance(src, ComposeSource) else (False, "compose: not a compose component")
     return False, "unknown readiness check %s" % kind
 
 
@@ -2674,6 +2876,24 @@ def sqlite_uri(path, mode):
     # The path goes into a URI: '?', '#' and '%' must be escaped or a crafted file name could add
     # parameters (mode=rwc) or truncate the path.
     return "file:%s?mode=%s" % (urllib.parse.quote(path, safe="/"), mode)
+
+
+def sqlite_authorizer(action, arg1, arg2, db_name, trigger):
+    """ATTACH and DETACH are denied (S-3): `ATTACH '/elsewhere.db'` and `VACUUM INTO '/elsewhere'` (an
+    attach underneath) would write outside the checked path. The anonymous temp database a plain
+    VACUUM attaches ('' or :memory:) has no file and stays allowed."""
+    if action == sqlite3.SQLITE_ATTACH and arg1 not in ("", ":memory:"):
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_DETACH:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+def sqlite_connect(path, mode, timeout):
+    """Every connection the runner opens: a URI with an explicit mode and the authorizer above."""
+    conn = sqlite3.connect(sqlite_uri(path, mode), uri=True, timeout=timeout)
+    conn.set_authorizer(sqlite_authorizer)
+    return conn
 
 
 # --------------------------------------------------------------------------- testbed runtime
@@ -2783,7 +3003,14 @@ class Testbed:
                     raise TestbedError(c, "start", str(e))
                 if urllib.parse.urlsplit(u).scheme not in ("http", "https") or not urllib.parse.urlsplit(u).hostname:
                     raise TestbedError(c, "start", "%s is not an http(s) URL" % v)
-                urls[s] = u.rstrip("/")
+                # The stored form differs from the value the redactor knows (no userinfo, no trailing
+                # slash): register it, and the parts that are secrets on their own (S-5).
+                ns, name = split_name(tokenize(v)[0][1])
+                urls[s] = strip_userinfo(u).rstrip("/")
+                if ns == "env":
+                    for form in (u.rstrip("/"), urls[s]):
+                        self.ctx.redactor.add(form, name)
+                register_url_parts(self.ctx.redactor, u, name)
             self.inst.data["components"][c]["urls"] = urls
 
     def component_env(self, c):
@@ -2794,28 +3021,29 @@ class Testbed:
         return out
 
     def role_vars(self):
+        """Role variables, expanded once. Raises TestbedError (stage seed) for an unset ${env:} and the like."""
         if self._role_vars is None:
             scope = self.scope()
             out = {}
             for r, role in self.roles.items():
                 vs = {}
                 for k, v in (role.get("vars") or {}).items():
-                    vs[k] = self.secrets[v["secret"]] if is_secret_ref(v) else subst(v, scope)
+                    try:
+                        vs[k] = self.secrets[v["secret"]] if is_secret_ref(v) else subst(v, scope)
+                    except (Undefined, SubstError) as e:
+                        raise TestbedError(role.get("component"), "seed", "role %s, variable %s: %s" % (r, k, e))
                 out[r] = vs
             self._role_vars = out
         return {r: dict(v) for r, v in self._role_vars.items()}
 
     # ---- logs
 
-    def raw_log(self, c, n=None, since_start=False):
-        """Raw component log text (unredacted: for pattern checks only, never printed)."""
-        rec = self.inst.data["components"].get(c) or {}
+    def raw_log(self, c, n=None):
+        """Raw component log text, the last n bytes (unredacted: for pattern checks only, never printed)."""
         path = self.inst.log_path(c)
         try:
             with open(path, "rb") as f:
-                if since_start:
-                    f.seek(rec.get("log_offset") or 0)
-                elif n:
+                if n:
                     f.seek(max(0, os.path.getsize(path) - n))
                 data = f.read()
         except OSError:
@@ -2831,11 +3059,11 @@ class Testbed:
         except OSError:
             return ""
 
-    def log_bytes(self, c, offset):
+    def log_bytes(self, c, offset, n=-1):
         try:
             with open(self.inst.log_path(c), "rb") as f:
                 f.seek(offset or 0)
-                return f.read()
+                return f.read(n)
         except OSError:
             return b""
 
@@ -2901,9 +3129,12 @@ class Testbed:
         for c in self.order():
             if self.tpl.source_kind(c) != "compose":
                 continue
-            env.update(self.component_env(c))
-            for k, v in (self.comps[c]["source"]["compose"].get("env") or {}).items():
-                env[k] = fmt_value(subst(v, scope))
+            try:
+                env.update(self.component_env(c))
+                for k, v in (self.comps[c]["source"]["compose"].get("env") or {}).items():
+                    env[k] = fmt_value(subst(v, scope))
+            except (Undefined, SubstError) as e:
+                raise TestbedError(c, "start", str(e))
         write_private(self.inst.p(info["env_file"]), "".join(dotenv_line(k, v) for k, v in sorted(env.items())))
 
     def start_component(self, c, seed=True, fresh=True, trace=None):
@@ -3132,9 +3363,52 @@ def reap_orphans(ctx, verbose=False):
 
 
 def load_redaction(ctx, inst):
+    """Secrets of an instance into the redactor, with the forms the instance stores URLs in (S-5)."""
     values, env_values = inst.load_secrets()
     for k, v in list(values.items()) + list(env_values.items()):
         ctx.redactor.add(v, k)
+    for k, v in env_values.items():
+        if is_http_url(v):
+            for form in (v.rstrip("/"), strip_userinfo(v).rstrip("/")):
+                ctx.redactor.add(form, k)
+            register_url_parts(ctx.redactor, v, k)
+    for k, v in ((inst.data or {}).get("vars") or {}).items():
+        register_url_parts(ctx.redactor, v, k)
+    for rec in ((inst.data or {}).get("components") or {}).values():
+        for u in ((rec or {}).get("urls") or {}).values():
+            register_url_parts(ctx.redactor, u, "url")
+
+
+def is_http_url(v):
+    try:
+        u = urllib.parse.urlsplit(v) if isinstance(v, str) else None
+    except ValueError:
+        return False
+    return u is not None and u.scheme in ("http", "https") and bool(u.netloc)
+
+
+def strip_userinfo(url):
+    """http://user:pw@host/x -> http://host/x (any output and the manifest show URLs without credentials)."""
+    if not is_http_url(url):
+        return url
+    u = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit(u._replace(netloc=u.netloc.rsplit("@", 1)[-1]))
+
+
+def register_url_parts(redactor, url, name):
+    """The password and the query values of a URL are secrets on their own: a later rewrite of the URL
+    (normalised, stripped, cut) must not show them."""
+    if not is_http_url(url):
+        return
+    u = urllib.parse.urlsplit(url)
+    try:
+        password = u.password
+    except ValueError:
+        password = None
+    if password:
+        redactor.add(password, name)
+    for _, v in urllib.parse.parse_qsl(u.query):
+        redactor.add(v, name, warn=False)
 
 
 # --------------------------------------------------------------------------- surfaces
@@ -3227,9 +3501,11 @@ def json_path(obj, path):
     return cur
 
 
-def short(v, n=200):
+def short(v, r, n=200):
+    """A value for a reason string, redacted by `r` BEFORE the cut: a cut secret no longer matches (S-5)."""
     s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-    return s if len(s) <= n else s[:n] + "..."
+    text, truncated = r.cap(s, n)
+    return text + "..." if truncated else text
 
 
 class HttpSurface(Surface):
@@ -3334,7 +3610,7 @@ class HttpSurface(Surface):
             except (OSError, http.client.HTTPException) as e:
                 err = "%s %s: connection failed: %s" % (method, path, e)
             if err is None:
-                problems = http_expect(status, rheaders, data, expect)
+                problems = http_expect(status, rheaders, data, expect, tb.ctx.redactor)
                 if not problems:
                     break
             if not wait_s or time.monotonic() >= deadline or tb.ctx.cancel.is_set():
@@ -3361,7 +3637,7 @@ class HttpSurface(Surface):
                           evidence=evidence(status, rheaders, data))
 
 
-def http_expect(status, headers, data, expect):
+def http_expect(status, headers, data, expect, r):
     problems = []
     want = expect.get("status")
     if want is not None:
@@ -3388,16 +3664,16 @@ def http_expect(status, headers, data, expect):
                 elif got is MISSING:
                     problems.append("json %s: not found" % e["path"])
                 elif "equals" in e and got != e["equals"]:
-                    problems.append("json %s: expected %s, got %s" % (e["path"], short(e["equals"]), short(got)))
+                    problems.append("json %s: expected %s, got %s" % (e["path"], short(e["equals"], r), short(got, r)))
                 elif "contains" in e:
                     want_c = e["contains"]
                     ok = (want_c in got) if isinstance(got, list) else (fmt_value(want_c) in fmt_value(got))
                     if not ok:
-                        problems.append("json %s: expected to contain %s, got %s" % (e["path"], short(want_c), short(got)))
+                        problems.append("json %s: expected to contain %s, got %s" % (e["path"], short(want_c, r), short(got, r)))
     bc = expect.get("body_contains")
     for want_b in ([bc] if isinstance(bc, str) else bc or []):
         if want_b not in text:
-            problems.append("body: expected to contain %s" % short(want_b))
+            problems.append("body: expected to contain %s" % short(want_b, r))
     return problems
 
 
@@ -3459,6 +3735,10 @@ class CliSurface(Surface):
                         P.add(file, jp(path, "run"), "cannot split: %s" % e)
             else:
                 P.add(file, jp(path, "run"), "must be an argv list or a command string")
+            if shell is not True:
+                msg = inline_script_problem(run)
+                if msg:
+                    P.add(file, jp(path, "run"), msg)
         if "stdin" in st and not isinstance(st["stdin"], str):
             P.add(file, jp(path, "stdin"), "must be a string")
         if "env" in st and (not isinstance(st["env"], dict) or not all(VAR_RX.match(k) for k in st["env"])):
@@ -3553,11 +3833,15 @@ class CliSurface(Surface):
         out_t, err_t = stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
         problems = []
         want = expect.get("exit", 0)
+        if shell and code in (126, 127) and code != want:
+            # the shell's own "not found / not executable": the step could not run, the product did not fail
+            return StepResult("error", "command not found / not executable (exit %d)" % code, action=action,
+                              evidence=ev)
         if code != want:
             problems.append("exit: expected %s, got %s" % (want, code))
         for k, text in (("stdout", out_t), ("stderr", err_t)):
             if k + "_contains" in expect and fmt_value(expect[k + "_contains"]) not in text:
-                problems.append("%s: expected to contain %s" % (k, short(fmt_value(expect[k + "_contains"]))))
+                problems.append("%s: expected to contain %s" % (k, short(fmt_value(expect[k + "_contains"]), tb.ctx.redactor)))
             if k + "_regex" in expect and not re.search(expect[k + "_regex"], text):
                 problems.append("%s: no match for /%s/" % (k, expect[k + "_regex"]))
         if problems:
@@ -3626,9 +3910,19 @@ def check_denied(tb, real, given=None):
         raise PathRejected("%s matches a protected path pattern" % rel)
 
 
-def open_checked(lexical, real, flags, mode=0o644):
+def file_identity(real):
+    """(st_dev, st_ino) of the file the realpath check approved; None when it does not exist yet."""
+    try:
+        st = os.stat(real)
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def open_checked(lexical, real, flags, ident, mode=0o644):
     """Open without following a final symlink, then prove the fd is the file the realpath check
-    approved (same st_dev/st_ino): a swap between check and open is an error, never a write elsewhere."""
+    approved: its (st_dev, st_ino) taken at check time. A file that did not exist then (a create) must
+    still resolve to the same realpath. A swap between check and open is an error, never a write elsewhere."""
     try:
         fd = os.open(lexical, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), mode)
     except OSError as e:
@@ -3636,8 +3930,12 @@ def open_checked(lexical, real, flags, mode=0o644):
             raise PathRejected("%s is a symbolic link" % os.path.basename(lexical))
         raise
     try:
-        st, want = os.fstat(fd), os.stat(real)
-        if (st.st_dev, st.st_ino) != (want.st_dev, want.st_ino):
+        st = os.fstat(fd)
+        if ident is None:
+            if os.path.realpath(lexical) != real:
+                raise PathRejected("%s changed while it was opened" % os.path.basename(lexical))
+            ident = file_identity(real)
+        if (st.st_dev, st.st_ino) != ident:
             raise PathRejected("%s changed while it was opened" % os.path.basename(lexical))
     except BaseException:
         os.close(fd)
@@ -3702,7 +4000,8 @@ class FilesSurface(Surface):
         return allowed_root(self.tb, p if os.path.isabs(p) else os.path.join(self.tb.ctx.loc.project, p))
 
     def target(self, p):
-        """-> (lexical path under the real root, realpath); every check before anything is opened."""
+        """-> (lexical path under the real root, realpath, identity at check time); every check before
+        anything is opened."""
         if not isinstance(p, str) or not p:
             raise PathRejected("path must be a non-empty string")
         if os.path.isabs(p) or p.startswith("\\"):
@@ -3714,7 +4013,7 @@ class FilesSurface(Surface):
         if not inside(real, root) or real == root:
             raise PathRejected("%s leaves the surface root" % p)
         check_denied(self.tb, real, norm)
-        return lexical, real
+        return lexical, real, file_identity(real)
 
     def execute(self, step, scope):
         p = fmt_value(subst(step["path"], scope))
@@ -3723,7 +4022,7 @@ class FilesSurface(Surface):
         wait_s = None if not wait else (DEFAULTS["wait"] if wait is True else parse_duration(wait))
         action = {"path": p, "op": "write" if "write" in step else ("read" if step.get("read") else "check")}
         try:
-            lexical, real = self.target(p)
+            lexical, real, ident = self.target(p)
             if "write" in step:
                 text = fmt_value(subst(step["write"], scope))
                 parent = os.path.dirname(lexical)
@@ -3731,14 +4030,16 @@ class FilesSurface(Surface):
                 # the parents were created below an approved path; re-check in case one was swapped meanwhile
                 if not inside(os.path.realpath(parent), self.root()):
                     raise PathRejected("%s leaves the surface root" % p)
-                fd = open_checked(lexical, real, os.O_WRONLY | os.O_CREAT)
+                fd = open_checked(lexical, real, os.O_WRONLY | os.O_CREAT, ident)
                 with os.fdopen(fd, "wb") as f:
                     f.truncate(0)
                     f.write(text.encode("utf-8"))
                 action["bytes"] = len(text.encode("utf-8"))
             deadline = time.monotonic() + (wait_s or 0)
             while True:
-                content, problems = self.check(lexical, real, expect, step.get("read") is True)
+                # checked again on every poll: the product may create or atomically replace the file
+                lexical, real, ident = self.target(p)
+                content, problems = self.check(lexical, real, ident, expect, step.get("read") is True)
                 if not problems or not wait_s or time.monotonic() >= deadline or self.tb.ctx.cancel.is_set():
                     break
                 self.tb.ctx.cancel.wait(DEFAULTS["poll"])
@@ -3758,11 +4059,12 @@ class FilesSurface(Surface):
             captures[var] = {"value": content, "secret": secret}
         return StepResult("pass", "", captures=captures, action=action, evidence=ev)
 
-    def check(self, lexical, real, expect, must_exist):
+    def check(self, lexical, real, ident, expect, must_exist):
         """-> (content or None when absent, problems)."""
+        r = self.tb.ctx.redactor
         content = None
         if os.path.lexists(lexical):
-            fd = open_checked(lexical, real, os.O_RDONLY)
+            fd = open_checked(lexical, real, os.O_RDONLY, ident)
             with os.fdopen(fd, "rb") as f:
                 content = f.read(CAPTURE_LIMIT).decode("utf-8")
         problems = []
@@ -3774,9 +4076,9 @@ class FilesSurface(Surface):
             return content, ["file not found"]
         if content is not None:
             if "contains" in expect and fmt_value(expect["contains"]) not in content:
-                problems.append("contains: expected %s in the file" % short(fmt_value(expect["contains"])))
+                problems.append("contains: expected %s in the file" % short(fmt_value(expect["contains"]), r))
             if "equals" in expect and content != fmt_value(expect["equals"]):
-                problems.append("equals: expected %s, got %s" % (short(fmt_value(expect["equals"])), short(content)))
+                problems.append("equals: expected %s, got %s" % (short(fmt_value(expect["equals"]), r), short(content, r)))
         return content, problems
 
 
@@ -3835,7 +4137,8 @@ class LogsSurface(Surface):
             timeout = parse_duration(w.get("timeout"), DEFAULTS["wait"])
             action["wait"] = w["regex"]
             deadline = time.monotonic() + timeout
-            while not re.search(w["regex"], tb.log_since(c, start)):
+            scanner = LogScanner(tb, c, start)
+            while not scanner.search(w["regex"]):
                 if time.monotonic() >= deadline or tb.ctx.cancel.is_set():
                     return StepResult("fail", "log /%s/ not seen within %s" % (w["regex"], fmt_duration(timeout)),
                                       action=action)
@@ -3958,7 +4261,7 @@ class SqlSurface(Surface):
         ev = {"action": action}
         try:
             if ex:
-                conn = sqlite3.connect(sqlite_uri(real, "rw"), uri=True, timeout=timeout)
+                conn = sqlite_connect(real, "rw", timeout)
                 try:
                     cur = conn.execute(ex["sql"], ex_params if ex_params is not None else ())
                     conn.commit()
@@ -3969,14 +4272,14 @@ class SqlSurface(Surface):
             if query:
                 deadline = time.monotonic() + (wait_s or 0)
                 while True:
-                    conn = sqlite3.connect(sqlite_uri(real, "ro"), uri=True, timeout=timeout)
+                    conn = sqlite_connect(real, "ro", timeout)
                     try:
                         cur = conn.execute(query, q_params if q_params is not None else ())
                         rows = [list(r) for r in cur.fetchall()]
                         cols = [d[0] for d in cur.description or []]
                     finally:
                         conn.close()
-                    problems = sql_expect(cols, rows, checks)
+                    problems = sql_expect(cols, rows, checks, tb.ctx.redactor)
                     if not problems or not wait_s or time.monotonic() >= deadline or tb.ctx.cancel.is_set():
                         break
                     tb.ctx.cancel.wait(DEFAULTS["poll"])
@@ -4020,12 +4323,12 @@ def same_value(got, want):
     return got is not None and want is not None and fmt_value(got) == fmt_value(want)
 
 
-def sql_expect(cols, rows, checks):
+def sql_expect(cols, rows, checks, r):
     problems = []
     if "equals" in checks:
         got = rows[0][0] if rows and rows[0] else None
         if not same_value(got, checks["equals"]):
-            problems.append("equals: expected %s, got %s" % (short(checks["equals"]), short(got)))
+            problems.append("equals: expected %s, got %s" % (short(checks["equals"], r), short(got, r)))
     if "count" in checks and len(rows) != checks["count"]:
         problems.append("count: expected %s rows, got %d" % (checks["count"], len(rows)))
     if "empty" in checks and (not rows) != bool(checks["empty"]):
@@ -4037,7 +4340,7 @@ def sql_expect(cols, rows, checks):
                 (all(same_value(g.get(k), v) for k, v in w.items()) and set(g) >= set(w)) if isinstance(w, dict)
                 else (isinstance(w, list) and len(w) == len(g) and all(same_value(a, b) for a, b in zip(g, w)))
                 for g, w in zip(got, want)):
-            problems.append("rows: expected %s, got %s" % (short(want), short(rows)))
+            problems.append("rows: expected %s, got %s" % (short(want, r), short(rows, r)))
     return problems
 
 
@@ -4131,10 +4434,13 @@ class Evidence:
         return text
 
     def prepare(self, obj):
+        """Redacted copy, one pass: bodies (bytes) redacted and capped, every other string redacted."""
         if isinstance(obj, (bytes, bytearray)):
             return self.body(bytes(obj))
+        if isinstance(obj, str):
+            return self.r.redact(obj)
         if isinstance(obj, dict):
-            return {str(k): self.prepare(v) for k, v in obj.items()}
+            return {self.r.redact(str(k)): self.prepare(v) for k, v in obj.items()}
         if isinstance(obj, (list, tuple)):
             return [self.prepare(x) for x in obj]
         return obj
@@ -4143,7 +4449,7 @@ class Evidence:
         """One evidence file -> its path relative to the run dir."""
         path = os.path.join(d, name)
         if name.endswith(".json"):
-            write_json(path, self.r.redact_obj(self.prepare(obj)))
+            write_json(path, self.prepare(obj))
         else:
             write_json(path, self.prepare(obj) if isinstance(obj, bytes) else self.r.redact(obj))
         return self.rel(path)
@@ -4178,10 +4484,12 @@ class Evidence:
         write_json(path, "".join(json.dumps(self.r.redact_obj(o), ensure_ascii=False) + "\n" for o in objs))
 
     def snapshot_log(self, attempt_dir, tb, c, start):
-        """Redacted tail (64 KB) of a component log for the scenario window."""
+        """Redacted tail (64 KB) of a component log for the scenario window; only the tail window is read."""
+        n = DEFAULTS["tail_bytes"]
         try:
-            with open(tb.inst.log_path(c), "rb") as f:
-                f.seek(start or 0)
+            path = tb.inst.log_path(c)
+            with open(path, "rb") as f:
+                f.seek(max(start or 0, os.path.getsize(path) - n - 4 * max(self.r.max_len, 1)))
                 data = f.read()
         except OSError:
             return None
@@ -4189,7 +4497,7 @@ class Evidence:
             return None
         path = os.path.join(attempt_dir, "logs", c + ".log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_json(path, self.r.tail(data, DEFAULTS["tail_bytes"]))
+        write_json(path, self.r.tail(data, n))
         return self.rel(path)
 
     def drop_passed(self, attempt_dir):
@@ -4269,7 +4577,10 @@ def prune_runs(runs_dir, keep, current=None):
 
 class FlakyLedger:
     """runs/flaky.json: one entry per flaky mark, appended atomically under runs/flaky.lock (AC-10).
-    It lives with the evidence (runs/ is git-ignored) and is never committed."""
+    It lives with the evidence (runs/ is git-ignored) and is never committed; only the newest KEEP
+    entries are kept, so the file stays small."""
+
+    KEEP = 500
 
     def __init__(self, runs_dir):
         self.dir = runs_dir
@@ -4293,7 +4604,7 @@ class FlakyLedger:
         with Lock(self.lock_path):
             entries = self.entries()
             entries.append(entry)
-            write_json(self.file, {"schema": SCHEMA, "entries": entries})
+            write_json(self.file, {"schema": SCHEMA, "entries": entries[-self.KEEP:]})
 
 
 # --------------------------------------------------------------------------- steps
@@ -4534,23 +4845,15 @@ class ScenarioRun:
             lf = frame.child(prefix="%s.%s" % (name, lane), lane=lane, flow=Flow(frame.flow.stopped),
                              actor=lane if is_role else frame.actor,
                              component=None if is_role else frame.component,
-                             locals_=frame.locals + ({"vars": {}, "unverified": {}},))
+                             locals_=frame.locals + ({"vars": {}, "unverified": {}, "roles": {}},))
             frames.append(lf)
             threads.append(threading.Thread(target=self.lane, args=(steps, lf), name="lane-" + lane, daemon=True))
         for t in threads:
             t.start()
         for t in threads:
             t.join()
-        for lf in frames:                 # lane-local captures become visible at the join
-            target = frame.locals[-1] if frame.locals else {"vars": self.vars, "unverified": self.unverified}
-            mine = lf.locals[-1]
-            for k, v in mine["vars"].items():
-                target["vars"][k] = v
-                target["unverified"].pop(k, None)
-            target["unverified"].update(mine["unverified"])
-            if lf.flow.failed:
-                frame.flow.stopped = True
-                frame.flow.failed = True
+        for lf in frames:
+            self.join_lane(frame, lf)
         if before is not None and not self.ctx.cancel.is_set():
             hits = self.watch.check(before)
             if hits:                      # lane lines are attributed to the join (AC-17)
@@ -4558,6 +4861,24 @@ class ScenarioRun:
                 res = StepResult("pass", "log invariants of the parallel block")
                 self.apply_log_hits(rec, res, hits)
                 self.record(rec, res, frame)
+
+    def join_lane(self, frame, lf):
+        """Lane-local captures (plain and `include ... as` role variables) become visible at the join."""
+        target = frame.locals[-1] if frame.locals else \
+            {"vars": self.vars, "unverified": self.unverified, "roles": self.role_vars}
+        mine = lf.locals[-1]
+        with self.lock:
+            for k, v in mine["vars"].items():
+                target["vars"][k] = v
+                target["unverified"].pop(k, None)
+            for r, values in mine["roles"].items():
+                target["roles"].setdefault(r, {}).update(values)
+                for k in values:
+                    target["unverified"].pop("role:%s.%s" % (r, k), None)
+            target["unverified"].update(mine["unverified"])
+        if lf.flow.failed:
+            frame.flow.stopped = True
+            frame.flow.failed = True
 
     def lane(self, steps, frame):
         try:
@@ -4569,22 +4890,34 @@ class ScenarioRun:
     # ---- variables
 
     def scope(self, frame, actor):
-        vs, unv = dict(self.vars), dict(self.unverified)
-        for loc in frame.locals:
-            vs.update(loc["vars"])
-            for k in loc["vars"]:
-                unv.pop(k, None)
-            unv.update(loc["unverified"])
-        s = Scope(STEP_NS, tb=self.tb, cli_vars=self.R.cli_vars, actor=actor, role_vars=self.role_vars, vars=vs,
+        with self.lock:
+            vs, unv, rv = dict(self.vars), dict(self.unverified), self.role_vars
+            for loc in frame.locals:
+                vs.update(loc["vars"])
+                for k in loc["vars"]:
+                    unv.pop(k, None)
+                if loc["roles"]:
+                    if rv is self.role_vars:
+                        rv = {r: dict(v) for r, v in self.role_vars.items()}
+                    for r, values in loc["roles"].items():
+                        rv.setdefault(r, {}).update(values)
+                        for k in values:
+                            unv.pop("role:%s.%s" % (r, k), None)
+                unv.update(loc["unverified"])
+        s = Scope(STEP_NS, tb=self.tb, cli_vars=self.R.cli_vars, actor=actor, role_vars=rv, vars=vs,
                   run=self.run, unverified=unv)
         s.window = self.log_start
         return s
 
     def capture_target(self, frame, var):
-        """-> (values dict, unverified dict, key in the unverified dict)."""
+        """-> (values dict, unverified dict, key in the unverified dict). Inside a lane everything goes
+        to the lane-local layer (role variables of an `include ... as` too) until the join."""
         if frame.include_as:
-            return self.role_vars.setdefault(frame.include_as, {}), self.unverified, \
-                "role:%s.%s" % (frame.include_as, var)
+            key = "role:%s.%s" % (frame.include_as, var)
+            if frame.locals:
+                loc = frame.locals[-1]
+                return loc["roles"].setdefault(frame.include_as, {}), loc["unverified"], key
+            return self.role_vars.setdefault(frame.include_as, {}), self.unverified, key
         if frame.locals:
             return frame.locals[-1]["vars"], frame.locals[-1]["unverified"], var
         return self.vars, self.unverified, var
@@ -4617,11 +4950,14 @@ class ScenarioRun:
             comp = self.tb.roles[actor]["component"]
         return actor if actor is not None else frame.actor, comp
 
-    def gone(self, comp):
-        """fail for a component this scenario killed, error for one that died on its own (None: alive)."""
+    def gone(self, comp, probe=True):
+        """fail for a component this scenario killed, error for one that died on its own (None: alive).
+        probe=False: only the free checks (the kill record, a cheap alive())."""
         if comp in self.killed:
             return StepResult("fail", "component killed by this scenario")
         src = self.tb.source(comp)
+        if not probe and not src.cheap_alive:
+            return None
         if "lifecycle" in src.capabilities and not src.alive():
             how = "killed by an earlier scenario" if self.tb.inst.data["components"][comp].get("state") == "killed" \
                 else "process " + src.exited_reason()
@@ -4640,12 +4976,19 @@ class ScenarioRun:
         s = st["surface"]
         rec.update(actor=actor, component=comp, surface=s)
         surface = self.tb.surface(comp, s)
-        res = self.missing(comp, s, surface.needed(st), surface.capabilities) or self.gone(comp)
+        res = self.missing(comp, s, surface.needed(st), surface.capabilities) or self.gone(comp, probe=False)
         if res:
             return res
         res = surface.execute(st, self.scope(frame, actor))
         if res.verdict == "pass" and http_5xx_violation(self.tb, comp, st, res, surface):
             res.verdict, res.reason = "fail", "invariant: 5xx (status %d)" % res.status
+        if res.verdict in ("fail", "error") and not self.tb.source(comp).cheap_alive:
+            # A costly alive() (docker compose ps) runs only after a failure (refused, 5xx, timeout,
+            # a mismatch): a component that is down turns the step into "not running".
+            gone = self.gone(comp)
+            if gone:
+                gone.action, gone.evidence = res.action, res.evidence
+                return gone
         return res
 
     def k_kill(self, st, frame, rec):
@@ -4744,10 +5087,13 @@ def http_5xx_violation(tb, comp, st, res, surface):
 
 
 class LogWatch:
-    """New component log lines matched against `invariants.log_errors` (AC-17). It sleeps the settle
-    interval only when a log grew since the step began, so a step that logs nothing costs nothing."""
+    """New component log lines matched against `invariants.log_errors` (AC-17). Only when a log grew
+    since the step began does it wait - until the log is quiet (unchanged for one QUIET poll and
+    ending with a newline), `settle` being the upper bound - so a step that logs nothing costs
+    nothing and one that logs a line costs about one poll."""
 
     MAX_HITS = 20
+    QUIET = 0.02
 
     def __init__(self, tb, fail_only=False):
         self.tb = tb
@@ -4771,6 +5117,21 @@ class LogWatch:
         with self.lock:
             self.checked = self.sizes()
 
+    def ends_line(self, c, size):
+        return size == 0 or self.tb.log_bytes(c, size - 1, 1) == b"\n"
+
+    def quiet(self, grown, sizes):
+        """Wait until the grown logs stop growing and end with a full line, at most `settle`.
+        -> the sizes at that moment: the window this check reads (later bytes belong to the next step)."""
+        deadline = time.monotonic() + max(self.cfg[c]["settle"] for c in grown)
+        while True:
+            if self.tb.ctx.cancel.wait(self.QUIET):
+                return self.sizes()
+            now = self.sizes()
+            if (now == sizes and all(self.ends_line(c, now[c]) for c in grown)) or time.monotonic() >= deadline:
+                return now
+            sizes = now
+
     def check(self, before=None, final=False):
         """-> [(component, line, fail_mode)] for lines logged since the last check. `before`: log sizes
         at step start (None: compare with the last check). Only complete lines unless `final`."""
@@ -4778,14 +5139,14 @@ class LogWatch:
         grown = [c for c in self.cfg if sizes[c] > (before if before is not None else self.checked).get(c, 0)]
         if not grown:
             return []
-        self.tb.ctx.cancel.wait(max(self.cfg[c]["settle"] for c in grown))
+        end = self.quiet(grown, sizes)
         hits = []
         with self.lock:
             for c, cfg in sorted(self.cfg.items()):
                 start = self.checked.get(c, 0)
-                if start > self.tb.log_size(c):
+                if start > end[c]:
                     start = 0
-                data = self.tb.log_bytes(c, start)
+                data = self.tb.log_bytes(c, start, end[c] - start)
                 if not final:
                     data = data[:data.rfind(b"\n") + 1]
                 self.checked[c] = start + len(data)
@@ -4823,12 +5184,13 @@ def combine_retry(first, second):
 
 
 def run_exit(scenario_verdicts, testbed_error=False, interrupted=False):
-    """1 if anything failed (never hidden by a later error); else 2 for errors, a broken testbed or an
-    interruption; else 3 for unverified; else 0."""
+    """1 if anything failed (never hidden by a later error); else 2 for errors, a scenario that was
+    not reached (whatever stopped it), a broken testbed or an interruption; else 3 for unverified;
+    else 0."""
     vs = set(scenario_verdicts)
     if "fail" in vs:
         return EXIT_FAIL
-    if "error" in vs or testbed_error or interrupted:
+    if "error" in vs or "not reached" in vs or testbed_error or interrupted:
         return EXIT_ERROR
     if "unverified" in vs:
         return EXIT_UNVERIFIED
@@ -4867,6 +5229,8 @@ class Runner:
         self.reset_first = False
         self.ledger = FlakyLedger(ctx.loc.runs)
         self.evidence_summary = {"total_bytes": None, "cap_bytes": None, "truncated": [], "deleted": []}
+        for k, v in cli_vars.items():
+            register_url_parts(ctx.redactor, v, k)
 
     def fragment(self, real):
         if real not in self.fragments:
@@ -4882,6 +5246,14 @@ class Runner:
             return
         with self.evidence._lock:
             self.missing_caps.setdefault("%s.%s" % (c, s), set()).update(caps)
+
+    def fail_internal(self, during):
+        """A runner bug (any exception that is not a TestbedError): the run is an error, never a pass.
+        The redacted traceback goes to stderr; result.json names stage `internal`."""
+        e = sys.exc_info()[1]
+        self.ctx.out.err(traceback.format_exc().rstrip("\n"))
+        self.testbed_error = {"component": None, "stage": "internal", "during": during, "log": None,
+                              "message": self.ctx.redactor.redact("%s: %s" % (type(e).__name__, e))}
 
     def fail_testbed(self, e, during="up"):
         log = None
@@ -4993,7 +5365,8 @@ class Runner:
                 "scenario_hashes": {s["id"]: sha256_file(f) for f, s in self.selection if os.path.isfile(f)},
                 "instance": inst.id if inst else None, "label": (inst.data or {}).get("label") if inst else None,
                 "temporary": self.temporary, "selection": [s["id"] for _, s in self.selection],
-                "vars": self.cli_vars, "components": comps, "surfaces": surfaces,
+                "vars": {k: strip_userinfo(v) for k, v in self.cli_vars.items()}, "components": comps,
+                "surfaces": surfaces,
                 "timings": dict(self.timings, total=round(time.monotonic() - self.t0, 3)),
                 "secret_warnings": list(self.ctx.redactor.warnings), "validate_warnings": self.validate_warnings,
                 "resets": self.resets, "evidence": self.evidence_summary,
@@ -5282,8 +5655,24 @@ def component_line(inst, c, rec):
         return "  %s  external  %s" % (c, urls or "-")
     if src == "compose":
         return "  %s  compose  %s  %s%s" % (c, ",".join(rec.get("containers") or []) or "-",
-                                            rec.get("state") or "?", port_txt)
+                                            compose_state(inst, rec), port_txt)
     return "  %s  %s  %s" % (c, src, rec.get("state") or "?")
+
+
+def compose_state(inst, rec):
+    """What docker says now (the stored state may be stale): running, or the state of the first service
+    that is not running; `?` when docker cannot be asked."""
+    services = rec.get("services") or []
+    if not services or not (inst.data or {}).get("compose"):
+        return "?"
+    code, out = compose_run(inst, ["ps", "-a", "--format", "json"] + services, timeout=10.0)
+    if code != 0:
+        return "?"
+    states = {r.get("Service"): r.get("State") for r in json_records(out) if isinstance(r, dict)}
+    for s in services:
+        if states.get(s) != "running":
+            return states.get(s) or "missing"
+    return "running"
 
 
 def cmd_status(args, ctx):
@@ -5511,9 +5900,17 @@ def run_selected(args, ctx, tpl, selection, cli_vars, keep_runs, cap, warnings):
             else:
                 R.fail_testbed(e)
                 report_testbed_error(ctx, e, "testbed failed")
+        except Exception:
+            R.fail_internal("up")
         R.write_manifest()
         if R.testbed_error is None and not R.interrupted:
-            R.run_scenarios()
+            try:
+                R.run_scenarios()
+            except TestbedError as e:
+                R.fail_testbed(e, during="run")
+                report_testbed_error(ctx, e, "testbed failed")
+            except Exception:
+                R.fail_internal("run")
         else:
             R.results = [R.not_reached(s) for _, s in selection]
         R.interrupted = R.interrupted or ctx.cancel.is_set()

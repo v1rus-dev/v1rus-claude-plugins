@@ -154,13 +154,15 @@ projects through the `compose` source.
   assumptions; Linux and macOS (process start time via `/proc` on Linux and `ps -o lstart=` on macOS).
   On Windows `up` and `run` exit 2 with "not supported on Windows yet"; `validate` works. `v1rus-core`
   gets a minor bump; README gets one entry. No new agent, skill, command or hook; `secrets-guard.py`
-  gets one more blocked-path pattern (instance `secrets.json`, `instance.json`, `logs/`) in the same
-  minor bump; nothing in the always-on context changes.
+  closes the instance directory (everything under `.instances/<id>/` but `data/`) to file tools,
+  Grep/Glob paths and Bash reads, matching normalised paths, in the same minor bump; nothing in the
+  always-on context changes.
 - **AC-17** — Invariants checked by code without an expectation in the scenario: an HTTP 5xx response
   to a step (unless the step expects that status, and not while a `wait` is polling) **fails** that
   step with `invariant: 5xx`. New log lines matching a component's error pattern
   (`invariants.log_errors`, case-sensitive, default `Traceback|FATAL|panic:`) are checked after each
-  step with a short settle interval (default 200 ms) and reported as **suspect** (in `report.md` and
+  step once the log is quiet (polled every 20 ms: unchanged and ending with a full line; `settle`,
+  default 200 ms, is the upper bound) and reported as **suspect** (in `report.md` and
   `result.json`, not failing) unless the component sets `invariants.log_errors_fail: true`. Lines in
   the window of a `kill`/`restart` are ignored; in a `parallel` block a hit is attributed to the join;
   during seed or reset a 5xx or a fail-mode log hit is an `error`. Invariants can be switched off per
@@ -227,7 +229,7 @@ the runner's own subprocesses are outside them).
 
 - New: `plugins/v1rus-core/scripts/v1rus-testbed`; `tests/test_testbed.py`; `tests/testbed_demo/`.
 - Changed: `plugins/v1rus-core/.claude-plugin/plugin.json` (minor bump), `plugins/v1rus-core/README.md`,
-  `plugins/v1rus-core/hooks/secrets-guard.py` (one blocked-path pattern) and its test.
+  `plugins/v1rus-core/hooks/secrets-guard.py` (instance-directory patterns) and its test.
 - Unchanged: every skill, agent, command, the other hooks and the charter.
 
 ## Out of scope

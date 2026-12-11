@@ -17,7 +17,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -75,6 +77,13 @@ class DemoProject:
         return subprocess.run(cmd, cwd=str(self.root), env=env or self.env(), capture_output=True, text=True,
                               timeout=timeout * SLOW, stdin=subprocess.DEVNULL)
 
+    def validate(self, name):
+        """`validate` in this process (no subprocess needed: it starts nothing) -> CompletedProcess."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = tb.main(["validate", name, "--project", str(self.root)])
+        return subprocess.CompletedProcess(["validate", name], rc, out.getvalue(), err.getvalue())
+
     # ---- template variants (temporary copy only)
 
     def template_file(self, name):
@@ -125,7 +134,8 @@ class DemoProject:
 
     def cleanup(self):
         try:
-            self.cli("down", "--all", timeout=60)
+            if self.instances():          # most tests leave none: skip the subprocess then
+                self.cli("down", "--all", timeout=60)
         finally:
             self.kill_leftovers()
             self._tmp.cleanup()
@@ -156,7 +166,7 @@ class TestValidate(TestbedCase):
     def test_demo_templates_are_valid(self):
         for name in ("chat", "chat-never-ready", "chat-external", "chat-compose"):
             with self.subTest(name=name):
-                r = self.p.cli("validate", name)
+                r = self.p.validate(name)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual(r.stdout.splitlines()[0], "OK")
 
@@ -183,7 +193,7 @@ class TestValidate(TestbedCase):
                 p = DemoProject()
                 try:
                     p.edit_template("chat", fn)
-                    r = p.cli("validate", "chat")
+                    r = p.validate("chat")
                     self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
                     self.assertIn(want, r.stdout)
                 finally:
@@ -210,7 +220,7 @@ class TestValidate(TestbedCase):
                 try:
                     p.write_scenario("chat", "x/bad.json", {"schema": 1, "id": "bad", "testbed": "chat",
                                                             "vars": {"x": "1"}, "steps": [step]})
-                    r = p.cli("validate", "chat")
+                    r = p.validate("chat")
                     self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
                     self.assertIn(want, r.stdout)
                     self.assertIn(".claude/testbeds/chat/scenarios/x/bad.json: ", r.stdout)
@@ -222,7 +232,7 @@ class TestValidate(TestbedCase):
         self.p.write_scenario("chat", "x/lanes.json", {
             "schema": 1, "id": "lanes", "testbed": "chat", "covers": ["ac3"],
             "steps": [{"parallel": {"alice": [post], "bob": [post]}}]})
-        r = self.p.cli("validate", "chat")
+        r = self.p.validate("chat")
         self.assertEqual(r.returncode, 4)
         self.assertIn("capture 'same' is also captured in lane 'alice'", r.stdout)
         self.assertIn("covers.0: 'ac3' does not look like an acceptance criterion id", r.stdout)
@@ -230,7 +240,7 @@ class TestValidate(TestbedCase):
     def test_env_in_argv_is_a_warning(self):
         self.p.edit_template("chat", lambda d: d["components"]["backend"]["source"]["process"]["cmd"]
                              .extend(["--token", "${env:TOKEN}"]))
-        r = self.p.cli("validate", "chat")
+        r = self.p.validate("chat")
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("warning: ", r.stdout)
         self.assertIn("visible in ps", r.stdout)
@@ -1010,7 +1020,8 @@ class TestInvariants(RunCase):
         self.assertLess(manifest_of(res)["timings"]["scenarios"]["quiet"], 2 * SLOW)
         lines = (Path(res["paths"]["run"]) / "quiet" / "attempt-1" / "steps.jsonl").read_text().splitlines()
         durations = {json.loads(l)["name"]: json.loads(l)["duration_ms"] for l in lines}
-        self.assertGreaterEqual(durations["step.21"], 500)       # the health check logged a line: it settles
+        # the health check logged one full line: it waits for one quiet poll, not the 500 ms bound
+        self.assertLess(durations["step.21"], 400 * SLOW)
         self.assertLess(max(durations["step.%d" % i] for i in range(1, 21)), 400)
 
     def test_parallel_hits_go_to_the_join(self):
@@ -1342,6 +1353,7 @@ class TestComposeDocker(RunCase):
             out = subprocess.run(["docker", "port", container, "8000"], capture_output=True, text=True,
                                  timeout=60).stdout.split()
             self.assertTrue(out and all(o.startswith("127.0.0.1:") for o in out), out)
+        self.assertIn("  running", self.p.cli("status", ids[0]).stdout)            # C5: asked from docker
         r = self.p.cli("down", "--all", timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(set(ids) & self.projects())
@@ -1651,13 +1663,25 @@ class TestUnits(unittest.TestCase):
             for f in (a, b):
                 Path(f).write_text(f)
             with self.assertRaises(tb.PathRejected) as cm:      # realpath said "b", the fd is "a"
-                tb.open_checked(a, b, os.O_RDONLY)
+                tb.open_checked(a, b, os.O_RDONLY, tb.file_identity(b))
             self.assertIn("changed while it was opened", str(cm.exception))
-            os.close(tb.open_checked(a, a, os.O_RDONLY))
+            os.close(tb.open_checked(a, a, os.O_RDONLY, tb.file_identity(a)))
+            # S8: the identity is the one taken at check time, not a fresh stat of the path: a file
+            # replaced at the same path after the check is rejected
+            ident = tb.file_identity(a)
+            os.unlink(a)
+            Path(a).write_text("replaced")
+            with self.assertRaises(tb.PathRejected):
+                tb.open_checked(a, a, os.O_RDONLY, ident)
+            # a create (nothing there at check time) must still resolve to the approved realpath
+            c = os.path.join(d, "c")
+            os.close(tb.open_checked(c, c, os.O_WRONLY | os.O_CREAT, None))
+            with self.assertRaises(tb.PathRejected):
+                tb.open_checked(os.path.join(d, "e"), os.path.join(d, "elsewhere"), os.O_WRONLY | os.O_CREAT, None)
             link = os.path.join(d, "link")
             os.symlink(a, link)
             with self.assertRaises(tb.PathRejected) as cm:
-                tb.open_checked(link, a, os.O_RDONLY)
+                tb.open_checked(link, a, os.O_RDONLY, tb.file_identity(a))
             self.assertIn("is a symbolic link", str(cm.exception))
         finally:
             shutil.rmtree(d)
@@ -1800,7 +1824,7 @@ class TestProcessesMore(TestbedCase):
     def test_ready_cmd_child_carries_the_marker_and_no_stdio_leaks(self):  # PRC-05, RED-10 (process, ready cmd)
         self.p.edit_template("chat", lambda d: d["components"]["backend"]["ready"].update(cmd=[
             "sh", "-c", "echo READY-STDOUT-LEAK; echo READY-STDERR-LEAK >&2; "
-                        "echo $V1RUS_TESTBED_INSTANCE > ${dir:backend}/ready-marker"]))
+                        'echo $V1RUS_TESTBED_INSTANCE > "$1"/ready-marker', "sh", "${dir:backend}"]))
         r = self.p.cli("up", "chat")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         iid = r.stdout.strip()
@@ -2155,6 +2179,452 @@ class TestHarness(unittest.TestCase):
                     r = self.hook(name, command)
                     self.assertEqual(r.returncode, 0, r.stderr)
                     self.assertNotIn("BLOCKED", r.stderr)
+
+
+# =========================================================================== review fixes (quality phase)
+#
+# One regression test per finding id: C1-C5 correctness, S1-S8 security, P1-P8 performance.
+
+
+class FakeLogTb:
+    """Just enough of a Testbed for LogWatch / LogScanner: one component `c` with a real log file."""
+
+    def __init__(self, path, settle="500ms"):
+        self.path = path
+        self.comps = {"c": {"invariants": {"settle": settle}}}
+        self.ctx = types.SimpleNamespace(cancel=threading.Event())
+
+    def source(self, c):
+        return types.SimpleNamespace(capabilities=frozenset({"logs"}))
+
+    def log_size(self, c):
+        try:
+            return os.path.getsize(self.path)
+        except OSError:
+            return 0
+
+    def log_bytes(self, c, offset, n=-1):
+        with open(self.path, "rb") as f:
+            f.seek(offset or 0)
+            return f.read(n)
+
+    def append(self, text):
+        with open(self.path, "a") as f:
+            f.write(text)
+
+
+class TestReviewUnits(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def redactor(self):
+        r = tb.Redactor()
+        r.add(SECRET, "S")
+        return r
+
+    def test_not_reached_is_never_a_pass(self):  # C1
+        self.assertEqual(tb.run_exit(["pass", "not reached"]), tb.EXIT_ERROR)
+        self.assertEqual(tb.run_exit(["unverified", "not reached"]), tb.EXIT_ERROR)
+        self.assertEqual(tb.run_exit(["fail", "not reached"]), tb.EXIT_FAIL)
+
+    def test_lane_include_captures_stay_in_the_lane_until_the_join(self):  # C3
+        sr = object.__new__(tb.ScenarioRun)
+        sr.vars, sr.unverified, sr.lock, sr.tb, sr.run, sr.log_start = {}, {}, threading.Lock(), None, {}, {}
+        sr.role_vars = {"alice": {"name": "alice"}, "bob": {"name": "bob"}}
+        sr.ctx = tb.Ctx(self.tmp)
+        sr.R = types.SimpleNamespace(cli_vars={})
+        top = tb.Frame("steps", "step", tb.Flow())
+
+        def lane(name):
+            return top.child(prefix="step.1." + name, lane=name, flow=tb.Flow(), actor=name,
+                             locals_=({"vars": {}, "unverified": {}, "roles": {}},))
+
+        la, lb = lane("alice"), lane("bob")
+        inc = la.child(include_as="alice")
+        sr.apply_captures(tb.StepResult("pass", captures={"token": {"value": "T-1", "secret": False}}), inc)
+        self.assertNotIn("token", sr.role_vars["alice"])                    # shared state untouched
+        self.assertEqual(sr.scope(inc, "alice").get("actor.token"), "T-1")  # its own lane sees it
+        with self.assertRaises(tb.Undefined):
+            sr.scope(lb, "bob").get("role.alice.token")                     # the other lane does not
+        sr.unverify_captures({"capture": {"other": "status"}}, inc, "x: unverified")
+        self.assertNotIn("role:alice.other", sr.unverified)
+        sr.join_lane(top, la)
+        sr.join_lane(top, lb)
+        self.assertEqual(sr.role_vars["alice"]["token"], "T-1")
+        self.assertEqual(sr.scope(top, None).get("role.alice.token"), "T-1")
+        self.assertIn("role:alice.other", sr.unverified)
+
+    def test_short_reasons_redact_before_the_cut(self):  # S3
+        r = self.redactor()
+        got = "g" * 195 + SECRET + "tail"
+        problems = tb.http_expect(200, [], json.dumps({"a": got}).encode(), {"json": [{"path": "a", "equals": "x"}]}, r)
+        text = "; ".join(problems)
+        self.assertIn("[REDACTED:S]", text)
+        self.assertNotIn(SECRET[:6], text)
+        self.assertNotIn(SECRET[:6], tb.short(got, r))
+        self.assertNotIn(SECRET[:6], "; ".join(tb.sql_expect(["a"], [[got]], {"equals": "x"}, r)))
+
+    def test_cap_scans_a_window_only(self):  # P5
+        r = self.redactor()
+        seen = []
+        pieces = r._pieces
+        r._pieces = lambda text: (seen.append(len(text)), pieces(text))[1]
+        out, truncated = r.cap(b"x" * (8 * 1024 * 1024), 1000)
+        self.assertTrue(truncated)
+        self.assertEqual(len(out), 1000)
+        self.assertLessEqual(max(seen), 4 * (1000 + r.max_len))
+        out, truncated = r.cap("y" * 995 + SECRET + "z" * (4 * 1024 * 1024), 1000)
+        self.assertTrue(truncated)
+        self.assertTrue(out.endswith("[REDACTED:S]"), out[-40:])
+        self.assertEqual(r.cap("short " + SECRET, 1000), ("short [REDACTED:S]", False))
+
+    def test_evidence_redacts_once(self):  # P5
+        r = self.redactor()
+        ev = tb.Evidence(self.tmp, r)
+        with mock.patch.object(r, "redact_obj", side_effect=AssertionError("second redaction pass")):
+            rel = ev.write(self.tmp, "x.json", {"k": "a " + SECRET, SECRET: [SECRET.encode()]})
+        text = (Path(self.tmp) / rel).read_text()
+        self.assertNotIn(SECRET[:6], text)
+        self.assertEqual(text.count("[REDACTED:S]"), 3)
+
+    def test_sqlite_attach_and_vacuum_into_are_denied(self):  # S2
+        import sqlite3
+        db = os.path.join(self.tmp, "a.db")
+        sqlite3.connect(db).execute("create table t (x)").connection.close()
+        for mode in ("rw", "ro"):
+            conn = tb.sqlite_connect(db, mode, 1.0)
+            try:
+                for sql in ("attach '%s' as x" % os.path.join(self.tmp, "att-%s.db" % mode),
+                            "vacuum into '%s'" % os.path.join(self.tmp, "copy-%s.db" % mode)):
+                    with self.subTest(mode=mode, sql=sql), self.assertRaises(sqlite3.DatabaseError):
+                        conn.execute(sql)
+                if mode == "rw":
+                    conn.execute("vacuum")              # the plain form has no file of its own: allowed
+            finally:
+                conn.close()
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["a.db"])
+
+    def test_shell_constructs_that_reevaluate_values(self):  # S7
+        for cmd in ("echo $((${x} + 1))", "((${x} > 1)) && echo y", "[[ ${x} -eq 1 ]] && echo y",
+                    "let y=${x}", "eval echo ${x}", 'echo "$((1 + ${x}))"', "true; eval \"echo ${x}\""):
+            with self.subTest(cmd=cmd), self.assertRaises(tb.SubstError):
+                tb.shell_cmd(cmd)
+        for cmd in ("echo $((1 + 2)) ${x}", "echo a; let y=1; echo ${x}", 'echo "let ${x}"', "test ${x} = 1",
+                    "[ ${x} = 1 ] && echo y", "x=$(echo ${x})"):
+            with self.subTest(cmd=cmd):
+                tb.shell_cmd(cmd)
+
+    def test_inline_code_detection(self):  # S1
+        hits = [["sh", "-c", "echo ${x}"], "bash -c 'echo ${x}'", ["bash", "-lc", "echo ${x}"],
+                ["/bin/sh", "-e", "-c", "echo ${x}"], ["zsh", "-o", "pipefail", "-c", "${x}"],
+                ["python3", "-c", "print(${x})"], ["python3.11", "-W", "ignore", "-c", "${x}"],
+                ["node", "-e", "${x}"], ["node", "--eval", "${x}"], ["perl", "-e", "print ${x}"], ["perl", "-e${x}"],
+                ["ruby", "-e", "${x}"], ["env", "A=1", "sh", "-c", "${x}"], ["dash", "-c", "x${x}"]]
+        for cmd in hits:
+            with self.subTest(cmd=cmd):
+                self.assertIn('"shell": true', tb.inline_script_problem(cmd) or "")
+        safe = [["sh", "-c", 'echo "$1"', "sh", "${x}"], ["python3", "-c", "import sys; print(sys.argv[1])", "${x}"],
+                ["python3", "script.py", "-c", "${x}"], ["python3", "-m", "pytest", "-c", "${x}"], ["echo", "${x}"],
+                ["sh", "script.sh", "${x}"], "echo ${x}"]
+        for cmd in safe:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(tb.inline_script_problem(cmd))
+
+    def test_flaky_ledger_is_capped(self):  # P8
+        ledger = tb.FlakyLedger(self.tmp)
+        self.assertEqual(tb.FlakyLedger.KEEP, 500)
+        with mock.patch.object(tb.FlakyLedger, "KEEP", 3):
+            for i in range(5):
+                ledger.append({"scenario": "s", "testbed": "t", "run_id": str(i)})
+        self.assertEqual([e["run_id"] for e in ledger.entries()], ["2", "3", "4"])
+
+    def test_url_userinfo_and_query_values(self):  # S4
+        self.assertEqual(tb.strip_userinfo("http://u:pw@h:1/x?q=1"), "http://h:1/x?q=1")
+        self.assertEqual(tb.strip_userinfo("not a url"), "not a url")
+        r = tb.Redactor()
+        tb.register_url_parts(r, "https://u:pw-Secret-1@h/?token=tok-Secret-2&a=1", "U")
+        self.assertEqual(r.redact("pw-Secret-1 tok-Secret-2 a=1"), "[REDACTED:U] [REDACTED:U] a=1")
+        self.assertEqual(r.warnings, [])                    # a short query value is skipped silently
+
+    def test_secret_paths_are_case_blind(self):  # S6
+        self.assertTrue(tb.secret_path_hit("cfg/SECRETS/x"))
+        self.assertTrue(tb.secret_path_hit("Credentials.JSON"))
+        self.assertTrue(tb.secret_path_hit("p/.claude/testbeds/.instances/x-1/compose.env"))
+
+    def test_log_watch_waits_for_quiet_not_the_settle(self):  # P1
+        fake = FakeLogTb(os.path.join(self.tmp, "c.log"))
+        fake.append("start\n")
+        w = tb.LogWatch(fake)
+        before = w.sizes()
+        fake.append("GET /ok\n")
+        t0 = time.monotonic()
+        self.assertEqual(w.check(before), [])
+        self.assertLess(time.monotonic() - t0, 0.3 * SLOW)    # one quiet poll, not 500 ms
+        before = w.sizes()
+        fake.append("FATAL: par")                          # a line still being written
+        threading.Timer(0.15, fake.append, args=("tial\n",)).start()
+        t0 = time.monotonic()
+        hits = w.check(before)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.14)
+        self.assertEqual([h[1] for h in hits], ["FATAL: partial"])
+
+    def test_log_watch_settle_is_the_upper_bound(self):  # P1
+        fake = FakeLogTb(os.path.join(self.tmp, "c.log"), settle="200ms")
+        fake.append("start\n")
+        w = tb.LogWatch(fake)
+        before = w.sizes()
+        stop = threading.Event()
+
+        def chatter():
+            while not stop.wait(0.005):
+                fake.append("x\n")
+
+        t = threading.Thread(target=chatter)
+        t.start()
+        try:
+            time.sleep(0.02)
+            t0 = time.monotonic()
+            w.check(before)
+            elapsed = time.monotonic() - t0
+        finally:
+            stop.set()
+            t.join()
+        self.assertGreaterEqual(elapsed, 0.19)
+        self.assertLess(elapsed, 0.6 * SLOW)
+
+    def test_a_line_after_the_quiet_point_belongs_to_the_next_check(self):  # P1 attribution
+        fake = FakeLogTb(os.path.join(self.tmp, "c.log"))
+        fake.append("start\n")
+        w = tb.LogWatch(fake)
+        before = w.sizes()
+        fake.append("FATAL: mine\n")
+        quiet = w.quiet
+
+        def late(grown, sizes):
+            end = quiet(grown, sizes)
+            fake.append("FATAL: next step\n")             # logged after the window was fixed
+            return end
+
+        with mock.patch.object(w, "quiet", late):
+            self.assertEqual([h[1] for h in w.check(before)], ["FATAL: mine"])
+        self.assertEqual([h[1] for h in w.check()], ["FATAL: next step"])
+
+    def test_log_scanner_reads_only_new_bytes(self):  # P6
+        fake = FakeLogTb(os.path.join(self.tmp, "c.log"))
+        fake.append("old FATAL\n")
+        sc = tb.LogScanner(fake, "c", fake.log_size("c"))
+        self.assertFalse(sc.search("FATAL"))               # before the window start
+        fake.append("abc FA")
+        self.assertFalse(sc.search("FATAL"))
+        fake.append("TAL\n")
+        self.assertTrue(sc.search("FATAL"))                # the partial line is carried over
+        reads = []
+        orig = fake.log_bytes
+        fake.log_bytes = lambda c, off, n=-1: (reads.append(off), orig(c, off, n))[1]
+        sc.search("nope")
+        self.assertEqual(reads, [fake.log_size("c")])      # nothing old is read again
+
+    def test_snapshot_log_reads_the_tail_window(self):  # P6
+        r = self.redactor()
+        ev = tb.Evidence(self.tmp, r)
+        log = os.path.join(self.tmp, "c.log")
+        with open(log, "w") as f:
+            f.write("a" * (3 * 1024 * 1024) + SECRET + "\nend\n")
+        fake = types.SimpleNamespace(inst=types.SimpleNamespace(log_path=lambda c: log))
+        real_open = open
+        sizes = []
+
+        class Spy:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def seek(self, pos):
+                self.f.seek(pos)
+
+            def read(self, *a):
+                data = self.f.read(*a)
+                sizes.append(len(data))
+                return data
+
+        with mock.patch("builtins.open", lambda p, m="r", *a, **k: Spy(real_open(p, m, *a, **k)) if p == log
+                        else real_open(p, m, *a, **k)):
+            rel = ev.snapshot_log(self.tmp, fake, "c", 0)
+        self.assertLessEqual(max(sizes), 64 * 1024 + 4 * r.max_len)
+        text = (Path(self.tmp) / rel).read_text()
+        self.assertTrue(text.endswith("[REDACTED:S]\nend\n"))
+
+
+class TestReviewValidate(TestbedCase):
+    def scen(self, steps, rel="x/s.json", **extra):
+        obj = {"schema": 1, "id": Path(rel).stem, "testbed": "chat", "steps": steps}
+        obj.update(extra)
+        self.p.write_scenario("chat", rel, obj)
+
+    def test_placeholder_in_inline_code_is_rejected(self):  # S1
+        sh = {"component": "backend", "surface": "sh"}
+        self.scen([dict(sh, run=["sh", "-c", "echo ${x}"]), dict(sh, run="bash -c 'echo ${x}'"),
+                   dict(sh, run=["python3", "-c", "print('${x}')"]),
+                   dict(sh, run=["sh", "-c", 'echo "$1"', "sh", "${x}"]), dict(sh, shell=True, run="echo ${x}")],
+                  vars={"x": "1"})
+        r = self.p.validate("chat")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        for i, prog in ((0, "sh"), (1, "bash"), (2, "python3")):
+            self.assertIn("steps.%d.run: placeholder ${x} inside the code %s runs" % (i, prog), r.stdout)
+        self.assertNotIn("steps.3.run", r.stdout)
+        self.assertNotIn("steps.4.run", r.stdout)
+        self.assertIn('use "shell": true', r.stdout)
+
+        os.unlink(str(self.p.testbeds / "chat" / "scenarios" / "x" / "s.json"))
+        self.p.edit_template("chat", lambda d: d["components"]["backend"]["source"]["process"].update(
+            cmd=["sh", "-c", "exec python3 chat.py --port ${port:backend.api}"]))
+        r = self.p.validate("chat")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn("source.process.cmd: placeholder ${port:backend.api} inside the code sh runs", r.stdout)
+        self.assertIn("through the component env", r.stdout)
+
+    def test_duplicate_step_names_are_rejected(self):  # C2
+        api = {"component": "backend", "surface": "api", "request": {"method": "GET", "path": "/health"}}
+        lane = {"surface": "api", "request": {"method": "GET", "path": "/health"}}
+        self.scen([dict(api, name="a"), dict(api, name="a"), dict(api, name="4"), api,
+                   {"parallel": {"alice": [dict(lane, name="l"), dict(lane, name="l")], "bob": [dict(lane, name="l")]}}],
+                  setup=[dict(api, name="a")])
+        r = self.p.validate("chat")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn("steps.1.name: duplicate step name 'a' at this level (also steps.0)", r.stdout)
+        self.assertIn("steps.3: duplicate step name '4' at this level (also steps.2)", r.stdout)
+        self.assertIn("steps.4.parallel.alice.1.name: duplicate step name 'l'", r.stdout)
+        self.assertNotIn("parallel.bob", r.stdout)
+        self.assertNotIn("setup.0", r.stdout)               # another level: setup.a is not step.a
+
+    def test_shell_reevaluation_is_rejected_at_validate(self):  # S7
+        self.scen([{"component": "backend", "surface": "sh", "shell": True, "run": "[[ ${x} -eq 1 ]] && echo y"}],
+                  vars={"x": "1"})
+        r = self.p.validate("chat")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn("inside [[ ... ]]", r.stdout)
+
+
+class TestReviewRun(RunCase):
+    def test_unset_env_in_a_role_variable_is_a_testbed_error(self):  # C1
+        self.p.edit_template("chat", lambda d: d["roles"]["alice"]["vars"].update(home="${env:V1RUS_TB_UNSET_X}"))
+        r, res = self.run_tb("--scenario", "two-actors", env=self.p.env(V1RUS_TB_UNSET_X=None))
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertTrue(r.stdout.startswith("ERROR (exit 2)"), r.stdout)
+        self.assertEqual(res["verdict"], "ERROR")
+        self.assertEqual(res["testbed_error"]["stage"], "seed")
+        self.assertIn("V1RUS_TB_UNSET_X is not set", res["testbed_error"]["message"])
+        self.assertEqual(res["scenarios"][0]["verdict"], "not reached")
+        self.assertIn("ERROR", Path(res["paths"]["report"]).read_text().splitlines()[0])
+        self.assertEqual(self.p.instances(), [])
+
+    def test_runner_bugs_end_as_error_with_outputs(self):  # C1 (internal)
+        def boom(*a, **k):
+            raise RuntimeError("deep failure carrying %s" % SECRET)
+
+        for target in ("run_scenarios", "up"):
+            with self.subTest(target=target):
+                owner = tb.Runner if target == "run_scenarios" else tb.Testbed
+                with mock.patch.object(owner, target, boom):
+                    rc, out, err = run_in_process(self.p, ["run", "chat", "--scenario", "two-actors"])
+                self.assertEqual(rc, 2, out + err)
+                lines = out.splitlines()
+                self.assertEqual(len(lines), 3, out)
+                self.assertTrue(lines[0].startswith("ERROR (exit 2)"), lines[0])
+                res = json.loads(Path(lines[1]).read_text())
+                self.assertEqual(res["verdict"], "ERROR")
+                self.assertEqual(res["testbed_error"]["stage"], "internal")
+                self.assertEqual(res["testbed_error"]["message"],
+                                 "RuntimeError: deep failure carrying [REDACTED:CHAT_SECRET]")
+                self.assertIn("Traceback", err)
+                for form in secret_forms(SECRET):
+                    self.assertNotIn(form, out + err)
+                self.assertEqual(self.p.instances(), [])
+
+    def test_shell_command_not_found_is_an_error(self):  # C4
+        sh = {"component": "backend", "surface": "sh", "shell": True, "run": "no-such-command-v1rus-x"}
+        self.scenario("x/nf.json", [dict(sh, expect={"exit": 127}), sh])
+        r, res = self.run_tb("--scenario", "nf")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        st = self.steps(res)
+        self.assertEqual(st["step.1"]["verdict"], "pass")
+        self.assertEqual(st["step.2"]["verdict"], "error")
+        self.assertEqual(st["step.2"]["reason"], "command not found / not executable (exit 127)")
+
+    def test_external_url_credentials_never_show(self):  # S4
+        port = tb.probe_port()
+        svc = subprocess.Popen([sys.executable, str(self.p.root / "service" / "chat.py"), "--port", str(port),
+                                "--db", str(self.p.root / "scratch" / "ext.db")],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        url = "http://user-x:pw-Secret-77@127.0.0.1:%d/" % port
+        env = self.p.env(CHAT_URL=url)
+        try:
+            r = self.p.cli("up", "chat-external", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            iid = r.stdout.strip()
+            self.assertEqual(self.p.instance(iid)["components"]["chat"]["urls"]["api"], "http://127.0.0.1:%d" % port)
+            st = self.p.cli("status", iid)
+            self.assertIn("api=[REDACTED:CHAT_URL]", st.stdout)
+            r, res = self.run_tb("--instance", iid, name="chat-external", env=env)
+            self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+            texts = [st.stdout, st.stderr, r.stdout, r.stderr] + [
+                f.read_text(errors="replace") for f in (self.p.testbeds / "runs").rglob("*") if f.is_file()]
+            for t in texts:
+                self.assertNotIn("pw-Secret-77", t)
+                self.assertNotIn("user-x", t)
+                self.assertNotIn("127.0.0.1:%d" % port, t)
+            self.assertEqual(self.p.cli("down", iid).returncode, 0)
+        finally:
+            os.killpg(svc.pid, signal.SIGKILL)
+            svc.wait()
+
+
+class TestReviewCompose(ComposeFakeCase):
+    def test_status_asks_docker(self):  # C5
+        r = self.p.cli("up", "chat-fake", env=self.env())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        iid = r.stdout.strip()
+        try:
+            self.assertIn("  running", self.p.cli("status", iid, env=self.env()).stdout)
+            self.state.write_text("exited")
+            self.assertIn("  exited", self.p.cli("status", iid, env=self.env()).stdout)
+            no_docker = self.p.cli("status", iid, env=self.env(PATH=str(self.p.bin.parent / "empty")))
+            self.assertRegex(no_docker.stdout, r"backend  compose  \S+  \?")
+        finally:
+            self.assertEqual(self.p.cli("down", iid, env=self.env()).returncode, 0)
+
+    def test_ps_only_after_a_failure_and_config_once(self):  # P2, P3
+        logs = {"component": "backend", "surface": "logs"}
+        self.scenario("quiet-ps.json", [dict(logs, wait={"regex": "fake log line", "timeout": "3s"})] +
+                      [dict(logs, expect={"present": "fake log line"})] * 6, testbed="chat-fake")
+        r, res = self.run_tb("--scenario", "quiet-ps", name="chat-fake", env=self.env())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ps = [c for c in self.calls() if c["argv"][7:8] == ["ps"]]
+        self.assertLessEqual(len(ps), 3, [c["argv"][7:] for c in self.calls()])   # start + readiness, not per step
+
+        self.log.write_text("")
+        r, res = self.run_tb("--scenario", "smoke", name="chat-fake", env=self.env())   # start, then a restart
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        configs = [c for c in self.calls() if c["argv"][7:9] == ["config", "--format"]]
+        self.assertEqual(len(configs), 1)
+        self.assertIn("publishes port 4242", r.stderr)
+
+        self.p.edit_template("chat-fake", lambda d: d["components"]["backend"]["surfaces"].update(
+            st={"type": "files", "root": "."}))
+        self.scenario("dead.json", [{"component": "backend", "surface": "st", "path": "docker-state", "write": "exited"},
+                                    {"component": "backend", "surface": "api",
+                                     "request": {"method": "GET", "path": "/health"}}], testbed="chat-fake")
+        r, res = self.run_tb("--scenario", "dead", name="chat-fake", env=self.env())
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("component backend is not running", self.steps(res)["step.2"]["reason"])
 
 
 class TestCompatMore(unittest.TestCase):
