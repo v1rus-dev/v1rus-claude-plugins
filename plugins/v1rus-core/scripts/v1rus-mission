@@ -22,8 +22,8 @@ otherwise it is a commit of its own. A step may split itself
 into sub-steps or report found work the plan missed; found work and failing checks queue a
 `replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
 a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
-outages, resumes a cut-off session, pauses for a person when the plan grows or the cost cap is
-reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
+outages, resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
+or by work the developer added) or the cost cap is reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
 a person when nothing else in the milestone can run (or at once for `blocked --halt`). Standard library
 only; Linux and macOS, Windows best effort (no desktop notification).
 """
@@ -60,8 +60,9 @@ DEFAULT_BUDGET = {
     "session_timeout_min": 180,   # a single session is interrupted after this
     "check_timeout_min": 60,      # the runner's own run of a check command
     "long_wait_notify_h": 24,     # notify once when waiting for a limit or the network this long
-    "max_replans": 3,             # replan sessions per milestone before a pause
-    "growth_factor": 2,           # a milestone's steps (and the milestone count) past this x planned -> pause
+    "max_replans": 3,             # replan sessions of a milestone in a row (no step done between) before a pause
+    "growth_factor": 2,           # a milestone's scope (and the milestone count) past this x planned -> pause;
+                                  # sub-steps of a split and work the developer added are not growth
     "cost_usd": 0,                # 0: no cap; else pause once the sessions cost this much
     "close_min_lines": 300,       # a milestone diff smaller than this is reviewed at final, not by close:<M>
 }
@@ -247,6 +248,8 @@ def validate(data, ac=None, removed=()):
             errs.append("%s: missing text" % f.get("id"))
         if f.get("status", "open") not in FOUND_STATUSES:
             errs.append("%s: status must be one of %s" % (f.get("id"), ", ".join(FOUND_STATUSES)))
+        if "by" in f and f["by"] != "developer":
+            errs.append("%s: by is \"developer\" (work the developer added) or absent" % f.get("id"))
     for s in steps:
         if not isinstance(s, dict):
             continue
@@ -371,6 +374,14 @@ def milestone_steps(data, mid):
 def countable(data, mid):
     """Steps of a milestone that are run (a split step is a container)."""
     return [s for s in milestone_steps(data, mid) if s.get("status") != "split"]
+
+
+def scope(data, mid):
+    """Steps that measure a milestone's scope for the growth pause. A split is the same work in smaller
+    sessions: it counts once, as its parent. Work the developer added (a found entry `by: developer`) was
+    asked for: it does not count as growth."""
+    mine = {f.get("id") for f in data.get("found", []) if isinstance(f, dict) and f.get("by") == "developer"}
+    return [s for s in milestone_steps(data, mid) if "parent" not in s and s.get("from") not in mine]
 
 
 def apply_split(data, parent, subs):
@@ -914,7 +925,7 @@ def rebaseline(data, st, log):
     reason, mid = p.get("reason"), p.get("milestone")
     mst = st["ms"].get(mid) if mid else None
     if reason == "growth" and mst:
-        mst["planned"] = len(countable(data, mid))
+        mst["planned"] = len(scope(data, mid))
     elif reason == "milestones":
         st["initial_milestones"] = len(data["milestones"])
     elif reason == "replans" and mst:
@@ -931,17 +942,17 @@ def queue_replan(m, st, b, mid, log, why):
     m.save_state(st)
     log("replan of %s queued: %s" % (mid, why))
     if mst["replans"] > b["max_replans"]:
-        return pause(m, st, "replans", mid, log, "milestone %s needed more than %d plan revisions; look at the plan "
-                     "and the found work, then resume" % (mid, b["max_replans"]))
+        return pause(m, st, "replans", mid, log, "milestone %s needed more than %d plan revisions in a row without a "
+                     "step done; look at the plan and the found work, then resume" % (mid, b["max_replans"]))
     return "replan:" + mid
 
 
 def growth_pause(m, data, st, b, mid, log):
     mst = st["ms"].setdefault(mid, new_ms())
-    now = len(countable(data, mid))
+    now = len(scope(data, mid))
     if mst["planned"] and now > b["growth_factor"] * mst["planned"]:
-        return pause(m, st, "growth", mid, log, "the plan of %s grew from %d to %d steps; review mission.json and "
-                     "resume to accept it" % (mid, mst["planned"], now))
+        return pause(m, st, "growth", mid, log, "the plan of %s grew from %d to %d steps (splits and the developer's "
+                     "work not counted); review mission.json and resume to accept it" % (mid, mst["planned"], now))
     if len(data["milestones"]) > b["growth_factor"] * st["initial_milestones"]:
         return pause(m, st, "milestones", None, log, "the mission grew from %d to %d milestones; review mission.json "
                      "and resume to accept it" % (st["initial_milestones"], len(data["milestones"])))
@@ -964,7 +975,7 @@ def next_session(m, data, st, b, clock, log):
             return "final"
         cur["status"] = "active"
         cur.setdefault("start", head(m.project))
-        st["ms"].setdefault(cur["id"], new_ms())["planned"] = len(countable(data, cur["id"]))
+        st["ms"].setdefault(cur["id"], new_ms())["planned"] = len(scope(data, cur["id"]))
         m.save(data)
         m.save_state(st)
         commit_bookkeeping(m, "[%s] mission: start %s" % (m.slug, cur["id"]))
@@ -1371,7 +1382,7 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
             m.save_state(st)
             commit_bookkeeping(m, "[%s] mission: %s split" % (m.slug, sid))
             log("step %s split into %d sub-steps" % (sid, len(subs)))
-            return growth_pause(m, data, st, b, mid, log)
+            return None                           # the same work in smaller sessions: the scope did not grow
         verdict, note = "retry", "split rejected: " + "; ".join(errs)
         append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\n%s\n" % (stamp(clock), sid, n, note))
     if verdict == "done":
@@ -1389,6 +1400,7 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
     elif verdict == "done":
         step["status"] = "done"
         st["no_progress"].pop(sid, None)
+        st["ms"].setdefault(mid, new_ms())["replans"] = 0    # the plan works: only replans in a row add up
         log("step %s done" % sid)
         found = (outcome or {}).get("found") or []
         if found:
@@ -1569,8 +1581,8 @@ def finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock,
     st.pop("pending", None)
     drop_baseline(m)
     if kind == "plan":
-        mst["planned"] = len(countable(after, mid))
-        log("milestone %s planned: %d steps" % (mid, mst["planned"]))
+        mst["planned"] = len(scope(after, mid))
+        log("milestone %s planned: %d steps" % (mid, len(countable(after, mid))))
     else:
         delta = len(countable(after, mid)) - len(countable(base["data"], mid))
         log("plan of %s revised: %+d steps" % (mid, delta))

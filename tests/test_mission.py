@@ -430,15 +430,25 @@ class TestRunner(MissionCase):
         self.assertEqual(self.data()["goal"], "demo")
         self.assertIn("goal was changed", (self.proj / ".claude/tasks/demo/blocker.md").read_text())
 
-    def test_too_many_replans_pause_and_resume_continues(self):
+    def test_too_many_replans_in_a_row_pause_and_resume_continues(self):
         self.mission([step("S1")], budget={"max_replans": 1, "growth_factor": 5})
-        r = self.run_mission(["replan", "replan_ok", "done", "replan"])
+        r = self.run_mission(["replan", "replan_ok", "replan"])
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertIn("mission demo: paused", self.log())
         self.assertEqual(self.state()["pause"]["reason"], "replans")
-        r = self.run_mission(["replan_ok", "done", "done", "done"])
+        r = self.run_mission(["replan_ok", "done", "done", "done", "done"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual([c["step"] for c in self.calls()][4:], ["replan:M1", "S1p2", "S1", "final"])
+        self.assertEqual([c["step"] for c in self.calls()][3:], ["replan:M1", "S1p1p2", "S1p1", "S1", "final"])
+
+    def test_replans_with_a_step_done_between_do_not_pause(self):
+        # Regression: a long milestone paused after four replans, each followed by steps done (found work,
+        # a red milestone check); only replans that follow one another without progress mean a loop.
+        self.mission([step("S1")], budget={"max_replans": 1, "growth_factor": 5})
+        r = self.run_mission(["replan", "replan_ok", "done", "replan", "replan_ok", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("paused", self.log())
+        self.assertEqual([c["step"] for c in self.calls()],
+                         ["S1", "replan:M1", "S1p1", "S1", "replan:M1", "S1p2", "S1", "final"])
 
     def test_milestone_without_steps_is_planned_then_each_milestone_closes(self):
         self.mission([step("S1")], milestones=[milestone("M1"), milestone("M2")], model="sonnet",
@@ -696,6 +706,32 @@ class TestRunner(MissionCase):
         r = self.run_mission(["done"] * 7)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("resumed after a pause (growth)", self.log())
+
+    def test_a_split_is_not_growth(self):
+        # Regression: three steps split into five sub-steps each counted as 12 new steps and paused the mission.
+        self.mission([step("S1")], budget={"growth_factor": 1})
+        r = self.run_mission(["split", "done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S1.1", "S1.2", "final"])
+        self.assertNotIn("paused", self.log())
+
+    def found_entry(self, **kw):
+        return dict({"id": "F1", "milestone": "M1", "now": False, "text": "compact layout at small windows",
+                     "status": "open"}, **kw)
+
+    def test_work_the_developer_added_is_not_growth(self):
+        # Regression: steps planned for the developer's own request paused the mission as unexpected growth.
+        self.mission([step("S1")], budget={"growth_factor": 1}, found=[self.found_entry(by="developer")])
+        r = self.run_mission(["done", "triage", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "replan:M1", "M1.F1", "final"])
+        self.assertNotIn("paused", self.log())
+
+    def test_found_work_from_a_step_is_still_growth(self):
+        self.mission([step("S1")], budget={"growth_factor": 1}, found=[self.found_entry(step="S1")])
+        r = self.run_mission(["done", "triage"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+        self.assertEqual(self.state()["pause"]["reason"], "growth")
 
     def test_red_milestone_check_queues_a_fix(self):
         self.mission([step("S1")], milestones=[milestone("M1", check="test -f work-M1.fix.txt")])
@@ -1071,6 +1107,9 @@ class TestUnits(unittest.TestCase):
         bad = dict(good, steps=[{"id": "A"}, step("A")])
         self.assertTrue(any("unique" in e for e in vm.validate(bad)))
         self.assertTrue(any("unknown dependency" in e for e in vm.validate(dict(good, steps=[step("A", ["Z"])]))))
+        entry = {"id": "F1", "text": "t", "status": "open"}
+        self.assertEqual(vm.validate(dict(good, found=[dict(entry, by="developer")])), [])
+        self.assertTrue(any("by is" in e for e in vm.validate(dict(good, found=[dict(entry, by="S1")]))))
 
     def test_classify(self):
         self.assertEqual(vm.classify("You've hit your session limit · resets 3:45pm"), "rate_limit")
