@@ -1,6 +1,7 @@
 ---
 name: csharp-conventions
-description: "C# rules a model omits by default: async void and sync-over-async, a CancellationToken accepted and then not passed down, IEnumerable enumerated twice, IQueryable leaking out of the class that owns it, DateTimeOffset versus DateTime and never reading the clock statically, culture-sensitive string comparison and formatting where ordinal was meant, exceptions used for expected failures, silencing a nullable warning with !, disposing an injected dependency, records versus classes for equality, and interpolated strings in a log call. Load when writing or reviewing C# of any kind, or when deciding how to handle an async call, a nullable annotation, a comparison, a time value, or a failure. Do NOT load for ASP.NET Core request-pipeline specifics (aspnetcore-api) or EF Core query behaviour (efcore-persistence)."
+description: |-
+  C# rules a model omits: async void and sync-over-async, CancellationToken forwarding, double enumeration, culture-sensitive comparison, TimeProvider, ! on nullables, records vs classes. Load when writing or reviewing C# outside an edit (the rule is injected on edit).
 ---
 
 # C# Conventions

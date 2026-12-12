@@ -1,14 +1,15 @@
 ---
 name: flutter-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a Flutter/Dart project: the layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the presentation pattern (Bloc for screens, Cubit for components, effects on a separate stream), design-system mapping via ThemeExtension tokens for a design spec, where tests live and on what (test/ mirroring lib/, bloc_test, mocktail, handwritten fakes), which codegen must run, how to analyse and compile-check, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a Flutter project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: |-
+  Binds the /feature pipeline to a Flutter/Dart project: layer vocabulary, plan sections, which convention skill owns what, the Bloc pattern, design-token mapping, test layout, codegen-then-analyze verification. Loaded by the pipeline agents, not for general Flutter questions.
 ---
 
 # Pipeline profile — Flutter / Dart
 
-The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
-`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on
-a Flutter project: what the layers are called, what the plan must cover, where tests go, which
-convention skill owns which rule.
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the
+`finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a Flutter project:
+what the layers are called, what the plan must cover, where tests go, which convention skill owns which
+rule.
 
 Two boundaries that matter:
 
@@ -82,9 +83,7 @@ change come with a migration **and** a migration test; does any new boundary cro
 | analyzer setup, CI-blocking analysis | `flutter-analysis` |
 | tests | `flutter-testing` |
 
-Name the applicable ones in the plan so the implementing agent invokes them; invoke them yourself
-before writing non-trivial widget or data-layer code. If a skill is absent in the current environment,
-proceed — never hard-depend on one.
+Name the applicable ones in the plan so the implementer invokes them.
 
 ## Presentation pattern
 
@@ -116,29 +115,45 @@ before proposing a raw value.
 
 ## Verification
 
-- **Codegen first** when the change touched an annotated source (`json_serializable`,
-  `retrofit_generator`, `drift`, `go_router_builder`) or an `.arb` file — a stale generated file makes
-  every later failure a lie.
-- **`dart analyze`** is a gate, not advice: a warning is a failure, and it is what surfaces
-  `import_lint` boundary violations. Run `dart run import_lint` too when the plugin is configured.
-- Full analyse + test run belongs to the `test-runner` agent of this layer
-  (`v1rus-flutter:test-runner`), which discovers the project's own commands.
-- Commands come from the project's `CLAUDE.md`; the usual shape is `flutter test [path]` and
-  `dart analyze`. Never read `.dart_tool/` or `build/`.
+In this order; an earlier failure makes every later result a lie:
 
-## Implementation escalation targets
+1. **Codegen** when the change touched an annotated source (`json_serializable`, `retrofit_generator`,
+   `drift`, `go_router_builder`) or an `.arb` file: `build_runner` and `gen-l10n`. A failing
+   `build_runner` is a FAIL; never hand-write a generated file to get past it.
+2. **`dart analyze`**: a warning is a failure; it also reports `import_lint` boundary violations. When
+   `import_lint` is configured run its CLI too (`dart run import_lint`); the IDE plugin and the CLI are
+   separate paths.
+3. **Tests** at the scope the change warrants (`check`): affected test files for a logic change, the full
+   suite for a large change or the final gate.
 
-Available on this stack, per the pipeline's executor-escalation rule: `flutter-ui-developer` (widgets,
-screens, design system, routes, widget tests) and `flutter-engineer` (domain, data, networking,
-persistence, DI, and the Bloc's state/event/effect definitions and handlers). The split is: anything
-that builds a widget tree → `flutter-ui-developer`; the Bloc itself and everything below it →
-`flutter-engineer`. `v1rus-core:implementer` remains the floor.
+Full runs belong to `v1rus-core:verifier`, which takes the commands from the project's `CLAUDE.md`,
+`pubspec.yaml`, `analysis_options.yaml` and `l10n.yaml` (usual shape: `flutter test [path]`,
+`dart analyze`). If the project documents nothing and the scope or codegen step is ambiguous, report that
+instead of guessing. Never read `.dart_tool/` or `build/`.
 
-## Finalizer stack checklist
+## Convention skills the implementer loads
+
+No engineer agent ships with this layer: `v1rus-core:implementer` writes all code, loading the skill that
+owns the area. Logic (domain, data, networking, persistence, DI, the Bloc and its state/event/effect) →
+`flutter-architecture`, `bloc-conventions`, `flutter-error-handling`, `flutter-networking`,
+`flutter-persistence`, `flutter-di`, `flutter-codegen`; widgets, screens, design system, routes →
+`flutter-ui-conventions`, `flutter-navigation`, `flutter-localisation`. Work inside-out: DTO and API
+client → mapper → entity → repository → use case if warranted → Bloc → screen. Before writing:
+
+- Audit the design system with `ast-index` before building a widget; a missing component goes into
+  `design_system`, not the feature.
+- Verify the API of Dio interceptors, Retrofit annotations, Drift migrations, `shared_preferences`,
+  `go_router` and Material 3 widgets for the version the project resolves (`v1rus-sources`); all have
+  changed across majors.
+- `main.dart`, `core/di/di.dart` and the router are shared: change them sequentially, never in parallel.
+
+## Finalize stack checklist
 
 On top of the generic cleanup: `get_it` registrations present in the feature's module and called from
 the composition root; typed routes registered in the router; `.arb` keys added to **every** locale;
-generated files regenerated and never hand-edited; no `BuildContext` reaching a Bloc or repository; no
+generated files regenerated and never hand-edited; every new class with value semantics lists all its fields
+in `props`; every controller and subscription disposed; no new widget where a `design_system` component
+exists; back navigation reachable in every screen state; no `BuildContext` reaching a Bloc or repository; no
 `context` used after an `await` without a `mounted` check; no `DioException`/Drift exception escaping
 `data`; colours and typography from tokens only; `dart analyze` clean including `import_lint`.
 

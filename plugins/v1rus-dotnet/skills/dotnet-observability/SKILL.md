@@ -1,6 +1,7 @@
 ---
 name: dotnet-observability
-description: "Logging, tracing and metrics mechanics in a v1rus ASP.NET Core service: ILogger<T> with message templates and named placeholders instead of an interpolated or concatenated string, why the interpolated version destroys structured search and pays the formatting cost even when the level is off, the LoggerMessage source generator for hot paths, log scopes for per-request correlation, the trace id returned in ProblemDetails so a user report maps to a log line, OpenTelemetry traces and metrics with an ActivitySource and a Meter per area, liveness versus readiness health checks, and log-level semantics at the HTTP boundary including never logging a cancelled request as an error. Load when adding logging to .NET code, instrumenting a request path, wiring OpenTelemetry or health checks, or reviewing diagnostics. Do NOT load for the logging policy itself — what may be logged, temporary diagnostic logs and redaction live in the v1rus-logging skill."
+description: |-
+  .NET observability: ILogger message templates and scopes, LoggerMessage source generation, OpenTelemetry traces and metrics, correlation ids, liveness and readiness health checks. Load when adding logging, tracing, metrics or health checks.
 ---
 
 # Observability

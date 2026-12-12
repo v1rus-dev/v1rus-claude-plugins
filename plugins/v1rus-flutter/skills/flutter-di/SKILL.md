@@ -1,6 +1,7 @@
 ---
 name: flutter-di
-description: "Dependency injection in v1rus Flutter projects: get_it with one explicit registration module per feature and per core area (the direct analogue of Koin modules), constructor injection everywhere so no class reaches into the locator, blocs registered as factories while clients and databases are singletons, lazy singletons by default, async dependencies awaited before runApp, and a scope reset on logout. Load when registering a dependency, wiring a new feature, deciding singleton versus factory, or when tempted to call the locator from inside a class."
+description: |-
+  get_it in Flutter: one registration module per feature and core area, constructor injection only, blocs as factories, lazy singletons for infrastructure, allReady before runApp, logout scope reset. Load when registering a dependency or wiring a feature.
 ---
 
 # Dependency Injection (get_it)

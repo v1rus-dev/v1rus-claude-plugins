@@ -1,6 +1,7 @@
 ---
 name: aspnetcore-api
-description: "How an HTTP surface is built in a v1rus ASP.NET Core service: minimal APIs organised as endpoint modules on route groups rather than controllers, named static handlers instead of inline lambdas, request and response records owned by the Api project and never a domain or EF entity on the wire, typed results and declared status codes so OpenAPI matches reality, validation as an endpoint filter returning ProblemDetails, authorization as a named policy attached to the group, the middleware order that silently changes behaviour when it is wrong, and API versioning and pagination defaults. Load when adding or changing an endpoint, writing Program.cs, adding middleware or a filter, designing a request or response contract, or reviewing an HTTP surface. Do NOT load for EF Core query behaviour (efcore-persistence) or for the Result-to-error mapping itself (dotnet-error-handling)."
+description: |-
+  ASP.NET Core HTTP surface: minimal-API endpoint modules, contracts owned by Api, typed results, validation filters, auth policies, middleware order, versioning, paging. Load when adding an endpoint, editing Program.cs, middleware or filters, or reviewing an API; not for EF queries.
 ---
 
 # ASP.NET Core API
@@ -59,25 +60,9 @@ Rules this shape encodes:
 
 ## `Program.cs`
 
-The only composition root, and short enough to read in one screen: every registration is an `AddXxx`
-extension per area (`AddPersistence`, `AddOrderModule`, `AddApiServices`), every pipeline step is on one
-line. Order matters more than anything else in the file:
-
-```csharp
-app.UseExceptionHandler();        // first — nothing above it is covered
-app.UseHttpsRedirection();
-app.UseRouting();
-app.UseCors(CorsPolicies.Default);
-app.UseRateLimiter();
-app.UseAuthentication();          // establishes who the caller is
-app.UseAuthorization();           // decides what they may do — never before authentication
-app.MapOrderEndpoints();
-app.MapHealthChecks("/health");
-```
-
-`UseAuthorization` before `UseAuthentication` authorises an anonymous principal and fails open. Exception
-handling registered late leaves everything above it returning the default error page. Neither produces a
-warning.
+The only composition root, short enough to read in one screen: one `AddXxx` extension per area, one line
+per pipeline step, in the order the rule file gives. A wrong order (authorization before authentication,
+a late exception handler) produces no warning and fails open.
 
 ## Contracts
 

@@ -1,18 +1,15 @@
 ---
 name: fullstack-verification
-description: "Verifying the seam between a NestJS backend and a Next.js frontend: contract tests that assert the real handler's output parses against the shared response schema, Playwright e2e driving the real web app against a real backend and a real database, seeding and resetting state deterministically, authenticating e2e once through the API instead of the login form, what runs per app versus what runs only for the whole repository, and the CI task order with affected-package filtering. Load when setting up or fixing e2e, deciding where a cross-app behaviour should be tested, an e2e suite is flaky or order-dependent, a change passed both apps' tests and still broke in production, or wiring the repository's CI pipeline. Do NOT load for unit and integration tests inside one app (v1rus-node:node-testing, v1rus-react:web-testing) or for how much testing a change deserves at all (v1rus-core:v1rus-workflow owns the complexity bands)."
+description: |-
+  Seam tests for a NestJS + Next.js monorepo: contract tests against the real handler, Playwright e2e on the real stack, deterministic seeding, API login with storage state, CI order. Load when setting up or fixing e2e or CI; per-app tests are node-/web-testing.
 ---
 
 # Verification across the seam
 
-Both apps can be green and the product still broken — that is the defect class this file is about.
-Each app's own tests mock the other side, so they verify that each app is consistent with its
-*belief* about the contract. Only three things check the belief itself: workspace-wide typecheck,
-contract tests, and e2e.
-
-**How much of this a given change deserves is not decided here.** The complexity bands in
-`v1rus-core:v1rus-workflow` decide whether tests are written at all; this skill says what the tests are
-and where they live when they are.
+Both apps can be green and the product still broken: each app's tests mock the other side. Only
+workspace-wide typecheck, contract tests and e2e check the contract itself. Whether tests are
+written at all is the complexity band's call (`v1rus-core:v1rus-workflow`); per-app suites are
+`v1rus-node:node-testing` and `v1rus-react:web-testing`.
 
 ## The layers, cheapest first
 
@@ -90,18 +87,6 @@ Determinism here is the whole ballgame; almost every "flaky e2e" is shared state
 - Fixed clock and fixed locale/timezone for the whole suite, or a date-formatting assertion passes
   in one region and fails in another.
 
-## What runs where
-
-| Scope | Tasks |
-|---|---|
-| Per app | `lint`, `typecheck`, `test`, `build` — via the task graph, so a PR touching one app runs one app |
-| Per package | the same verbs; `packages/contracts` has no tests of its own beyond schema behaviour worth asserting |
-| Whole repository only | `e2e`, and any check that needs both apps running at once |
-
-A change to `packages/contracts` marks both apps affected in the task graph, so it pulls both apps'
-tasks and the e2e suite into that PR without anyone deciding to — the reason the contract package
-is a leaf both apps depend on.
-
 ## CI order
 
 ```
@@ -126,10 +111,4 @@ artifacts            (Playwright traces and reports on failure, always)
 - Always upload the failure artifacts. An e2e failure with no trace costs more to reproduce than
   it cost to run.
 
-## Related
-
-`api-contract` (the schemas the contract tests use, and the typecheck layer),
-`fullstack-auth` (the storage-state login and the logout assertions),
-`fullstack-configuration` (what CI supplies to which job),
-`monorepo-layout` (the task graph and affected filtering),
-`v1rus-core:v1rus-workflow` (whether a change needs tests at all).
+Related: `api-contract`, `fullstack-auth`, `fullstack-configuration`, `monorepo-layout`. The pipeline's verification order is in `fullstack-pipeline-profile`.

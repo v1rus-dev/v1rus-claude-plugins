@@ -4,7 +4,7 @@ The Kotlin Multiplatform layer. Depends on `v1rus-compose` → `v1rus-kotlin` �
 installing this one pulls in all three.
 
 ```
-/plugin install v1rus-kmp@v1rus
+/plugin install v1rus-kmp@v1rus-dev
 ```
 
 Everything Compose — UI conventions, MVI, navigation, Koin, localisation, the performance and

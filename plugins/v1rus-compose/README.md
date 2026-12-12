@@ -6,7 +6,7 @@ the same UI conventions, so they share this layer. Depends on `v1rus-kotlin`, wh
 `v1rus-core` — installing this one pulls in both.
 
 ```
-/plugin install v1rus-compose@v1rus
+/plugin install v1rus-compose@v1rus-dev
 ```
 
 Normally you do not install it directly: `v1rus-kmp` and `v1rus-android` both depend on it and pull

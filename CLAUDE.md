@@ -1,6 +1,6 @@
 # v1rus-dev marketplace
 
-Layered Claude Code plugin marketplace: rules, skills, agents and hooks that run in other projects, not application code. Plugins: `v1rus-core`, `v1rus-kotlin`, `v1rus-compose`, `v1rus-kmp`, `v1rus-android`, `v1rus-flutter`, `v1rus-dotnet`, `v1rus-go`, `v1rus-typescript`, `v1rus-node`, `v1rus-react`, `v1rus-fullstack`. Human overview: `README.md`. Authoring contract: `docs/CONVENTIONS.md`. Doc facts: `docs/PLUGIN-SPEC-NOTES.md`.
+Layered Claude Code plugin marketplace: rules, skills, agents and hooks that run in other projects, not application code. Plugins: `v1rus-core`, `v1rus-kotlin`, `v1rus-compose`, `v1rus-kmp`, `v1rus-android`, `v1rus-flutter`, `v1rus-dotnet`, `v1rus-go`, `v1rus-rust`, `v1rus-typescript`, `v1rus-node`, `v1rus-react`, `v1rus-fullstack`. Human overview: `README.md`. Authoring contract: `docs/CONVENTIONS.md`. Doc facts: `docs/PLUGIN-SPEC-NOTES.md`.
 
 ## Rules
 
@@ -15,7 +15,7 @@ Layered Claude Code plugin marketplace: rules, skills, agents and hooks that run
   Hook contract = the stdin/stdout protocol and the env a host must set. Adding a hook event or a
   skip condition that needs no action from consumers is minor.
 
-- Layering: a rule lives on the highest layer where it is still true. Dependency graph (from each `plugin.json` `dependencies`): kotlin, flutter, dotnet, go, typescript -> core; compose -> kotlin; kmp, android -> compose; node, react -> typescript; fullstack -> node + react. Kotlin-only -> kotlin; true for any Kotlin UI -> compose; Android-only -> android; TypeScript on backend and web alike -> typescript; language-agnostic -> core. Never duplicate a rule across layers.
+- Layering: a rule lives on the highest layer where it is still true. Dependency graph (from each `plugin.json` `dependencies`): kotlin, flutter, dotnet, go, rust, typescript -> core; compose -> kotlin; kmp, android -> compose; node, react -> typescript; fullstack -> node + react. Kotlin-only -> kotlin; true for any Kotlin UI -> compose; Android-only -> android; TypeScript on backend and web alike -> typescript; language-agnostic -> core. Never duplicate a rule across layers.
 - Hooks: every plugin ships an identical `hooks/path-rules.py` and a `hooks/hooks.json` wiring it (PreToolUse on Write/Edit/MultiEdit and writing Bash commands, PreCompact reset, SessionStart report of project rules/skills that replace the plugin's). `v1rus-core` also ships `inject-charter.py` + `charter.md` (SessionStart; also keeps `memory: local` agent memory out of git), `git-guard.py`, `secrets-guard.py`, `mission-hooks.py` (mission step sessions; in ordinary sessions it reports this project's missions at SessionStart) and the runner `scripts/v1rus-mission`. When `path-rules.py` changes, copy it to all plugins. `path-rules.py` does not expand `{a,b}` braces in `paths:` globs: one glob per line.
 - No secrets, tokens, internal hostnames or customer data in any file.
 - Never pin external package versions in docs/rules; say how to look them up.

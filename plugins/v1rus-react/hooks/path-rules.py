@@ -33,7 +33,6 @@ project replaces, so a stale project copy does not go unnoticed. It compares nam
 silent when nothing collides. Every failure is silent: a hook must never break a session.
 """
 
-import fnmatch
 import hashlib
 import json
 import os
@@ -171,17 +170,69 @@ def parse_paths(text: str) -> list[str]:
     return [g for g in globs if g]
 
 
-def matches(path: str, globs: list[str]) -> bool:
-    candidates = {path, path.lstrip("/")}
-    normalised = path.replace(os.sep, "/")
-    candidates.add(normalised)
+_GLOB_CACHE: dict[str, "re.Pattern[str]"] = {}
+
+
+def glob_regex(glob: str) -> "re.Pattern[str]":
+    """Claude Code `.claude/rules` glob semantics: `**/` is zero or more directories, a trailing `/**`
+    is anything below, `*` and `?` stay inside one path segment. No `{a,b}` braces."""
+    cached = _GLOB_CACHE.get(glob)
+    if cached:
+        return cached
+    out, i = [], 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif glob[i] == "[":
+            end = glob.find("]", i + 1)
+            if end == -1:
+                out.append(re.escape(glob[i]))
+                i += 1
+            else:
+                body = glob[i + 1:end]
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = end + 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    pattern = re.compile("".join(out) + r"\Z")
+    _GLOB_CACHE[glob] = pattern
+    return pattern
+
+
+def matches(path: str, globs: list[str], cwd: str = "") -> bool:
+    """`path` against `globs`, which are relative to the project root (CLAUDE_PROJECT_DIR or cwd).
+    A path outside the project is matched as given, so only `**/` globs can reach it."""
+    candidates = set()
+    if os.path.isabs(path) or cwd:
+        root = os.path.abspath(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd())
+        absolute = os.path.abspath(os.path.join(cwd or os.getcwd(), path))
+        try:
+            relative = os.path.relpath(absolute, root).replace(os.sep, "/")
+        except ValueError:  # another drive on Windows
+            relative = ".."
+        if relative != ".." and not relative.startswith("../"):
+            candidates.add(relative)
+    if not candidates:
+        # Outside the project, or a relative path without a cwd: directories above the project root
+        # must not count, so the path as given is used only here.
+        candidates.add(path.replace(os.sep, "/").lstrip("/"))
     for glob in globs:
-        for candidate in candidates:
-            if fnmatch.fnmatch(candidate, glob):
-                return True
-            # "**/*.kt" should also match a bare relative "src/Foo.kt"
-            if glob.startswith("**/") and fnmatch.fnmatch(candidate, glob[3:]):
-                return True
+        regex = glob_regex(glob)
+        if any(regex.match(candidate) for candidate in candidates):
+            return True
     return False
 
 
@@ -342,7 +393,7 @@ def main() -> None:
         for p in paths:
             project = project_rule(name, p, cwd)
             if not project:
-                own = own or matches(p, globs)
+                own = own or matches(p, globs, cwd)
             elif deliver_project and not replaced and project_rule_applies(project, p, cwd):
                 replaced = project
         for chunk in (rule_chunk(marker_dir, name, text, f"{PLUGIN_NAME}/rules/{name}") if own else "",
