@@ -1,6 +1,7 @@
 ---
 name: dotnet-error-handling
-description: "Error handling across the v1rus .NET layers: a hand-written Result and Result<T> in Domain with a sealed DomainError hierarchy, expected failures returned rather than thrown so the failure is visible in the signature, exceptions reserved for defects and infrastructure faults, infrastructure exceptions mapped to a domain error inside Infrastructure and never escaping it, one IExceptionHandler producing RFC 9457 ProblemDetails with no exception message or stack trace on the wire, the error-case to status-code table, and never treating OperationCanceledException as a failure. Load when writing a use case or a repository, deciding between returning and throwing, mapping a failure to an HTTP status, adding an error case, or wiring the global exception handler."
+description: |-
+  .NET error handling: hand-written Result with a sealed DomainError, return vs throw, infrastructure exceptions mapped in Infrastructure, one IExceptionHandler producing ProblemDetails, status-code table. Load when writing a use case or repository, or mapping a failure to HTTP.
 ---
 
 # Error Handling
@@ -37,8 +38,7 @@ payload. An uninitialised field, an array element or a `default` returned from a
 would then be a silent success. A reference type has no such instance: the only way to get one is
 through `Success` or `Failure`.
 
-Why a `Result` rather than an exception for an expected failure: **the failure is visible in the signature**. A missing `try/catch` compiles and reaches
-production; a `Result` the caller ignores is a value nobody read, and the analyzer flags it.
+A `Result` puts the failure in the signature; a missing `try/catch` compiles and ships.
 
 ## `DomainError` — the vocabulary of failure
 
@@ -76,10 +76,8 @@ public abstract record DomainError(string Code, string Message)
 | Infrastructure fault — the database is down, a socket died, a timeout | let it throw from the driver, catch it **in `Infrastructure`**, log with the exception, and return a `DomainError.Unavailable` (or rethrow if there is genuinely nothing to say) |
 | Cancellation | let `OperationCanceledException` propagate. It is **not** a failure: not logged at error, not mapped to 500, not converted into a `Result` |
 
-**Exceptions are not control flow.** A "not found" thrown as a `NotFoundException` and caught three
-frames up costs orders of magnitude more than a return, makes every expected path look like an incident
-in the telemetry, and hides the outcome from the signature. Wrapping a genuine defect in a `Result` is the
-mirror-image mistake: it hides a bug that should crash loudly and be reported.
+Wrapping a genuine defect in a `Result` is the mirror-image mistake: it hides a bug that should crash
+loudly.
 
 ## Mapping happens in `Infrastructure`, and only there
 

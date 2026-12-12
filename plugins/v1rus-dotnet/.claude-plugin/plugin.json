@@ -2,10 +2,21 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-dotnet",
   "displayName": "v1rus .NET",
-  "version": "1.4.0",
-  "description": "C# and ASP.NET Core backend layer for v1rus: a four-project solution (Api / Application / Domain / Infrastructure) with an enforced dependency direction, central package management plus shared Directory.Build.props, nullable reference types and warnings as errors, minimal-API endpoint modules with ProblemDetails responses, a Result type for expected failures and exceptions only for defects, EF Core with configuration classes and reviewed migrations, IHttpClientFactory typed clients, the options pattern with startup validation, ILogger message templates and OpenTelemetry, xUnit with WebApplicationFactory and Testcontainers, and the dotnet-engineer and test-runner agents.",
-  "author": { "name": "v1rus" },
+  "version": "2.0.0",
+  "description": "C# and ASP.NET Core backend layer for v1rus: Api / Application / Domain / Infrastructure with an enforced dependency direction, warnings as errors and central package management, minimal-API endpoint modules with ProblemDetails, Result for expected failures, EF Core with reviewed migrations, typed HTTP clients, options validation, ILogger templates and OpenTelemetry, xUnit with WebApplicationFactory and Testcontainers. No agents: core implementer and verifier do the work.",
+  "author": {
+    "name": "v1rus"
+  },
   "license": "UNLICENSED",
-  "keywords": ["v1rus", "dotnet", "csharp", "aspnetcore", "efcore", "backend"],
-  "dependencies": ["v1rus-core"]
+  "keywords": [
+    "v1rus",
+    "dotnet",
+    "csharp",
+    "aspnetcore",
+    "efcore",
+    "backend"
+  ],
+  "dependencies": [
+    "v1rus-core"
+  ]
 }

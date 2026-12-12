@@ -28,9 +28,9 @@ plugins and are invoked plugin-qualified (`v1rus-core:planner`).
 | Requirements gap-check | `v1rus-core:expert-reviewer`, `lens: product` | Inline analysis by the orchestrator if unavailable. |
 | Plan + test plan | `v1rus-core:planner` | Never escalates; specialises through the stack profile. |
 | Design spec | `v1rus-core:designer` | Optional phase. |
-| Implementation | `v1rus-core:implementer` | The stack profile may name its own engineer agent as an escalation target (its *Implementation escalation targets* section); same contract. |
+| Implementation | `v1rus-core:implementer` | Stack layers ship no engineer agents; only a project agent may replace it (invariant 2), same contract. |
 | Test writing | `v1rus-core:test-writer` | Never escalates. |
-| Build / test run | the agent the profile names, else `v1rus-core:verifier` | See *Test run* below. |
+| Build / test run | `v1rus-core:verifier` | See *Test run* below. |
 | Code review | `v1rus-core:reviewer` | Inline orchestrator review only as a last resort, recorded as degradation. |
 | Expert review | `v1rus-core:expert-reviewer` with `lens: architecture \| security \| product \| performance` | One agent per lens, in parallel. |
 | External research | `v1rus-core:researcher` or the `research` skill | |
@@ -82,9 +82,8 @@ Missions choose per step in `mission.json` (`"model"`; see the feature pipeline,
 ## Test run
 
 Running a build needs the stack's commands and must stay out of the orchestrator's context.
-`v1rus-core:verifier` takes the task names from the project's `CLAUDE.md` and the stack profile, so
-it closes the role for any stack whose project documents its commands. A stack layer that ships its
-own test-run agent names it in its profile's *Verification* section, and that agent is bound instead. If neither
+`v1rus-core:verifier` takes the task names from the project's `CLAUDE.md` and the ordered checks in
+the stack profile's *Verification* section, so it closes the role for every stack. If neither
 the profile nor `CLAUDE.md` gives the commands, the verifier reports `blocked`: at complexity ≥7 stop
 rather than declare tests green.
 

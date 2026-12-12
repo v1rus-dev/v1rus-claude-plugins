@@ -1,6 +1,7 @@
 ---
 name: dotnet-architecture
-description: "The v1rus ASP.NET Core solution shape: four projects (Api, Application, Domain, Infrastructure) with a dependency direction enforced by project references and an architecture test rather than by review, Domain free of EF Core and ASP.NET Core, Application owning use cases and the interfaces Infrastructure implements, Infrastructure holding EF Core and HTTP clients and being referenced only by the composition root, Api holding endpoints and the request and response contracts, plus the folder layout inside each project and the checklist for adding a feature slice. Load when creating a project or a feature, deciding which project a class belongs to, adding a project reference, reviewing a layer boundary, or setting up the solution."
+description: |-
+  .NET solution layout: Api / Application / Domain / Infrastructure, dependency direction held by project references and architecture tests, use cases without a mediator, ports. Load when deciding where a class goes, adding a project or reference, or planning a feature slice.
 ---
 
 # .NET Architecture

@@ -1,23 +1,20 @@
 ---
 name: web-architecture
-description: "The v1rus web frontend architecture and the front door to this layer's path rules: the app/ route tree beside feature folders, what lives in features/ versus components/ versus lib/, the import boundaries a feature must not cross, where the server/client boundary belongs and why it is pushed to the leaves, which module may read a secret, and the route-file and React rule sets shipped in rules/next-app-router.md and rules/react.md. Load when creating a page or a feature folder, deciding which folder a file belongs to, placing a \"use client\" directive, reviewing an import boundary, or reviewing React code where no edit triggers the path-rule injection."
+description: |-
+  Next.js App Router folder layout (app/ vs features/ vs components/ui vs lib), import boundaries, where "use client" goes, door to the react.md and next-app-router.md rules. Load when adding a page or feature folder, placing a file, or reviewing React code (no edit = no rule injection).
 ---
 
 # Web Architecture (Next.js App Router)
 
-Two rule files carry the file-local detail and are injected automatically before an edit:
+Two rule files carry the file-local detail and are injected before an edit; **read them directly when
+reviewing or planning** (no edit, no injection):
 
-- **`${CLAUDE_PLUGIN_ROOT}/rules/react.md`** — component-level traps: purity and hydration, derived
-  state, when an effect is the wrong tool, hooks, keys, context re-renders, controlled inputs,
-  cancellation. Injected before any `.tsx` / `.jsx` edit.
-- **`${CLAUDE_PLUGIN_ROOT}/rules/next-app-router.md`** — route-file traps: the `"use client"` boundary,
-  `NEXT_PUBLIC_` and secrets, layouts versus templates, `error.tsx` / `notFound()` / `redirect()`, route
-  handlers as public endpoints, waterfalls, middleware. Injected before editing a `page` / `layout` /
-  `route` / `loading` / `error` / `template` file or `middleware.ts`.
+- `${CLAUDE_PLUGIN_ROOT}/rules/react.md` — any `.tsx`/`.jsx`/hook file: render purity, derived state,
+  effects, keys, context, cancellation.
+- `${CLAUDE_PLUGIN_ROOT}/rules/next-app-router.md` — route files and `middleware.ts`: the client
+  boundary, secrets, layouts, `error.tsx`, route handlers, middleware.
 
-**Read them directly when reviewing or planning** — a review performs no edit, so nothing is injected.
-TypeScript-language rules are not here: `v1rus-typescript:typescript-conventions` and its siblings own
-type discipline, boundary validation, error modelling and async.
+TypeScript-language rules belong to `v1rus-typescript:typescript-conventions` and its siblings.
 
 ## Layout
 
@@ -87,8 +84,7 @@ Practical consequences:
 - A page composes: server component fetches, renders a client leaf with the data as props.
 - A provider (query client, theme, i18n) is a client component mounted **once** in the root layout, with
   `children` passed through — the children stay server components.
-- Anything read from `process.env` without the `NEXT_PUBLIC_` prefix is server-only; the module that
-  reads it is marked server-only so an accidental client import fails the build rather than the runtime.
+- Secret handling across the boundary: `next-app-router.md`.
 
 ## Adding a feature — checklist
 

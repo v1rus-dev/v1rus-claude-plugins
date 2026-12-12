@@ -1,6 +1,7 @@
 ---
 name: node-observability
-description: "Making a v1rus Node service debuggable in production: pino structured JSON logging behind the Nest logger with one logger for the process, a correlation id generated or accepted at the edge and carried through AsyncLocalStorage into every log line, downstream call and queue job, redaction of tokens and PII configured on the logger rather than remembered at each call site, logging an error exactly once at the boundary, one request log line at the edge instead of a trace per layer, liveness versus readiness probes and why a dependency check belongs only in readiness, terminus health indicators, and where OpenTelemetry tracing and metrics fit. Load when adding logging, wiring request context or correlation ids, configuring redaction, adding health or readiness endpoints, instrumenting an investigation, or reviewing what a service reveals and records."
+description: |-
+  Node observability: pino structured logging, correlation id via AsyncLocalStorage, redaction, log levels, liveness and readiness probes, metrics and tracing. Load when adding logging, a health check, metrics or tracing to a NestJS service.
 ---
 
 # Observability

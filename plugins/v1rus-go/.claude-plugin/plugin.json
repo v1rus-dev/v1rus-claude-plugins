@@ -1,7 +1,7 @@
 {
   "name": "v1rus-go",
-  "version": "2.4.0",
-  "description": "Go rules, skills and agents: path-scoped conventions, verification flow, engineer/reviewer/test-runner agents.",
+  "version": "3.0.0",
+  "description": "Go layer: path-scoped rules for .go, go.mod, tests, SQL and build files; the Go pipeline profile and MVP blueprint; skills for HTTP, databases, errors and logging, testing, builds, modernization and performance. No agents: core implementer, verifier and reviewer run the work.",
   "author": {
     "name": "v1rus"
   },

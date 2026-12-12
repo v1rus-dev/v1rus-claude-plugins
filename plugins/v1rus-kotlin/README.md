@@ -4,7 +4,7 @@ The Kotlin / JVM / Gradle layer shared by every v1rus Kotlin project. Depends on
 is itself the base for `v1rus-compose`, and through it for `v1rus-kmp` and `v1rus-android`.
 
 ```
-/plugin install v1rus-kotlin@v1rus     # v1rus-core is installed automatically
+/plugin install v1rus-kotlin@v1rus-dev     # v1rus-core is installed automatically
 ```
 
 ## What it contains

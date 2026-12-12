@@ -122,8 +122,7 @@ Follow the blueprint's bootstrap route.
   developer the exact command to run in their own terminal (they can run it in-session by prefixing
   it with `!`), and continue with every part that does not depend on it.
 - **Delegate the file creation** to `v1rus-core:implementer`, one run per area (build
-  configuration, logic layer, UI layer), each told which of the stack's convention skills to load;
-  use an engineer agent the blueprint names as an escalation target instead when the stack ships one.
+  configuration, logic layer, UI layer), each told which of the stack's convention skills to load.
   Run agents that touch the same files **sequentially**, not in parallel.
 - Every subagent prompt names the blueprint skill and instructs it to invoke it first, points at
   `scaffold-plan.md`, and states that it must **not** commit — the orchestrator owns commits.
@@ -141,8 +140,7 @@ scaffold without it leaves the whole toolchain guessing.
 
 ## Phase 7 — Verify
 
-Run the blueprint's verification commands through the bound test agent (`v1rus-core:verifier`
-unless the stack profile names its own). On failure, send the exact errors back to the implementing agent
+Run the blueprint's verification commands through `v1rus-core:verifier`. On failure, send the exact errors back to the implementing agent
 and re-run — same shape as the feature pipeline's test loop, no iteration cap. Do not declare the
 scaffold done on a tree that has not compiled and passed static analysis.
 

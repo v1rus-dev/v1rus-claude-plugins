@@ -23,6 +23,8 @@ A stack layer ships its blueprint as a skill named `<stack>-mvp-blueprint`:
 | Node.js / NestJS | `v1rus-node:node-mvp-blueprint` |
 | React / Next.js | `v1rus-react:web-mvp-blueprint` |
 | TypeScript monorepo, backend + web | `v1rus-fullstack:fullstack-mvp-blueprint` |
+| Go service / CLI / library | `v1rus-go:go-mvp-blueprint` |
+| Rust service / CLI / library | `v1rus-rust:rust-mvp-blueprint` |
 
 Discovery is by capability, not by a hardcoded list: any skill whose name ends in `-mvp-blueprint`
 and whose description says it is an `/mvp-init` blueprint qualifies, so a future layer (native iOS,
@@ -70,9 +72,9 @@ A blueprint is complete when it answers all eleven of these — and stops there.
 9. **Verification.** The exact commands that must pass before the scaffold is declared done
    (compile / analyze / test), and what "runnable" means on this stack — the command that starts the
    app on each target, and which of those are checkable headlessly and which need the developer.
-10. **Escalation targets.** Which engineer agents, if the stack ships any, implement the scaffold
-    per role (build configuration, logic layer, UI layer) — `implementer` stays the floor and, with
-    the stack's convention skills, is the default.
+10. **Who does what.** Which convention skills `v1rus-core:implementer` loads per area (build
+    configuration, logic layer, UI layer) and in what order; `v1rus-core:verifier` runs §9. Stack
+    layers ship no agents.
 11. **Known first-run traps.** The two or three things that predictably break a fresh project on
     this stack and how to avoid them up front.
 

@@ -1,6 +1,7 @@
 ---
 name: dotnet-analysis
-description: "Build-level quality settings for a v1rus .NET solution: Directory.Build.props carrying Nullable enable and TreatWarningsAsErrors and EnforceCodeStyleInBuild for every project so a warning is a build failure rather than console noise, Directory.Packages.props central package management so a version exists in exactly one place and cannot drift per project, the analyzer level and the rule categories worth raising to error, .editorconfig as the single style source with dotnet format checked in CI, and the requirement that any pragma or SuppressMessage carries a reason. Load when setting up or editing Directory.Build.props or Directory.Packages.props or .editorconfig, adding a project to the solution, adding or bumping a package reference, when an analyzer warning fires and a suppression is being considered, or when adding a rule to the corporate set."
+description: |-
+  Build-level quality for .NET: Directory.Build.props (Nullable, warnings as errors), central package management, analyzer severities, .editorconfig, justified suppressions. Load when editing build props or .editorconfig, adding a project or package, or suppressing a warning.
 ---
 
 # Build and Static Analysis

@@ -1,6 +1,7 @@
 ---
 name: flutter-localisation
-description: "Localisation in v1rus Flutter projects using the official ARB plus flutter gen-l10n toolchain: every user-visible string comes from a resource including fallbacks and placeholders, every new key is added to all locale files in the same change with untranslated-messages-file wired so a missing translation fails CI instead of relying on review, free-form server text shown verbatim while closed-set server values are mapped to localised labels, and how to search for an existing key before adding one. Load before adding any user-visible text, a Semantics label, a fallback value, or a new ARB key."
+description: |-
+  Flutter localisation with ARB and gen-l10n: every user-visible string and fallback from resources, all locales in one change enforced by untranslated-messages-file, server text verbatim, closed sets mapped. Load before adding user-visible text or an ARB key.
 ---
 
 # Localisation (ARB + `gen-l10n`)

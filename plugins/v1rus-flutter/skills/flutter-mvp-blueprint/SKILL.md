@@ -1,6 +1,7 @@
 ---
 name: flutter-mvp-blueprint
-description: "The /mvp-init MVP blueprint for Flutter / Dart: how a new Flutter project comes into existence and what it must contain on day one. Covers when Flutter is the right stack and when it is not, the flutter create bootstrap route and exactly what of the generated template is deleted or replaced, the MVP-sized lib/ layer layout with the rule for when each deferred piece appears, the baseline package set by role (no versions), pubspec / analysis_options / l10n.yaml / platform build configuration, the app skeleton (composition root, get_it wiring order, ThemeExtension tokens, go_router host, one Dio, ARB seed), the first vertical slice as real working code with loading / empty / error states, the facts the generated project CLAUDE.md must record, the verification commands, and the traps that break a fresh Flutter project. Load when scaffolding a new Flutter app, running flutter create for a fresh MVP, laying out lib/ for a new project, wiring import_lint boundaries from day one, building the first vertical slice of a new codebase, or generating a new Flutter project's CLAUDE.md. Do NOT load to add a feature to an existing Flutter project — that is flutter-pipeline-profile."
+description: |-
+  The /mvp-init blueprint for a Flutter app: when Flutter fits, flutter create and template cleanup, MVP lib/ layout, baseline packages, app skeleton, first vertical slice, facts for the project CLAUDE.md. Load when scaffolding a new Flutter app; not for an existing one.
 ---
 
 # MVP blueprint — Flutter / Dart
@@ -52,7 +53,7 @@ not need the SDK — plan, `CLAUDE.md`, file contents to write once the tree exi
 | 3 | Create the `lib/` tree | §3 — a folder only where a file already belongs in it |
 | 4 | Rewrite `pubspec.yaml` | approved plan dependencies, `flutter: generate: true`, assets |
 | 5 | Add `l10n.yaml` + `lib/l10n/app_<locale>.arb` | `flutter-localisation` |
-| 6 | Skeleton (§6), then slice (§7) | engineer first, UI second — they share `main.dart` and the DI module |
+| 6 | Skeleton (§6), then slice (§7) | logic first, UI second; they share `main.dart` and the DI module |
 | 7 | Codegen, then verify | §9 |
 
 Kept and edited in place, never recreated: `android/`, `ios/`, `.metadata`, `pubspec.yaml`, `.gitignore` (one edit — the generated-file policy, §5).
@@ -203,20 +204,22 @@ flutter test
 
 "Runnable" here means `flutter run` shows the slice's content state against the configured backend. The
 agent verifies up to the platform build, then hands over the exact `flutter run` line — never claiming
-the app runs on a target it did not start. Full runs belong to `v1rus-flutter:test-runner`, which
-discovers the project's own commands.
+the app runs on a target it did not start. Full runs belong to `v1rus-core:verifier`, which takes the
+commands from the generated project `CLAUDE.md`.
 
-## 10. Escalation targets
+## 10. Who does what
 
-| Scaffold role | Agent |
+Code is written by the main session or `v1rus-core:implementer`, loading the skill that owns the area:
+
+| Work | Skill |
 |---|---|
-| `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, platform build config, codegen wiring | `v1rus-flutter:flutter-engineer` — there is no separate build agent here |
-| `core`, `domain`, `data`, DI modules, the Bloc and its state/event/effect | `v1rus-flutter:flutter-engineer` |
-| `design_system`, screens, widgets, typed routes, widget tests | `v1rus-flutter:flutter-ui-developer` |
-| Verification runs | `v1rus-flutter:test-runner` |
-| Floor when none is installed | `v1rus-core:implementer` |
+| `pubspec.yaml`, `analysis_options.yaml`, `l10n.yaml`, platform build config, codegen wiring | `flutter-analysis`, `flutter-codegen`, `flutter-localisation` |
+| `core`, `domain`, `data`, DI modules, the Bloc and its state/event/effect | `flutter-architecture`, `bloc-conventions`, `flutter-networking`, `flutter-di` |
+| `design_system`, screens, widgets, typed routes, widget tests | `flutter-ui-conventions`, `flutter-navigation`, `flutter-testing` |
+| verification runs | agent `v1rus-core:verifier` |
 
-`main.dart`, `core/di/di.dart` and the router are touched by both implementers — engineer first, UI second, never in parallel.
+`main.dart`, `core/di/di.dart` and the router are touched by both logic and UI work: logic first, UI
+second, never in parallel.
 
 ## 11. Known first-run traps
 

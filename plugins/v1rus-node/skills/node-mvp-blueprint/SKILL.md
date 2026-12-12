@@ -1,6 +1,7 @@
 ---
 name: node-mvp-blueprint
-description: "The /mvp-init MVP blueprint for a NestJS / Node backend: when Node is the right backend stack and when to send the brief elsewhere, the nest new bootstrap route and exactly what of the generated template is replaced, the MVP-sized src/ module layout with the rule for when each deferred piece appears, the baseline package set by role (no versions), tsconfig / ESLint / Prisma / Docker Compose / environment configuration, the app skeleton that proves config, DI, logging, persistence, error mapping and shutdown, the first vertical slice as real working code with its migration and endpoint, the facts the generated project CLAUDE.md must record, the verification commands and what runnable means for a service, escalation targets, and the traps that break a fresh Node backend. Load when scaffolding a new NestJS service, bootstrapping a backend for a new product, laying out src/ for a new API, or generating a new Node backend's CLAUDE.md. Do NOT load to add a feature to an existing service — that is node-pipeline-profile."
+description: |-
+  The /mvp-init blueprint for a NestJS + Prisma backend: which briefs pick it, project creation, module layout, baseline dependencies, first vertical slice, facts for the project CLAUDE.md. Loaded by /mvp-init, not for an existing project.
 ---
 
 # MVP blueprint — NestJS / Node backend
@@ -208,16 +209,18 @@ docker compose up -d                 # Postgres (+ Redis) for local work
 "Runnable" here means the service boots against the Compose database, `/health/ready` returns
 healthy, and the slice's `POST` then `GET` round-trips through Prisma. The agent verifies that much
 and hands over anything needing real credentials — never claiming a deployment it did not perform.
-Full runs belong to `v1rus-node:test-runner`, which discovers the project's own scripts.
+Full runs belong to `v1rus-core:verifier`, which takes the scripts from the project's `CLAUDE.md`.
 
-## 10. Escalation targets
+## 10. Who does what
 
-| Scaffold role | Agent |
+Code is written by the main session or `v1rus-core:implementer`, loading the skill that owns the area:
+
+| Work | Skill |
 |---|---|
-| `package.json`, `tsconfig`, ESLint, Dockerfile, Compose, CI scripts | `v1rus-node:node-engineer` — there is no separate build agent on this layer |
-| `config`, `core`, modules, Prisma schema and migrations, the slice | `v1rus-node:node-engineer` |
-| Verification runs | `v1rus-node:test-runner` |
-| Floor when none is installed | `v1rus-core:implementer` |
+| `package.json`, `tsconfig`, ESLint, Dockerfile, Compose, CI scripts | `v1rus-typescript:ts-project-config`, `v1rus-typescript:ts-lint-and-format`, `node-configuration` |
+| `config`, `core`, modules, the slice's controller and use case | `nest-architecture`, `nest-di`, `nest-http-api`, `nest-error-handling`, `node-observability` |
+| Prisma schema, migrations, repositories | `node-persistence` |
+| verification runs | agent `v1rus-core:verifier` |
 
 A web client in the same repository is `v1rus-react`'s, and the workspace wiring between them is
 `v1rus-fullstack`'s — never scaffolded from this blueprint.

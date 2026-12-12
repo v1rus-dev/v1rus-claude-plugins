@@ -1,6 +1,7 @@
 ---
 name: flutter-codegen
-description: "build_runner discipline for v1rus Flutter projects: the four generators in play (json_serializable, retrofit_generator, drift, go_router_builder), the deliberate absence of a model generator — no freezed, models are native Dart 3 sealed/final classes with Equatable — the retrofit abstract-class shape a model gets wrong, the rule that .g.dart files are never hand-edited and a broken build is fixed at the source, and how to run generation and diagnose conflicts. Load before writing a model, a DTO, an API client, a Drift table or a typed route, or when generated code will not build."
+description: |-
+  Flutter code generation: json_serializable, retrofit_generator, drift, go_router_builder; no freezed (hand-written sealed models with Equatable); never hand-edit .g.dart. Load before writing a model, DTO, Retrofit client, Drift table or typed route, or when build_runner fails.
 ---
 
 # Code Generation
@@ -22,27 +23,8 @@ unions, entities and state are written as native Dart 3 classes (below).
 Dart 3 has class modifiers and pattern matching natively, so a union needs no generator; what a generator
 still bought was `==` / `hashCode` / `copyWith`, and `Equatable` covers equality without a build step.
 
-```dart
-// A UNION (state, event, effect, error) — native `sealed` + `final` subclasses
-sealed class OrderState extends Equatable {
-  const OrderState();
-
-  @override
-  List<Object?> get props => const [];
-}
-
-final class OrderLoading extends OrderState {
-  const OrderLoading();
-}
-
-final class OrderContent extends OrderState {
-  const OrderContent(this.items);
-  final List<OrderUi> items;
-
-  @override
-  List<Object?> get props => [items];
-}
-```
+A union is a `sealed` base extending `Equatable` with `final` subclasses (full example in
+`bloc-conventions`).
 
 - **`sealed`** on the base makes `switch` exhaustive — that is what the state and `Result` handling rely
   on. **`final`** on each case so no one extends a state from another layer.

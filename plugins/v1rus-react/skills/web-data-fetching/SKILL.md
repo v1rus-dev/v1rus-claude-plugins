@@ -1,6 +1,7 @@
 ---
 name: web-data-fetching
-description: "How a v1rus web app reads and writes server data: the default split between fetching in a server component and owning interactive server state in TanStack Query, never fetching in useEffect, query keys and staleness, invalidation after a mutation and optimistic updates that roll back, hydrating the query cache from the server instead of double-fetching, server actions versus route handlers for writes, avoiding request waterfalls with Promise.all and Suspense, propagating AbortSignal, and mapping a failed request to a screen state the user can act on. Load when adding a fetch, wiring a mutation, choosing between a server component and a query, fixing stale data after a save, or removing a loading waterfall. Do NOT load for where the resulting state lives (react-state-management) or for route-file mechanics (web-routing)."
+description: |-
+  Server-component fetching vs TanStack Query, no useEffect fetching, query keys and staleTime, invalidation and optimistic rollback, cache hydration, server actions vs route handlers, waterfalls, AbortSignal, failed request to screen state. Load when adding a fetch or mutation or fixing stale data.
 ---
 
 # Data Fetching

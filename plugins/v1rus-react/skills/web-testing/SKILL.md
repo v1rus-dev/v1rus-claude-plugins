@@ -1,6 +1,7 @@
 ---
 name: web-testing
-description: "How tests are written and run in a v1rus web app: Vitest plus Testing Library for components with queries by role and label rather than test ids or class names, user-event instead of fireEvent, MSW to stub the network at the boundary so the real fetch layer is exercised, what a server component can and cannot be unit tested with and where that logic goes instead, Playwright for browser flows with role locators and web-first assertions and no arbitrary waits, an axe assertion as the cheap accessibility floor, and what not to snapshot. Load when writing or fixing tests for React or Next code, testing a component or a hook, adding an end-to-end flow, or when a change breaks existing tests."
+description: |-
+  Web tests: Vitest + Testing Library + user-event, role and label queries, MSW at the transport boundary, testing around server components, Playwright flows without arbitrary waits, axe checks. Load when writing, running or reviewing web tests.
 ---
 
 # Web Testing
@@ -97,8 +98,8 @@ A route handler is testable directly by calling it with a `Request` and assertin
 
 Read the project's scripts for the exact commands; the usual shape is a unit run, a watch run, a typecheck
 and a browser run, plus lint. Scope the run to the change (`v1rus-core:check`): a logic change runs the
-affected tests, a rename or a comment edit needs a typecheck only. Long runs go to the
-`v1rus-react:test-runner` agent so a full suite does not consume the orchestrating session's context.
+affected tests, a rename or a comment edit needs a typecheck only. Long runs go to
+`v1rus-core:verifier` so a full suite does not consume the orchestrating session's context.
 
 ## Non-negotiable
 

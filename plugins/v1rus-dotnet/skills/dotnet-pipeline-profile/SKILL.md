@@ -1,12 +1,12 @@
 ---
 name: dotnet-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a C# / ASP.NET Core backend project: the project vocabulary the architecture plan uses (Api, Application, Domain, Infrastructure) and the dependency direction, the stack-specific sections of architecture-plan.md, which convention skill owns which area, the request-handling pattern (endpoint module, use-case handler, Result to ProblemDetails), how an API contract stands in for a design spec, where tests live and on what (xUnit, WebApplicationFactory, Testcontainers), how to build and analyse, which engineer agent implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a .NET backend project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: |-
+  Binds the /feature pipeline to a C# / ASP.NET Core backend: project vocabulary, plan sections, which convention skill owns what, request pattern, tests, dotnet build/test verification, finalize checklist. Loaded by the pipeline agents, not for general .NET questions.
 ---
 
 # Pipeline profile — C# / ASP.NET Core
 
-The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
-`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a
 .NET backend project: what the projects are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -122,24 +122,33 @@ collection, the existing `ProblemDetails` extensions — before proposing a new 
 
 ## Verification
 
-- **`dotnet build`** is the entry gate and, with `TreatWarningsAsErrors`, is also the static-analysis
-  gate — a warning is a failure (`dotnet-analysis`).
-- `dotnet format --verify-no-changes` for style; `dotnet test` for the suite, scoped to the change.
-- A schema change: `dotnet ef migrations add <Name>` in the Infrastructure project, then **read the
-  generated `Up`/`Down`** before committing. Never migrate a deployed database from application startup.
-- Integration tests need a container runtime; when none is available, say the level was skipped rather
-  than reporting a pass.
-- The full build + test run belongs to the `test-runner` agent of this layer
-  (`v1rus-dotnet:test-runner`), which discovers the project's own commands.
-- Commands come from the project's `CLAUDE.md`. Never read `bin/` or `obj/`.
+`v1rus-core:verifier` runs the full build and tests; commands come from the project's `CLAUDE.md`, the
+`.sln`/`.slnx`, `Directory.Build.props`, `global.json`, `.config/dotnet-tools.json` (local `dotnet-ef`)
+and `compose.yaml` (what integration tests need). If none documents a choice that matters (which test
+project, whether a database must be up), it reports `blocked` instead of guessing. Order — an earlier
+failure makes later results meaningless:
 
-## Implementation escalation targets
+1. `dotnet restore`, `dotnet build`: with `TreatWarningsAsErrors` this is the compile **and** the
+   static-analysis gate; a warning is a FAIL (`dotnet-analysis`).
+2. `dotnet format --verify-no-changes` when CI runs it; report style findings apart from test failures.
+3. `dotnet test` at the scope the change warrants: unit project before integration project.
+4. Integration tests need a container runtime; without one that level is **skipped, not passed**.
 
-Available on this stack, per the pipeline's executor-escalation rule: `v1rus-dotnet:dotnet-engineer`
-(all four projects — domain, use cases, EF Core, endpoints, DI, configuration, and their tests). There is
-no UI agent in this layer and none is needed; `v1rus-core:implementer` remains the floor.
+- A schema change: `dotnet ef migrations add <Name>` into Infrastructure with Api as startup project,
+  then **read the generated `Up`/`Down`**. Never apply a migration to a database outside the test harness;
+  never migrate a deployed database from application startup.
+- No `--no-build` over a stale tree, no test filter that hides failures. Never read `bin/` or `obj/`.
 
-## Finalizer stack checklist
+## Convention skills the implementer loads
+
+No engineer agent ships with this layer: `v1rus-core:implementer` writes all four projects, working
+inside-out (entity and invariants → port + use case → EF configuration + repository → endpoint and
+contracts → registration → configuration → tests), and loads the skill that owns each area from the
+table above. A new package is a plan-stage decision through `evaluate-dependency`, added to
+`Directory.Packages.props` only. The implementer's report calls out every new migration, configuration
+key and change to an existing HTTP contract.
+
+## Finalize stack checklist
 
 On top of the generic cleanup: every new service registered in the right `AddXxx` extension and called
 from `Program.cs`, with a lifetime that survives `ValidateScopes`; no scoped dependency captured in a

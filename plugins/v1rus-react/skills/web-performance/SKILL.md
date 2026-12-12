@@ -1,6 +1,7 @@
 ---
 name: web-performance
-description: "Performance work on a v1rus web app, in the order that actually pays: keeping the client bundle small by placing the \"use client\" boundary at the leaves, avoiding barrel-file and heavy-library imports, dynamic import for what is not needed at first paint, images through next/image with explicit dimensions and fonts that do not shift the layout, streaming with Suspense instead of one page-level spinner, removing fetch waterfalls, and only then memoisation — why memo and useMemo often do nothing, what actually causes a re-render, and splitting a context instead. Load when a page is slow or heavy, before adding memo or useMemo, when a bundle grows, when Lighthouse flags CLS or LCP, or when reviewing a long list. Do NOT load for caching and invalidation semantics — that is web-data-fetching."
+description: |-
+  Next.js / React performance: client bundle size and the client boundary, images and fonts, streaming with Suspense, re-render cost and memoisation, long lists, measuring before optimising. Load for a slow page, a heavy bundle, jank, or a performance review.
 ---
 
 # Web Performance
