@@ -18,6 +18,7 @@ import sys
 
 BLOCKED_PATHS = [
     r"(^|[/\\])\.env(\.|$)",
+    r"(^|[/\\])runtime[/\\]runner\.env$",   # v1rus-mission's environment snapshot for its user unit
     r"(^|[/\\])\.git[/\\]",
     r"(^|[/\\])node_modules[/\\]",
     r"(^|[/\\])\.ssh[/\\]",

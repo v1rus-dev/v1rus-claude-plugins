@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """v1rus-mission: drive a planned mission one step per fresh Claude Code session.
 
-    v1rus-mission run <slug> [--project DIR] [--detach]   start or resume the mission
+    v1rus-mission run <slug> [--project DIR] [--detach]   start or resume the mission (--detach: in the
+                                                           background; on Linux a user systemd service, so
+                                                           closing the launching session does not end it)
     v1rus-mission status [<slug>] [--project DIR]          show progress
     v1rus-mission stop <slug> [--project DIR]              interrupt the session and stop (or kill the runner)
     v1rus-mission validate <slug> [--project DIR]          check mission.json
@@ -26,6 +28,13 @@ outages, resumes a cut-off session, pauses for a person when the plan grows on i
 or by work the developer added) or the cost cap is reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
 a person when nothing else in the milestone can run (or at once for `blocked --halt`). Standard library
 only; Linux and macOS, Windows best effort (no desktop notification).
+
+`--detach` on Linux with a running user systemd manager starts the runner as a transient user service
+(unit v1rus-mission-<slug>-<id> in v1rus-mission.slice), outside the launching session's cgroup and process
+tree: a terminal host that kills a closed session's cgroup or descendants cannot reach it. systemd restarts
+it after an abnormal death (a signal, not a normal exit such as blocked or done). The launcher's environment
+goes to runtime/runner.env (0600). Elsewhere, or with V1RUS_MISSION_NO_SYSTEMD=1, the runner only starts a
+new session (setsid) and ends with the launching session's cgroup or process tree.
 """
 
 import argparse
@@ -39,6 +48,7 @@ import signal
 import socket
 import subprocess
 import sys
+import secrets
 import time
 import uuid
 
@@ -67,7 +77,8 @@ DEFAULT_BUDGET = {
     "close_min_lines": 300,       # a milestone diff smaller than this is reviewed at final, not by close:<M>
 }
 PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")   # only planning sessions change them
-NET_BACKOFF = [60, 120, 300, 600, 1800]
+NET_POLL = 60                     # seconds between network checks while it is down (a TCP connect, no tokens)
+NET_LOG_EVERY = 1800              # a "still down" log line this often while the outage lasts
 LIMIT_POLL = 900                  # retry interval when a limit's reset time cannot be parsed
 RESET_MARGIN = 120
 
@@ -87,6 +98,9 @@ WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 # --------------------------------------------------------------------------- clock (fakeable in tests)
 
+STOPPING = []                     # set by the runner's SIGTERM handler: long waits end early
+
+
 class Clock:
     """Real time, or virtual time when V1RUS_MISSION_FAKE_TIME is set (tests never sleep)."""
 
@@ -100,8 +114,10 @@ class Clock:
     def sleep(self, seconds):
         if self.fake:
             self.t += max(0.0, seconds)
-        else:
-            time.sleep(max(0.0, seconds))
+            return
+        end = time.time() + max(0.0, seconds)
+        while not STOPPING and time.time() < end:   # a stop must not wait out a usage-limit sleep of hours
+            time.sleep(min(1.0, end - time.time()))
 
 
 # --------------------------------------------------------------------------- paths and files
@@ -581,6 +597,156 @@ def detached_kwargs(console=True):
     return {"start_new_session": True}
 
 
+def proc_start(pid):
+    """Start time of a process in clock ticks since boot (Linux), or None where it cannot be read."""
+    try:
+        with open("/proc/%d/stat" % int(pid), encoding="utf-8") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[19])
+    except (OSError, ValueError, IndexError, TypeError):
+        return None
+
+
+def child_alive(st):
+    """The recorded session child is still the same process (a reused pid has another start time)."""
+    pid = st.get("child_pid")
+    if not pid_alive(pid):
+        return False
+    want = st.get("child_start")
+    return want is None or proc_start(pid) in (None, want)
+
+
+def runner_alive(m, st):
+    """The runner recorded in runner.json is still running. A live runner holds runtime/runner.lock, so a
+    free lock means it died even when its pid now belongs to another process. Without the lock file
+    (or flock) only the pid can be checked."""
+    if not pid_alive(st.get("pid")):
+        return False
+    lock = m.r("runner.lock")
+    if fcntl is None or not os.path.exists(lock):
+        return True
+    try:
+        with open(lock, "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError:
+                return True                       # held: the runner is alive
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return False
+    except OSError:
+        return True
+
+
+def shown_status(m, st):
+    """runner.json's status as a person should read it: a running mission without a live runner is
+    interrupted, or restarting while systemd is about to start it again."""
+    state = st.get("status", "planned")
+    if state == "running" and not runner_alive(m, st):
+        return "restarting" if unit_restarting(st) else "interrupted"
+    return state
+
+
+def write_env_snapshot(m, env):
+    """The launcher's environment for a runner started by systemd, which does not inherit it. Owner-only:
+    it may hold tokens. Rewritten on every launch, kept for systemd's restarts."""
+    path = m.r("runner.env")
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(dict(env), f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def read_env_snapshot(path):
+    """The saved environment, without PATH entries that no longer exist (a shell's temporary bin dirs)."""
+    with open(path, encoding="utf-8") as f:
+        env = json.load(f)
+    if env.get("PATH"):
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p and os.path.isdir(p))
+    return env
+
+
+def unit_name(slug):
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "-", slug).strip("-")[:60] or "mission"
+    return "v1rus-mission-%s-%s" % (safe, secrets.token_hex(4))
+
+
+def unit_argv(m, unit):
+    """systemd-run command that starts the runner as a transient user service. KillMode=mixed: a stop sends
+    SIGTERM to the runner alone, which interrupts its session cleanly. Restart=on-abnormal: only a death by
+    a signal restarts it; a normal exit (done, blocked, paused, stopped, errors) never does."""
+    out = m.r("runner.out")
+    return ["systemd-run", "--user", "--unit=" + unit, "--collect", "--quiet", "--slice=v1rus-mission.slice",
+            "--working-directory=" + m.project, "--description=v1rus mission " + m.slug,
+            "--setenv=V1RUS_MISSION_UNIT=" + unit,
+            "-p", "KillMode=mixed", "-p", "Restart=on-abnormal", "-p", "RestartSec=30",
+            "-p", "StartLimitIntervalSec=600", "-p", "StartLimitBurst=3",
+            "-p", "StandardOutput=append:" + out, "-p", "StandardError=append:" + out,
+            "--", sys.executable, os.path.abspath(__file__), "run", m.slug, "--project", m.project,
+            "--env-file", m.r("runner.env")]
+
+
+def unit_restarting(st):
+    """systemd is about to restart the runner of this unit (it died by a signal; RestartSec not over yet)."""
+    unit = st.get("unit")
+    if not unit or not shutil.which("systemctl"):
+        return False
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.stdout.strip() in ("activating", "reloading")
+
+
+def stop_unit(st):
+    """Stop the runner's user unit, which also cancels a pending automatic restart."""
+    if st.get("unit") and shutil.which("systemctl"):
+        try:
+            subprocess.run(["systemctl", "--user", "stop", st["unit"]], capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def lingering():
+    """The user's systemd manager outlives their last login session (else logging out stops user units)."""
+    try:
+        r = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired, AttributeError):
+        return None
+    return {"yes": True, "no": False}.get(r.stdout.strip())
+
+
+def systemd_user_usable():
+    if not sys.platform.startswith("linux") or os.environ.get("V1RUS_MISSION_NO_SYSTEMD"):
+        return False
+    if not shutil.which("systemd-run") or not shutil.which("systemctl"):
+        return False
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.stdout.strip() in ("running", "degraded")
+
+
+def wait_for_network(m, clock, log, tick=None):
+    """Check the network every NET_POLL seconds until it is back; log once, then every NET_LOG_EVERY.
+    `tick` runs after each check (the long-wait notification). False when a stop was requested meanwhile."""
+    started = clock.now()
+    logged = None
+    while not network_up():
+        if logged is None or clock.now() - logged >= NET_LOG_EVERY:
+            down = int((clock.now() - started) // 60)
+            log("network down: retry every %d min%s" % (NET_POLL // 60, ", down for %d min" % down if down else ""))
+            logged = clock.now()
+        clock.sleep(NET_POLL)
+        if tick:
+            tick()
+        if os.path.exists(m.r("stop.request")):
+            return False
+    return True
+
+
 def interrupt_group(pid):
     try:
         if WINDOWS:
@@ -780,6 +946,7 @@ def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
                                 stdin=subprocess.DEVNULL, **detached_kwargs(console=True))
         st = m.state()
         st["child_pid"] = proc.pid
+        st["child_start"] = proc_start(proc.pid)
         st["child_session"] = {"id": session_id, "step": step_id, "n": n}   # lets a restarted runner resume it
         m.save_state(st)
         try:
@@ -1090,11 +1257,15 @@ def run(m, clock):
     m.ensure_runtime()
     lock = open(m.r("runner.lock"), "w")
     if fcntl:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            print("another runner holds %s" % m.r("runner.lock"), file=sys.stderr)
-            return 4
+        for attempt in range(20):                 # a liveness probe holds the lock for a moment
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if attempt == 19:
+                    print("another runner holds %s" % m.r("runner.lock"), file=sys.stderr)
+                    return 4
+                time.sleep(0.1)
     lock.write(str(os.getpid()))
     lock.flush()
 
@@ -1104,6 +1275,7 @@ def run(m, clock):
         print(line, flush=True)
 
     def on_term(signum, frame):                   # `kill <runner>` stops the mission, not just the runner
+        STOPPING.append(signum)
         with open(m.r("stop.request"), "w") as f:
             f.write("stop\n")
         child = m.state().get("child_pid")
@@ -1140,6 +1312,10 @@ def run(m, clock):
         return 2
     b = budget(data)
     st.update({"pid": os.getpid(), "status": "running"})
+    if os.environ.get("V1RUS_MISSION_UNIT"):
+        st["unit"] = os.environ["V1RUS_MISSION_UNIT"]
+    else:
+        st.pop("unit", None)
     for k, v in (("sessions", 0), ("no_progress", {}), ("ms", {}), ("removed", []), ("cost_usd", 0.0)):
         st.setdefault(k, v)
     st.setdefault("initial_milestones", len(data["milestones"]))
@@ -1182,10 +1358,10 @@ def run(m, clock):
     resume_id = resume_step = None
     replay = None
     stale = st.pop("child_session", None)
-    orphan = st.pop("child_pid", None)
-    if stale and orphan and pid_alive(orphan):    # the runner died, its session did not: let it finish first
+    orphan = {"child_pid": st.pop("child_pid", None), "child_start": st.pop("child_start", None)}
+    if stale and child_alive(orphan):             # the runner died, its session did not: let it finish first
         log("session %s of the previous runner is still running; waiting for it" % stale.get("n"))
-        while pid_alive(orphan):
+        while child_alive(orphan) and not STOPPING:
             clock.sleep(30)
     if stale and stale.get("n") and read_outcome(m, stale.get("n")) is not None:
         replay = stale                            # it recorded an outcome the previous runner never applied
@@ -1267,7 +1443,7 @@ def run(m, clock):
         else:
             code, res, raw = run_session(m, n, session_step, resume_id, model, mcp, b, clock, log)
         disk = m.state()                          # run_session recorded the child; keep it in this copy
-        for key in ("child_session", "child_pid"):
+        for key in ("child_session", "child_pid", "child_start"):
             if key in disk:
                 st[key] = disk[key]
             else:
@@ -1314,18 +1490,16 @@ def run(m, clock):
                     log("usage limit: waiting %d min%s" % (delay // 60, " (reset time unknown, polling)" if not reset else ""))
                     clock.sleep(delay)
                 else:
-                    i = 0
-                    while not network_up():
-                        d = NET_BACKOFF[min(i, len(NET_BACKOFF) - 1)]
-                        log("network down: retry in %d min" % (d // 60))
-                        clock.sleep(d)
-                        i += 1
+                    def long_wait():
+                        nonlocal notified_long_wait
                         if not notified_long_wait and clock.now() - wait_started > b["long_wait_notify_h"] * 3600:
                             notify(m, "Mission %s waiting" % m.slug, "No network for over %dh" % b["long_wait_notify_h"], log)
                             notified_long_wait = True
-                        if os.path.exists(m.r("stop.request")):
-                            return finish(m, st, "stopped", log, None)
-                    clock.sleep(NET_BACKOFF[0] if i == 0 else 0)
+                    was_down = not network_up()
+                    if was_down and not wait_for_network(m, clock, log, long_wait):
+                        return finish(m, st, "stopped", log, None)
+                    if not was_down:
+                        clock.sleep(NET_POLL)     # the network looks up: give a transient failure a moment
                 if not notified_long_wait and clock.now() - wait_started > b["long_wait_notify_h"] * 3600:
                     notify(m, "Mission %s waiting" % m.slug, "Waiting for a limit or the network for over %dh" % b["long_wait_notify_h"], log)
                     notified_long_wait = True
@@ -1662,6 +1836,10 @@ def finish(m, st, status, log, message):
     st["status"] = status
     st.pop("child_pid", None)
     m.save_state(st)
+    try:
+        os.remove(m.r("runner.env"))              # may hold tokens; only a restart after a crash needs it
+    except OSError:
+        pass
     log("mission %s: %s%s" % (m.slug, status, " — " + message if message else ""))
     if status != "stopped":
         notify(m, "Mission %s: %s" % (m.slug, status), message or status, log)
@@ -1782,11 +1960,13 @@ def cmd_status(args):
 def show_status(m):
     slug = m.slug
     data, st = m.load(), m.state()
-    state = st.get("status", "planned")
-    if state == "running" and not pid_alive(st.get("pid")):
-        state = "interrupted (runner not running; resume continues it)"
+    state = shown_status(m, st)
+    if state == "interrupted":
+        state = "interrupted (runner died; resume continues it)"
+    elif state == "restarting":
+        state = "restarting (the runner died; systemd starts it again in under a minute, unit %s)" % st.get("unit")
     elif state == "running":
-        state = "running (runner pid %s)" % st.get("pid")
+        state = "running (runner pid %s%s)" % (st.get("pid"), ", user unit %s" % st["unit"] if st.get("unit") else "")
     elif state == "paused":
         state = "paused (%s; resume continues it)" % (st.get("pause") or {}).get("reason", "?")
     print("%s: %s — %s, %d sessions, cost $%.2f, branch %s" % (
@@ -1819,11 +1999,17 @@ def cmd_stop(args):
     with open(m.r("stop.request"), "w") as f:
         f.write("stop\n")
     st = m.state()
-    if st.get("status") in ("running", "blocked", "budget", "paused") and not pid_alive(st.get("pid")):
+    if st.get("status") in ("running", "blocked", "budget", "paused") and not runner_alive(m, st):
+        stop_unit(st)                             # a pending automatic restart must not undo the stop
         st["stopped_from"] = st.get("status")    # resume treats it as the state the person stopped
         st["status"] = "stopped"                  # no runner to pick up the request: record it now
         st.pop("child_pid", None)
+        st.pop("child_start", None)
         m.save_state(st)
+        try:
+            os.remove(m.r("runner.env"))
+        except OSError:
+            pass
         print("mission %s marked stopped (no runner was running); resume it any time" % args.slug)
         return 0
     pid = st.get("child_pid")
@@ -1887,7 +2073,7 @@ def watch_summary(m):
         except (OSError, AttributeError):
             pass
     return "%s, %d sessions, status %s, current %s, cost $%.2f, permission denials %d" % (
-        line, st.get("sessions", 0), st.get("status", "planned"), st.get("current", "-"),
+        line, st.get("sessions", 0), shown_status(m, st), st.get("current", "-"),
         st.get("cost_usd", 0), denials)
 
 
@@ -1939,6 +2125,15 @@ def cmd_watch(args):
                 if k in ("end", "pause"):
                     break
         st = m.state()
+        dead = st.get("status") == "running" and st.get("pid") and shown_status(m, st) == "interrupted"
+        if dead:                               # report what it logged, then the death, in one go
+            if new:
+                print("\n".join(new))
+            write_json(cur_path, {"line": len(lines), "last": last})
+            print("WATCH problem: the runner (pid %s) is gone but the mission is not finished; %s" % (
+                st["pid"], watch_summary(m)))
+            print("WATCH next: finished")
+            return 1
         if hit:
             kind, upto = hit
             print("\n".join(lines[cur["line"]:upto]))
@@ -1948,18 +2143,12 @@ def cmd_watch(args):
             print("WATCH next: %s" % ("finished" if kind in ("end", "pause") else "rearm"))
             return 0
         cur = {"line": len(lines), "last": last}
-        if st.get("status") in ("done", "blocked", "budget", "stopped", "paused") and not pid_alive(st.get("pid")):
+        if st.get("status") in ("done", "blocked", "budget", "stopped", "paused") and not runner_alive(m, st):
             write_json(cur_path, cur)
             print("WATCH %s: mission already %s; %s" % ("pause" if st["status"] == "paused" else "end",
                                                         st["status"], watch_summary(m)))
             print("WATCH next: finished")
             return 0
-        if st.get("status") == "running" and st.get("pid") and not pid_alive(st.get("pid")):
-            write_json(cur_path, cur)
-            print("WATCH problem: the runner (pid %s) is gone but the mission is not finished; %s" % (
-                st["pid"], watch_summary(m)))
-            print("WATCH next: finished")
-            return 1
         if deadline and time.time() > deadline:
             write_json(cur_path, cur)
             print("WATCH heartbeat: no event for %d min; %s" % (args.timeout, watch_summary(m)))
@@ -1988,12 +2177,43 @@ def cmd_run(args):
         return 2
     if args.detach:
         m.ensure_runtime()
+        st = m.state()
+        if st.get("status") == "running" and (runner_alive(m, st) or unit_restarting(st)):
+            print("mission %s is already running (runner pid %s%s)" % (
+                args.slug, st.get("pid"), ", user unit %s" % st["unit"] if st.get("unit") else ""))
+            return 4
+        clock = Clock()
+        if systemd_user_usable():
+            unit = unit_name(args.slug)
+            write_env_snapshot(m, os.environ)
+            r = subprocess.run(unit_argv(m, unit), capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if r.returncode == 0:
+                note = ""
+                if lingering() is False:
+                    note = ("; lingering is off, so logging out of the computer stops it "
+                            "(`loginctl enable-linger` keeps it running)")
+                append(m.r("runner.log"), "[%s] runner started as user unit %s (survives the launching session%s)"
+                       % (stamp(clock), unit, note))
+                print("mission %s running in the background as user unit %s%s; log: %s" % (
+                    args.slug, unit, note, m.r("runner.log")))
+                return 0
+            why = "systemd-run failed: %s" % (r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[-1]
+        else:
+            why = "no user systemd manager"
         logf = open(m.r("runner.out"), "a")
         p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "run", args.slug, "--project", m.project],
                              stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                              **detached_kwargs(console=False))
+        append(m.r("runner.log"), "[%s] runner started detached, pid %d (%s): it ends if the host kills the "
+               "launching session's cgroup or process tree" % (stamp(clock), p.pid, why))
         print("mission %s running in the background (pid %d); log: %s" % (args.slug, p.pid, m.r("runner.log")))
         return 0
+    if args.env_file:
+        try:
+            os.environ.update(read_env_snapshot(args.env_file))
+        except (OSError, ValueError) as e:
+            print("cannot read %s: %s" % (args.env_file, e), file=sys.stderr)
+            return 2
     return run(m, Clock())
 
 
@@ -2005,6 +2225,7 @@ def main(argv=None):
         sp.add_argument("slug")
         sp.add_argument("--project", default=os.getcwd())
         sp.add_argument("--detach", action="store_true")
+        sp.add_argument("--env-file", help=argparse.SUPPRESS)   # set by the user unit --detach starts
         sp.set_defaults(fn=cmd_run)
     sp = sub.add_parser("status")
     sp.add_argument("slug", nargs="?")

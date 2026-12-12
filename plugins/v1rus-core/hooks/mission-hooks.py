@@ -79,6 +79,41 @@ def pid_alive(pid):
         return False
 
 
+def runner_alive(rt, st):
+    """Same check as `v1rus-mission`: the pid is alive and holds runtime/runner.lock (a free lock means the
+    runner died and its pid was reused). Without the lock file or flock only the pid is checked."""
+    if not pid_alive(st.get("pid")):
+        return False
+    lock = os.path.join(rt, "runner.lock")
+    try:
+        import fcntl
+    except ImportError:
+        return True
+    if not os.path.exists(lock):
+        return True
+    try:
+        with open(lock, "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError:
+                return True
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return False
+    except OSError:
+        return True
+
+
+def unit_restarting(st):
+    """Same check as `v1rus-mission`: systemd is about to restart the runner's user unit."""
+    if not st.get("unit"):
+        return False
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-active", st["unit"]], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.stdout.strip() in ("activating", "reloading")
+
+
 def read_json(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -111,7 +146,7 @@ def project_missions(cwd):
         where = "%s%d/%d steps done, current %s" % ("%d/%d milestones, " % (mdone, len(ms)) if ms else "", done,
                                                    len(steps), st.get("current", "-"))
         status = st.get("status")
-        if status == "running" and pid_alive(st.get("pid")):
+        if status == "running" and (runner_alive(os.path.join(mdir, "runtime"), st) or unit_restarting(st)):
             owner = (read_json(os.path.join(mdir, "runtime", "watch.owner.json")) or {}).get("pid")
             if owner and pid_alive(owner):
                 continue                                   # an open session (maybe this one) reports on it
@@ -119,9 +154,8 @@ def project_missions(cwd):
                          "without asking: run `%s watch %s --project \"%s\"` as a background command and follow "
                          "*Watching a mission* in %s. Tell the developer in one line." % (slug, where, runner, slug, root, guide))
         elif status == "running":
-            lines.append("v1rus mission `%s` was interrupted: its runner is not running (%s; the computer was "
-                         "probably restarted). Tell the developer once, in one line, that it can be continued with "
-                         "`/v1rus-core:mission resume %s` (or dropped with `/v1rus-core:mission stop %s`). Do not ask a question "
+            lines.append("v1rus mission `%s` was interrupted: its runner died (%s). Tell the developer once, in "
+                         "one line, that it can be continued with `/v1rus-core:mission resume %s` (or dropped with `/v1rus-core:mission stop %s`). Do not ask a question "
                          "and do not resume it yourself." % (slug, where, slug, slug))
         elif status == "blocked":
             lines.append("v1rus mission `%s` is blocked (%s); details in %s. Mention it once, in one line, with "

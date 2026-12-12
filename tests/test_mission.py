@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1046,6 +1047,7 @@ class TestRestart(MissionCase):
         state(status="running", pid=self.dead_pid())
         ctx = self.session_start()
         self.assertIn("was interrupted", ctx)
+        self.assertNotIn("restarted", ctx)
         self.assertIn("/v1rus-core:mission resume demo", ctx)
         state(status="paused", pid=self.dead_pid(), pause={"reason": "growth", "milestone": "M1"})
         ctx = self.session_start()
@@ -1071,6 +1073,163 @@ class TestRestart(MissionCase):
         self.assertEqual((first["step"], first["argv"][first["argv"].index("--resume") + 1]), ("plan:M1", "cut"))
         self.assertIn("milestone M1 planned: 3 steps", self.log())
         self.assertFalse((rt / "plan_before.json").exists())
+
+
+def systemd_user_available():
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run") or not shutil.which("systemctl"):
+        return False
+    r = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True)
+    return r.stdout.strip() in ("running", "degraded")
+
+
+@unittest.skipUnless(systemd_user_available(), "needs systemd-run and a running user systemd manager")
+class TestDetach(MissionCase):
+    """A host may kill the launching session's cgroup or its whole process tree; the runner must survive."""
+
+    def test_detached_runner_survives_a_killed_launcher_scope(self):
+        import time
+        self.mission([step("S1")])
+        self.scenario.write_text(json.dumps(["sleep"]))
+        env = dict(os.environ, V1RUS_MISSION_CLAUDE="%s %s" % (sys.executable, self.fake),
+                   FAKE_SCENARIO=str(self.scenario), FAKE_ARGV_LOG=str(self.argv_log),
+                   V1RUS_MISSION_NET_PROBE="up", V1RUS_MISSION_NO_NOTIFY="1")
+        for k in ("V1RUS_MISSION", "V1RUS_MISSION_DIR", "V1RUS_MISSION_STEP", "V1RUS_MISSION_SESSION",
+                  "V1RUS_MISSION_NO_SYSTEMD"):
+            env.pop(k, None)
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        scope = "v1rus-test-launcher-%d" % os.getpid()
+        subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--unit=" + scope, sys.executable,
+                        str(RUNNER), "run", "demo", "--project", str(self.proj), "--detach"],
+                       env=env, check=True, capture_output=True, timeout=60)
+        st = {}
+        for _ in range(200):
+            if (rt / "runner.json").exists():
+                st = json.loads((rt / "runner.json").read_text())
+                if st.get("child_pid"):
+                    break
+            time.sleep(0.1)
+        self.assertTrue(st.get("child_pid"), "the runner never started its session")
+        # What a host does when it closes the session: SIGKILL everything left in the session's cgroup.
+        subprocess.run(["systemctl", "--user", "kill", "--signal=SIGKILL", scope + ".scope"], capture_output=True)
+        time.sleep(1)
+        self.assertTrue(vm.pid_alive(st["pid"]), "the runner died with the launcher's scope")
+        with open("/proc/%d/cgroup" % st["pid"]) as f:
+            self.assertNotIn(scope, f.read())
+        self.assertIn("user unit", (rt / "runner.log").read_text())
+
+    def tearDown(self):
+        self.stop_runner(self.proj / ".claude/tasks/demo/runtime")   # before the project folder is removed
+        super().tearDown()
+
+    def stop_runner(self, rt):
+        import signal, time
+        try:
+            st = json.loads((rt / "runner.json").read_text())
+        except (OSError, ValueError):
+            return
+        if st.get("unit"):
+            subprocess.run(["systemctl", "--user", "stop", st["unit"]], capture_output=True, timeout=60)
+        elif vm.pid_alive(st.get("pid")):
+            os.kill(st["pid"], signal.SIGTERM)
+            for _ in range(100):
+                if not vm.pid_alive(st["pid"]):
+                    break
+                time.sleep(0.1)
+
+
+class TestLiveness(MissionCase):
+    def runtime(self):
+        rt = self.proj / ".claude/tasks/demo/runtime"
+        rt.mkdir(parents=True, exist_ok=True)
+        return rt
+
+    @unittest.skipIf(os.name == "nt", "flock is POSIX")
+    def test_a_reused_pid_without_the_lock_is_not_a_live_runner(self):
+        import fcntl
+        self.mission([step("S1")])
+        rt = self.runtime()
+        (rt / "runner.lock").write_text("123")
+        m = vm.Mission(str(self.proj), "demo")
+        st = {"status": "running", "pid": os.getpid()}      # alive, but not the runner: nobody holds the lock
+        self.assertFalse(vm.runner_alive(m, st))
+        with open(rt / "runner.lock", "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertTrue(vm.runner_alive(m, st))
+        self.assertFalse(vm.runner_alive(m, {"status": "running", "pid": None}))
+
+    @unittest.skipIf(os.name == "nt", "flock is POSIX")
+    def test_status_and_watch_report_a_dead_runner_whose_pid_was_reused(self):
+        self.mission([step("S1")])
+        rt = self.runtime()
+        (rt / "runner.lock").write_text("123")
+        (rt / "runner.log").write_text("[2026-12-09 10:00] session 1: step S1\n[2026-12-09 10:01] step S1 done\n")
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": os.getpid(), "sessions": 1}))
+        r = subprocess.run([sys.executable, str(RUNNER), "status", "demo", "--project", str(self.proj)],
+                           capture_output=True, text=True)
+        self.assertIn("interrupted (runner died", r.stdout)
+        r = subprocess.run([sys.executable, str(RUNNER), "watch", "demo", "--project", str(self.proj),
+                            "--interval", "0.05"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 1, r.stdout)          # at once, not after a rearm on the pending step lines
+        self.assertIn("step S1 done", r.stdout)
+        self.assertIn("WATCH problem: the runner", r.stdout)
+        self.assertIn("status interrupted", r.stdout)
+
+    def test_env_snapshot_round_trip_drops_vanished_path_entries(self):
+        self.mission([step("S1")])
+        m = vm.Mission(str(self.proj), "demo")
+        m.ensure_runtime()
+        gone = str(self.proj / "no-such-shell-bin")
+        path = os.pathsep.join([gone, "/usr/bin"])
+        vm.write_env_snapshot(m, {"PATH": path, "FOO": "bar"})
+        f = m.r("runner.env")
+        if os.name != "nt":
+            self.assertEqual(os.stat(f).st_mode & 0o777, 0o600)
+        env = vm.read_env_snapshot(f)
+        self.assertEqual(env["FOO"], "bar")
+        self.assertEqual(env["PATH"], "/usr/bin")
+
+    def test_user_unit_argv_restarts_only_after_a_signal_and_a_normal_exit_drops_the_env(self):
+        self.mission([step("S1")])
+        m = vm.Mission(str(self.proj), "demo")
+        argv = vm.unit_argv(m, "v1rus-mission-demo-0123abcd")
+        self.assertEqual(argv[:2], ["systemd-run", "--user"])
+        for prop in ("KillMode=mixed", "Restart=on-abnormal", "--collect", "--slice=v1rus-mission.slice",
+                     "--working-directory=" + m.project):
+            self.assertIn(prop, argv)
+        self.assertIn("--env-file", argv)
+        self.assertTrue(vm.unit_name("Some Slug/x").startswith("v1rus-mission-Some-Slug-x-"))
+        m.ensure_runtime()
+        vm.write_env_snapshot(m, {"TOKEN": "x"})
+        r = self.run_mission(["blocked"])                    # blocked: a normal exit code, not a signal death
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(m.r("runner.env")))  # tokens do not outlive the run
+
+    def test_detach_refuses_a_second_runner(self):
+        self.mission([step("S1")])
+        rt = self.runtime()
+        (rt / "runner.json").write_text(json.dumps({"status": "running", "pid": os.getpid(), "sessions": 1}))
+        env = dict(os.environ, V1RUS_MISSION_NO_SYSTEMD="1")
+        r = subprocess.run([sys.executable, str(RUNNER), "run", "demo", "--project", str(self.proj), "--detach"],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("already running", r.stdout)
+        self.assertFalse((rt / "runner.env").exists())
+
+    def test_network_wait_polls_every_minute_and_logs_sparsely(self):
+        clock = vm.Clock()
+        clock.fake, clock.t = "1", 0.0
+        answers = iter([False] * 45 + [True])
+        lines = []
+        orig = vm.network_up
+        vm.network_up = lambda: next(answers)
+        try:
+            m = vm.Mission(str(self.proj), "demo")
+            self.assertTrue(vm.wait_for_network(m, clock, lines.append))
+        finally:
+            vm.network_up = orig
+        self.assertEqual(clock.t, 45 * 60)
+        self.assertEqual(len(lines), 2)                       # once at the start, once after 30 min
+        self.assertTrue(all(l.startswith("network down:") for l in lines))
 
 
 class TestUnits(unittest.TestCase):

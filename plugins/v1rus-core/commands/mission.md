@@ -8,6 +8,18 @@ through the `v1rus-mission` runner, milestone by milestone; the mission revises 
 reveals what it missed (planning sessions), inside the fixed requirements. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
 **$ARGUMENTS** (empty means `status`). Speak to the developer in their language (default Russian).
 
+Where it runs: on Linux with a running user systemd manager `RUNNER run <slug> --detach` starts the
+runner as a user service (`v1rus-mission-<slug>-<id>`, shown by `RUNNER status`), so closing or evicting
+the session that launched it does not end the mission; systemd restarts it after an abnormal death (killed
+by a signal), never after a normal exit (done, blocked, paused, stopped); in that half minute
+`RUNNER status` says `restarting`, and `stop` cancels the restart. Without lingering (`loginctl
+enable-linger`) logging out of the computer still stops it; the runner says so when it starts. The
+launching session's environment is saved to `runtime/runner.env` (owner-only, removed when the runner
+exits normally) for it. Elsewhere the runner is only detached
+from the terminal and ends with the launching session's cgroup or process tree; `runner.log` says which
+way it started. A network outage is checked every minute and the session resumes once it is back; a
+request blocked by region or VPN (HTTP 403) blocks the mission instead of waiting.
+
 History on the branch: after a session that committed, the runner amends its status update into that
 session's last commit, with the outcome as a `Mission: <event>` trailer, so a step is one commit, not
 two. It never amends a commit another ref holds (a remote-tracking or another local branch, a tag) or
@@ -58,7 +70,7 @@ start and end, a retry or block without a commit, a rejected plan.
 - **`stop <slug>`** — `RUNNER stop <slug>` interrupts the running session cleanly and the runner
   exits; nothing of the mission keeps running. Uncommitted work of the step stays in the working tree
   and a later `resume` continues that same session. Add `--after-session` to let it finish its step
-  first. Without Claude: `kill <runner pid>` (the pid is in `RUNNER status`) does the same. With no runner alive (an interrupted, blocked or paused
+  first. Without Claude: `kill <runner pid>` or `systemctl --user stop <unit>` (both in `RUNNER status`) does the same. With no runner alive (an interrupted, blocked or paused
   mission) it only marks the mission stopped, so new sessions stop mentioning it. The mission can be
   resumed later.
 
