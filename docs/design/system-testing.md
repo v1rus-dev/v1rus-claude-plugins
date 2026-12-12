@@ -935,8 +935,9 @@ Adopted:
   by type" section, and the 95–99% metric counts only the types in scope.
 Not adopted: three reviewers per black / grey / white box (decided by the spike measurement, and then
 grown towards another model family or other evidence, not more roles); self-approval by reviewers;
-a separate business-logic validator agent (it duplicates tier 3 and the second look); a severity /
-priority split and other ceremonies that exist to coordinate people (priority is the developer's).
+a separate business-logic validator agent (it duplicates tier 3 and the second look); ceremonies that
+exist to coordinate people. (A severity / priority split was rejected here at first; reversed on
+2026-12-12 by the developer, section 22: the tester proposes both, the developer validates.)
 Still deferred: runtime coverage against the diff in the stack layers (the deterministic replacement
 for a white-box reviewer), cross-model `judge` if the spike shows unstable verdicts.
 
@@ -975,25 +976,61 @@ done just because a token exists.
 - **A mode per sink**: `off` (do not touch, even with access); `draft` (the issue is prepared in full —
   title, steps, expected and actual, logs, screenshots — and not sent; the developer files it if they
   want; the default for any tracker); `create` (filed by the system).
-- **The local defect ledger is always on**: a folder per defect with the description, evidence and
-  screenshots, and a fingerprint for deduplication. Outside sinks mirror it; the ledger keeps the
-  external id, so a filed bug is never filed twice.
-- **Tracker adapters** (Jira, Linear, GitHub, …) are external and speak a protocol, like drivers;
-  the harness depends on none of them.
-- **Viewing**: the runner renders a static HTML report over the ledger (list, filters, screenshots,
-  links to evidence), opened as a file; nothing runs. A local service (`v1rus-testbed serve`) for
-  changing statuses by clicks ("fixed", "not a bug", "duplicate") is added only if needed, over the
-  same ledger.
+- **The local tracker** (Houston, a separate private project `v1rus-dev/houston`, design in its
+  `docs/design.md`): one service per machine with projects, tasks and
+  defects and a web UI where the developer validates findings. It is the default sink (`create`, it is
+  local). The tester proposes severity and priority with reasons (changed 2026-12-12 at the
+  developer's request); triage, overrides and rejections come back as calibration and as the measured
+  false-bug share (section 21). Defects from a feature pass (section 23) attach to the task of the
+  branch.
+- **The testbed's own run ledger is always on**: fingerprint → defect id in the tracker or in an
+  outside sink, so a finding is never filed twice; without a tracker the findings stay in the run
+  report only.
+- **Outside tracker adapters** (Jira, Linear, GitHub, …) are external and speak a protocol, like
+  drivers; the harness depends on none of them. Off-the-shelf agent trackers (beads, Backlog.md,
+  kata, Trekker, git-bug, Beaver Backlog; checked 2026-12-12) were considered as the local tracker and
+  rejected: task queues without severity, evidence, deduplication, confirmation closing or feedback
+  to the tester. Any of them can still be an outside sink.
 - **Screenshots and video** come from the evidence folders (GUI drivers, slice 2). Text secrets are
   redacted; a picture is not: a token or personal data on screen stays in the image. Fine locally;
   outside sinks attach images only in `draft` unless the project opts in.
 - Data from a work project never goes to a personal outside service (for example a personal
-  repository's issues): for such projects only the local ledger and `draft` are used.
+  repository's issues): for such projects only the local tracker and `draft` are used.
 
-Order: the ledger and the static report first (with slice 4 agents); tracker adapters and the local
-service later.
+Order: the run ledger with slice 4 agents; the local tracker on its own schedule (Houston's
+`docs/design.md` section 12); outside adapters later.
 
-## 23. Open questions
+## 23. Scope: whole application or one feature (decided)
+
+Two modes of one QA pass; the machinery is the same, only the selection differs.
+
+| Mode | Input | Explored by `tester` | Regression (runner, no LLM) |
+|---|---|---|---|
+| `full` | nothing, or "test the project" | every area, ranked by risk (strategy) | all scenarios |
+| `feature` | a feature: acceptance criteria / a spec, a branch diff, or both | the feature's areas only | smoke + the feature's areas + their neighbours |
+
+- **Areas are declared in the template** (`areas.json`): area id → source path globs, screens or
+  endpoints it owns, `depends_on` (other areas). Scenarios already live under `scenarios/<area>/`.
+  The tester proposes the map on first use; the script keeps it honest (a changed path that matches
+  no area is reported).
+- **Selecting the feature** (script, zero tokens; `v1rus-testbed select --base <ref> [--covers AC-…]`
+  prints the plan): target areas = areas whose paths the diff touches ∪ areas of scenarios that
+  `covers` the given criteria. Neighbours = areas that `depends_on` a target, plus areas sharing a
+  changed path (shared code). Everything else is out of scope.
+- **Intensity**: target areas get the full test design (section 6) and exploration; neighbours get
+  regression and a bounded script crawl of their screens (section 19), no exploration — this is the
+  "what the feature might have broken" ring; the rest is not run.
+- **Widening, never silent**: a diff in code no area owns (core modules, build, DI, migrations)
+  widens regression to all scenarios — cheap — while exploration stays on the targets. A feature with
+  no areas yet (new screens) becomes a new area created in the same pass.
+- **Report**: the "not tested" section lists the out-of-scope areas by name, so a feature pass is
+  never mistaken for a full one. Defects are tagged with the feature (branch or spec id) and the
+  area; a defect found in a neighbour is marked "possibly caused by this feature" and one in
+  out-of-scope code seen in passing is marked pre-existing.
+- **Runner**: `run --scope feature --base <ref>` and `run --area <id>` (repeatable) on top of the
+  existing `--scenario` / `--tags` filters.
+
+## 24. Open questions
 
 1. Requirements for concrete drivers (derived from the protocol in section 13; kept outside this
    repository when a driver is a work project).
