@@ -1,9 +1,7 @@
 ---
 name: go-database
 description: |-
-  Work on Go database access: SQL queries, sqlc config and generation, pgx/pgxpool or database/sql usage, transactions, migrations, NULL handling, DB tests.
-  Use when: touching *.sql, sqlc.yaml, migrations, repository/store code, connection pools or transaction boundaries.
-  Not for: pure in-memory logic; choosing or introducing a new DB engine/ORM/migration tool (decision for the user, route through go-deps).
+  Go database access: SQL and sqlc, pgx/pgxpool or database/sql, transactions, migrations, NULL handling, DB tests. Load when touching *.sql, sqlc config, migrations, repository code, pools or transaction boundaries. Not for choosing a new DB engine or ORM (evaluate-dependency).
 ---
 
-Read [reference/database.md](reference/database.md) and `${CLAUDE_PLUGIN_ROOT}/rules/go-sql.md`. Use the repo's existing driver, query layer and migration tool. Migrations that can lose data are a data-loss surface: stop and surface the policy question. When the project uses sqlc, regenerate and commit output; if `sqlc` is missing, report it.
+Read [reference/database.md](reference/database.md) and `${CLAUDE_PLUGIN_ROOT}/rules/go-sql.md`. Use the repo's existing driver, query layer and migration tool. A migration that can lose data is a data-loss surface: stop and surface the policy question. With sqlc, regenerate and commit the output; if `sqlc` is missing, report it.

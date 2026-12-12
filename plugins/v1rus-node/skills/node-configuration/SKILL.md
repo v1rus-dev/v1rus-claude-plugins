@@ -1,6 +1,7 @@
 ---
 name: node-configuration
-description: "Configuration and secrets in a v1rus Node service: the environment parsed and validated exactly once at startup against a schema, the process failing to boot on a missing or malformed variable rather than throwing on first use, typed config namespace objects injected through DI so no layer reads process.env, why a scattered process.env read is untyped and unvalidated and invisible to the fail-fast check, secrets never defaulted and never logged and never committed, .env for local development only with the real source being the platform secret store, derived and computed settings resolved once, NODE_ENV pitfalls, and configuration for tests. Load when adding an environment variable, wiring the config module, injecting configuration into a provider, handling a secret or credential, or reviewing where configuration is read."
+description: |-
+  Node service configuration: env parsed and validated once at startup, typed config namespaces injected via registerAs, no process.env elsewhere, secrets without defaults, .env.example. Load when adding an environment variable, config namespace or secret.
 ---
 
 # Configuration and Secrets

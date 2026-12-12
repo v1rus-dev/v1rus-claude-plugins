@@ -1,6 +1,7 @@
 ---
 name: nest-di
-description: "NestJS dependency injection as it actually behaves: constructor injection only, injecting an interface through a Symbol token so the application layer never names its infrastructure, the four custom-provider forms (useClass, useValue, useFactory, useExisting) and when each is right, provider scopes and the scope-bubbling trap where one Scope.REQUEST provider makes its whole injection chain request-scoped, using AsyncLocalStorage request context instead, async initialisation in onModuleInit rather than the constructor, releasing resources in onModuleDestroy, diagnosing and removing circular provider dependencies instead of papering over them with forwardRef, ModuleRef as a last resort, and overrideProvider in tests. Load when registering a provider, injecting a dependency, choosing a scope, hitting a Nest resolution or circular-dependency error, or wiring a test module."
+description: |-
+  NestJS DI: constructor injection, interface tokens, useClass/useValue/useFactory/useExisting, scopes and request-scope bubbling, AsyncLocalStorage context, lifecycle hooks, circular providers, ModuleRef, overrideProvider. Load when registering or injecting a provider or on a resolution error.
 ---
 
 # NestJS Dependency Injection
@@ -121,18 +122,6 @@ lost its way. Prefer a registered map of strategies keyed by an enum over `get` 
 
 ## Tests
 
-Unit-test a service by constructing it directly: `new PlaceOrder(fakeRepo, fixedClock, nullLogger)`.
-It is faster, it needs no Nest, and a missing dependency is a compile error.
-
-Use `Test.createTestingModule` when the wiring itself is under test, or for an e2e app, and override
-at the token:
-
-```ts
-const moduleRef = await Test.createTestingModule({ imports: [OrdersModule] })
-  .overrideProvider(ORDER_REPOSITORY)
-  .useValue(new InMemoryOrderRepository())
-  .compile();
-```
-
-Override the **token**, not the class. Overriding `PrismaOrderRepository` when the binding is by
-`ORDER_REPOSITORY` compiles, runs, and quietly uses the real repository. Details: `node-testing`.
+Construct services directly with fakes; when a testing module is needed, `overrideProvider` the
+**token**, not the class — overriding the class when the binding is by token silently keeps the real
+provider (`node-testing`).

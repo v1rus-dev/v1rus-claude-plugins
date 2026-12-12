@@ -23,6 +23,8 @@ A stack layer ships its profile as a skill named `<stack>-pipeline-profile`:
 | Node.js / NestJS | `v1rus-node:node-pipeline-profile` |
 | React / Next.js | `v1rus-react:web-pipeline-profile` |
 | TypeScript monorepo, backend + web | `v1rus-fullstack:fullstack-pipeline-profile` |
+| Go service / CLI / library | `v1rus-go:go-pipeline-profile` |
+| Rust service / CLI / library | `v1rus-rust:rust-pipeline-profile` |
 
 Discovery is by capability, not by a hardcoded list: any skill whose name ends in
 `-pipeline-profile` and whose description says it is a feature-pipeline stack profile qualifies, so a
@@ -43,6 +45,8 @@ Detect the stack from repo markers, then confirm against the available-skills in
 | `package.json` depending on `@nestjs/core`, a `nest-cli.json` | Node / NestJS |
 | `package.json` depending on `next` (or `react` with a bundler), an `app/` or `pages/` tree | React / Next web |
 | a workspace root (`pnpm-workspace.yaml` / workspaces) holding **both** of the previous two | TypeScript fullstack — use the fullstack profile, not one half |
+| `go.mod` (or `go.work`) | Go |
+| `Cargo.toml` (a `[package]` or `[workspace]`) | Rust |
 | several of the above (polyglot repo) | ask the user which surface this task touches |
 
 Record both facts in `STATE.md`:
@@ -95,13 +99,14 @@ A new stack layer's profile is complete when it answers all of these — nothing
 5. **Presentation pattern** — the state-holder shape and its rules.
 6. **Design-spec mapping** — how a design maps onto the project's design system.
 7. **Tests** — location, framework, doubles policy, naming, what is out of scope.
-8. **Verification** — codegen/compile-check steps, which agent runs the build and tests (default
-   `v1rus-core:verifier`; name the stack's own agent only if it ships one), what never to read.
-9. **Implementation escalation targets** — the engineer agents this stack provides, if any
-   (`implementer` stays the floor; KMP and Android ship none).
-10. **Finalizer stack checklist** — the stack-specific cleanup items; the orchestrator passes them to
-    the `implementer`, which applies them before returning.
-11. **Typical expert reviews** — which `expert-reviewer` lenses this stack's changes usually warrant.
+8. **Verification** — codegen/compile-check steps and the ordered checks `v1rus-core:verifier` runs,
+   what never to read.
+9. **Finalizer stack checklist** — the stack-specific cleanup items; the orchestrator passes them to
+   the `implementer`, which applies them before returning.
+10. **Typical expert reviews** — which `expert-reviewer` lenses this stack's changes usually warrant.
+
+Stack layers ship no agents: `v1rus-core:implementer`, `test-writer` and `verifier` do the work, and
+the profile plus the stack's convention skills carry everything stack-shaped.
 
 What a profile must **not** contain: phase order, gates, complexity bands, artifact names, commit
 discipline, the return contract or the language rule — those are the pipeline's, and duplicating them

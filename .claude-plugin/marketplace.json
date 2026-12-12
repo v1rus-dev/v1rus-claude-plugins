@@ -1,6 +1,6 @@
 {
   "name": "v1rus-dev",
-  "description": "Layered Claude Code plugins: a stack-agnostic engineering baseline plus conventions, agents and skills per technology stack (Kotlin, Compose, Android, KMP, Flutter, .NET, Go, TypeScript, Node, React, fullstack).",
+  "description": "Layered Claude Code plugins: a stack-agnostic engineering baseline plus conventions and skills per technology stack (Kotlin, Compose, Android, KMP, Flutter, .NET, Go, Rust, TypeScript, Node, React, fullstack).",
   "owner": {
     "name": "v1rus-dev"
   },
@@ -38,43 +38,49 @@
     {
       "name": "v1rus-flutter",
       "source": "./plugins/v1rus-flutter",
-      "description": "Flutter and Dart conventions: layered architecture with enforced boundaries, Bloc plus Cubit, sealed Result, hand-written sealed models with equatable, Retrofit over Dio, Drift with secure storage and preferences, get_it, typed go_router routes, and the flutter-engineer and flutter-ui-developer agents. Pulls in v1rus-core.",
+      "description": "Flutter and Dart layer: layered architecture with import_lint-enforced boundaries, Bloc for screens and Cubit for components, effects on a separate stream, a sealed Result at the data boundary, Retrofit over Dio with auth refresh, Drift plus secure storage and preferences, get_it modules, typed go_router routes, Equatable models without a generator, ARB localisation, and the Flutter pipeline profile. No agents. Pulls in v1rus-core.",
       "category": "platform"
     },
     {
       "name": "v1rus-dotnet",
       "source": "./plugins/v1rus-dotnet",
-      "description": "C# and ASP.NET Core backend layer: the Api/Application/Domain/Infrastructure split held by project references and architecture tests, minimal-API endpoint modules, a Result type with a closed DomainError hierarchy mapped to ProblemDetails, EF Core behind repositories, typed HttpClientFactory clients, the options pattern, structured ILogger templates, and xUnit with WebApplicationFactory and Testcontainers. Ships the dotnet-engineer and test-runner agents. Pulls in v1rus-core.",
+      "description": "C# and ASP.NET Core backend layer: Api / Application / Domain / Infrastructure with an enforced dependency direction, warnings as errors and central package management, minimal-API endpoint modules with ProblemDetails, Result for expected failures, EF Core with reviewed migrations, typed HTTP clients, options validation, ILogger templates and OpenTelemetry, xUnit with WebApplicationFactory and Testcontainers. No agents. Pulls in v1rus-core.",
       "category": "platform"
     },
     {
       "name": "v1rus-go",
       "source": "./plugins/v1rus-go",
-      "description": "Go conventions: path-scoped language rules, verification flow, and the go-engineer, go-reviewer and go-test-runner agents. Pulls in v1rus-core.",
+      "description": "Go layer: path-scoped rules for .go, go.mod, tests, SQL and build files; the Go pipeline profile and MVP blueprint; skills for HTTP, databases, errors and logging, testing, builds, modernization and performance. No agents: core implementer, verifier and reviewer run the work. Pulls in v1rus-core.",
+      "category": "language"
+    },
+    {
+      "name": "v1rus-rust",
+      "source": "./plugins/v1rus-rust",
+      "description": "Rust layer: path-scoped rules for .rs files, Cargo manifests and tests; error handling with thiserror/anyhow, tokio async (task ownership, cancellation, shutdown), testing, crate dependency intelligence; the Rust pipeline profile and the /mvp-init blueprint for an axum + tokio + sqlx service. No agents: core's implementer and verifier do the work. Pulls in v1rus-core.",
       "category": "language"
     },
     {
       "name": "v1rus-typescript",
       "source": "./plugins/v1rus-typescript",
-      "description": "TypeScript language layer, framework-agnostic: strict tsconfig and ESM discipline, type modelling with discriminated unions and exhaustiveness guards, schema validation at every I/O boundary, Error with cause and Result-versus-throw, floating promises and AbortSignal propagation, package exports maps, and the ESLint flat-config gate. No agents and no stack profile — those live in the layers above. Pulls in v1rus-core.",
+      "description": "TypeScript language layer shared by backend and web: strict tsconfig and ESM, type modelling, schema validation at I/O boundaries, errors with cause, async and AbortSignal, package exports, type-aware ESLint. No agents and no stack profile; the pipeline uses the v1rus-core workers. Pulls in v1rus-core.",
       "category": "language"
     },
     {
       "name": "v1rus-node",
       "source": "./plugins/v1rus-node",
-      "description": "Node.js backend layer on NestJS: feature modules with an enforced inner layering, DI scopes and the request-scope trap, DTO validation and RFC 9457 error responses, Prisma behind a repository boundary, env validated once at startup, event-loop and graceful-shutdown discipline, pino with a correlation id, BullMQ with a transactional outbox, and Vitest plus supertest over Testcontainers. Ships the node-engineer and test-runner agents. Pulls in v1rus-typescript and v1rus-core.",
+      "description": "NestJS + Node backend layer: feature modules with inner layering, singleton DI, whitelisting validation and explicit response DTOs, typed domain errors as RFC 9457 problems, Prisma behind repositories, startup-validated config, pino with correlation ids, BullMQ with an outbox, graceful shutdown, Vitest + supertest + Testcontainers. Path rules, skills and pipeline profile; no agents. Pulls in v1rus-typescript and v1rus-core.",
       "category": "platform"
     },
     {
       "name": "v1rus-react",
       "source": "./plugins/v1rus-react",
-      "description": "Web frontend layer: React with the Next.js App Router in TypeScript. Server components by default with the client boundary at the leaves, server state owned by server components or TanStack Query, URL as the default place for shareable state, the screen-state and accessibility checklist, design tokens with Tailwind, react-hook-form with a zod resolver, next-intl with locale drift caught in CI, and Vitest with Testing Library plus Playwright. Ships the web-developer and test-runner agents. Pulls in v1rus-typescript and v1rus-core.",
+      "description": "Web frontend layer: React with the Next.js App Router in TypeScript. Server components by default with \"use client\" at the leaves, feature folders beside the route tree, server state in server components or TanStack Query, URL state, the screen-state and accessibility checklist, Tailwind over design tokens, react-hook-form + zod, next-intl, Vitest + Testing Library + Playwright, and the web pipeline profile. No agents. Pulls in v1rus-typescript and v1rus-core.",
       "category": "platform"
     },
     {
       "name": "v1rus-fullstack",
       "source": "./plugins/v1rus-fullstack",
-      "description": "The seam between a NestJS backend and a Next.js web app in one repository: pnpm workspaces with a Turborepo task graph, the API contract defined once in a shared schema package with route descriptors, session and refresh across the seam, the env split that keeps a server secret out of the client bundle, contract tests and cross-seam e2e, and a contract-first pipeline profile. No engineer agents of its own — it escalates to v1rus-node and v1rus-react. Pulls in both.",
+      "description": "The seam between a NestJS backend and a Next.js web app in one TypeScript repository: pnpm + Turborepo workspace layout, the API contract as one shared schema package, session and cookies across the seam, the env split that keeps secrets out of the client bundle, contract tests and e2e, plus the fullstack pipeline profile and MVP blueprint. No agents. Pulls in v1rus-node and v1rus-react.",
       "category": "platform"
     }
   ]

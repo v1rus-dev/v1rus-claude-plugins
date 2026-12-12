@@ -1,6 +1,7 @@
 ---
 name: web-routing
-description: "Routing conventions for a v1rus Next.js App Router app: the file conventions a route must ship (page, loading, error, not-found) and what each one owes the user, route groups and dynamic segments, layouts versus templates and what does not re-mount on navigation, parallel and intercepting routes for a linkable modal, typed navigation helpers instead of hand-built path strings, Link and prefetching, metadata and generateMetadata per route, redirects and auth gating in middleware plus the server-side check that actually enforces it, and deep links as a first-class cold entry point. Load when adding a route or a nested layout, wiring navigation between screens, building a modal that must be linkable, handling a not-found detail, or setting route metadata."
+description: |-
+  App Router routing: what each route ships (page, loading, error, not-found, layout), route groups, dynamic segments, layouts vs templates, typed route helpers and Link, modals as intercepting routes, metadata, auth gating, deep links. Load when adding a route, layout, navigation or modal.
 ---
 
 # Routing (App Router)

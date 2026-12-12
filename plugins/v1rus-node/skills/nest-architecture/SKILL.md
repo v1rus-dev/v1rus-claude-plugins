@@ -1,13 +1,13 @@
 ---
 name: nest-architecture
-description: "The v1rus NestJS module and layer architecture: one module per feature with an enforced inner layering of api (controllers, DTOs) over application (use-case services) over domain (entities, ports, domain errors) over infrastructure (Prisma repositories, HTTP clients, queue adapters), the dependency rule that domain imports nothing framework-shaped, providers private unless exported, shared and core modules, cross-feature communication through ports and events rather than through another feature's service, and dynamic modules with register/registerAsync. Load when creating a NestJS module or feature, deciding which layer a class belongs to, wiring modules together, resolving a circular module dependency, or reviewing a module boundary."
+description: |-
+  NestJS feature modules and inner layers (api, application, domain, infrastructure), the dependency rule, exports as module API, cross-feature ports and events, circular modules, dynamic modules. Load when adding a module or feature or deciding where a class belongs.
 ---
 
 # NestJS Architecture
 
-A NestJS application is a graph of modules. Nest enforces the module boundary and nothing inside it,
-so the inner layering is a convention that review and the folder layout carry — which is exactly why
-it is written down and checked, rather than assumed.
+Nest enforces the module boundary and nothing inside it; the inner layering is a convention the
+folder layout and review carry.
 
 ## Layout
 

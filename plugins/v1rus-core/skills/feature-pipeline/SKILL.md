@@ -13,7 +13,7 @@ subagents and keeping state on disk.
 - **Project-shaped facts** (module paths, build/test task names, real type names) come from the
   target project's `CLAUDE.md`, never assumed.
 - **Stack-shaped facts** (layer vocabulary, plan sections, convention skills, test location and
-  framework, which agent runs tests) come from the **stack profile** —
+  framework, the verification checks) come from the **stack profile** —
   `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/stack-profile.md`.
 - **Role → agent bindings** follow
   `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/agent-resolution.md`. Agents are
@@ -341,8 +341,9 @@ sessions, not here.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
    `budget` keys only to override the defaults (3 sessions per step without progress, sessions per
-   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps, the
-   milestone count doubles or a milestone needs more than 3 replans; no wall-clock limit). Anything the
+   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps (sub-steps
+   of a split and work the developer added do not count), the milestone count doubles or a milestone
+   needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the
    steps need from the environment is in `env.sh` (the runner loads it for every session and check); an
    access gap the interview left open is not something a mission can resolve.
 
@@ -362,16 +363,15 @@ sessions, not here.
 ### 4. Development — `implementer`
 Inputs: `architecture-plan.md` (+ `design-spec.md`), `requirements.md`, stack + profile, and the
 profile's finalizer checklist (the implementer cleans up after itself before returning). If the
-binding names a stack-specific escalation target, use it under the same contract. Checkpoint
+binding names a project agent (`agent-resolution.md`, invariant 2), use it under the same contract. Checkpoint
 `development`.
 
 ### 5. Tests — `test-writer` (complexity ≥7)
 Inputs: `test-plan.md`, the implemented code, stack + profile. Writes tests where and how the profile
 prescribes, reusing existing fakes. Checkpoint `tests-written`.
 
-### 6. Verify — bound test agent ⇄ `implementer`
-The test-run agent is the one bound in `STATE.md` (`v1rus-core:verifier` unless the profile names the
-stack's own). Complexity ≥7: full build + tests. Complexity ≤6: build-only (L0).
+### 6. Verify — `verifier` ⇄ `implementer`
+The test-run agent is `v1rus-core:verifier`, given the profile's *Verification* checks. Complexity ≥7: full build + tests. Complexity ≤6: build-only (L0).
 1. Spawn it; it writes `test-results-<n>.md` and returns PASS or FAIL with trimmed output.
 2. PASS → tick `verified`.
 3. FAIL → log the iteration in *Test loop log*, re-spawn `implementer` with the exact failures (fix

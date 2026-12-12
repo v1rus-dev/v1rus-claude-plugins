@@ -1,6 +1,7 @@
 ---
 name: dotnet-http-clients
-description: "Calling another service from a v1rus ASP.NET Core app: IHttpClientFactory typed clients registered with AddHttpClient and never a new HttpClient and never a using around one, why a static HttpClient goes stale on DNS changes and a per-call one exhausts sockets, resilience and timeout handlers rather than a hand-rolled retry loop, a DelegatingHandler for auth with single-flight token refresh, per-client JSON options and base address, the response read with ReadFromJsonAsync and a cancellation token passed all the way down, mapping an HttpRequestException to a domain error inside Infrastructure, and never logging a request body or an Authorization header. Load when integrating an upstream HTTP API, registering or configuring an HttpClient, adding a delegating handler, adding retries or a timeout to an outbound call, or reviewing outbound HTTP code."
+description: |-
+  .NET outbound HTTP: typed clients via IHttpClientFactory, resilience handler (timeouts, retries, circuit breaker), outbound auth handlers, mapping upstream failures to DomainError. Load when calling an external HTTP API or changing a typed client.
 ---
 
 # HTTP Clients

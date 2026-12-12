@@ -105,9 +105,18 @@ class BuildTargetsTest(unittest.TestCase):
         self.assertNotIn("  edit: allow", text)
 
     def test_colliding_agents_are_renamed(self):
-        self.assertTrue((self.oc / "agents/test-runner-flutter.md").exists())
-        self.assertFalse((self.oc / "agents/test-runner.md").exists())
-        self.assertTrue((self.cx / "agents/test-runner-flutter.toml").exists())
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        try:
+            plugins = {}
+            for name in ("v1rus-alpha", "v1rus-beta"):
+                (tmp / name / "agents").mkdir(parents=True)
+                (tmp / name / "agents" / "runner.md").write_text("---\nname: runner\ndescription: d\n---\n")
+                plugins[name] = {"name": name, "dir": tmp / name}
+            names = self.bt.collect_names(plugins)
+            self.assertEqual(names[("v1rus-alpha", "runner")], "runner-alpha")
+            self.assertEqual(names[("v1rus-beta", "runner")], "runner-beta")
+        finally:
+            shutil.rmtree(tmp)
 
     def test_tree_hash_matches_written_tree_for_file_and_dir_with_same_stem(self):
         tree = self.bt.Tree()
@@ -119,14 +128,14 @@ class BuildTargetsTest(unittest.TestCase):
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_codex_agent_toml(self):
-        doc = tomllib.loads((self.cx / "agents/go-engineer.toml").read_text(encoding="utf-8"))
-        self.assertEqual(doc["name"], "go-engineer")
+        doc = tomllib.loads((self.cx / "agents/reviewer.toml").read_text(encoding="utf-8"))
+        self.assertEqual(doc["name"], "reviewer")
         self.assertTrue(doc["description"] and doc["developer_instructions"])
         self.assertNotIn("model", doc)
 
     def test_codex_marketplace_and_manifests(self):
         market = json.loads((self.cx / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(market["plugins"]), 12)
+        self.assertEqual(len(market["plugins"]), 13)
         for entry in market["plugins"]:
             self.assertEqual(entry["policy"]["installation"], "AVAILABLE")
             self.assertTrue(entry["category"])

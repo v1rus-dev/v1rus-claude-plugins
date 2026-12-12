@@ -1,13 +1,14 @@
 ---
 name: ts-testing
 description: |-
-  Use when choosing a test runner, writing or refactoring TypeScript/JavaScript tests, deciding what to mock, adding type tests, setting coverage, or laying out test files.
-  Do NOT use to run the suite (use a test-runner agent if one is installed, else the project's test script) or for UI/E2E framework specifics. Respect the global complexity bands: no tests are written below band 7 unless asked.
+  Writing TS/JS tests: runner choice, what to mock, fakes, type tests, coverage, file layout. Load when writing or refactoring tests in a TypeScript or JavaScript project; running the suite is v1rus-core:verifier, UI/e2e specifics live in the layers above.
 ---
 
 # Testing
 
-Apply `${CLAUDE_PLUGIN_ROOT}/rules/ts-test.md`.
-- Use the project's runner and its script (`package.json#scripts`). Never install a runner without the plan-stage dependency gate.
-- Write a failing test first for bug fixes; for retroactive tests cover the public contract.
-- Verify by running the scoped test command through a test-runner agent if installed, otherwise run it directly.
+Rules: `${CLAUDE_PLUGIN_ROOT}/rules/ts-test.md` (injected on test-file edits). Whether tests are written
+at all is the core `v1rus-workflow` complexity band.
+
+- Use the project's runner and its `package.json` script; adding a runner passes `evaluate-dependency`.
+- Bug fix: a failing regression test first. Retroactive tests cover the public contract.
+- Run the scoped test script yourself for a quick check; a full build-and-test run is `v1rus-core:verifier`.

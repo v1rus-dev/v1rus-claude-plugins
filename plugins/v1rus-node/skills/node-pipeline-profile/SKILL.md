@@ -1,12 +1,13 @@
 ---
 name: node-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a NestJS / Node backend project: the module and layer vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md and the self-questions the plan must answer, which convention skill owns which area, the presentation pattern (controller over application service over domain port, DTOs in and explicit response DTOs out), how an API contract stands in for a design spec, where tests live and on what (colocated spec files, e2e with supertest, Testcontainers Postgres), how to type-check, lint, migrate and verify, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a Node backend project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: |-
+  Binds the /feature pipeline to a NestJS / Node backend: layer vocabulary, plan sections, which convention skill owns what, tests (colocated, e2e, Testcontainers), verification order. Loaded by the pipeline agents; in a backend + web monorepo use fullstack-pipeline-profile.
 ---
 
 # Pipeline profile — NestJS / Node backend
 
-The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
-`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the
+`finalize` skill are stack-agnostic. This profile is the **vocabulary** they use
 on a Node backend: what the layers are called, what the plan must cover, where tests go, which
 convention skill owns which rule.
 
@@ -144,34 +145,36 @@ them with `ast-index` rather than assuming.
 
 ## Verification
 
-In this order — an earlier failure makes every later result a lie:
+Commands come from the project's `CLAUDE.md`, then `package.json` scripts, `nest-cli.json`, the
+test config and `docker-compose.yml`; the usual shape is `typecheck` / `lint` / `test` /
+`test:e2e`. If none documents the scope or whether e2e needs a running database, report that instead of
+guessing. In this order — an earlier failure makes every later result a lie:
 
-1. **`prisma generate`** when `schema.prisma` changed; the client is generated code and a stale one
-   makes every type error a lie.
-2. **Type-check** (`tsc --noEmit` or the project's script) — the compile gate for this stack.
-3. **Lint** — the flat ESLint config the `v1rus-typescript` layer owns.
-4. **Migrations** applied to the test database with `migrate deploy`, never `migrate dev` in CI and
-   never `db push`.
-5. **Unit tests**, then **e2e** (slower, needs the container runtime).
+1. **`prisma generate`** when `schema.prisma` changed; a stale client makes every type error a lie.
+2. **Migrations** on the test database with `migrate deploy` — never `migrate dev` outside local work,
+   never `db push`. A failed generate or migration is a FAIL; stop there.
+3. **Type-check** (`tsc --noEmit` or the project's script) — the compile gate for this stack.
+4. **Lint** — the flat ESLint config the `v1rus-typescript` layer owns; a violation is a failure.
+5. **Unit tests** at the scope the change warrants (`v1rus-core:check`).
+6. **E2E** when the API surface, a guard, filter, pipe configuration or the database changed. It needs a
+   container runtime; when none is available, mark the level skipped — never PASS.
 
-The full run belongs to `v1rus-node:test-runner`, which discovers the project's own scripts.
-Commands come from the project's `CLAUDE.md` and `package.json`; the usual shape is
-`npm run build` / `typecheck` / `lint` / `test` / `test:e2e`. Never read `dist/`, `node_modules/` or
-`.prisma/` — read the console output you produced.
+The full run belongs to `v1rus-core:verifier`; the implementer runs only generate, type-check, lint and
+the affected unit tests. No `--passWithNoTests` on a suite that should have tests. Clean up containers a
+run leaves behind. Never read `dist/`, `node_modules/` or `.prisma/` — read the console output.
 
-## Implementation escalation targets
+## Convention skills the implementer loads
 
-| Work | Agent |
-|---|---|
-| Modules, controllers, services, repositories, Prisma schema and migrations, config, jobs, tests | `v1rus-node:node-engineer` |
-| Verification runs | `v1rus-node:test-runner` |
-| Floor when none is installed | `v1rus-core:implementer` |
+Implement inside-out: Prisma schema and migration → repository implementing the domain port → mapper →
+entity and invariants → use case owning the transaction → controller with request and response DTOs →
+module wiring and config. Load the skill per area from the table above, plus
+`v1rus-typescript:typescript-conventions`, `ts-async`, `ts-error-handling` and
+`ts-boundaries-validation` for the language. Verify Nest, Prisma, BullMQ and `class-validator` APIs
+against the resolved versions (`v1rus-core:v1rus-sources`); they changed across majors. No engineer
+agent ships on this layer: `v1rus-core:implementer` implements. A change that also touches a web
+frontend is two plans — `v1rus-react` owns the client, `v1rus-fullstack` the seam.
 
-There is no separate UI agent on this layer; a change that also touches a web frontend is two
-agents and two plans — `v1rus-react` owns the client, and the seam between them belongs to
-`v1rus-fullstack`.
-
-## Finalizer stack checklist
+## Finalize stack checklist
 
 On top of the generic cleanup: no `process.env` outside `src/config/`; no `console.*`; every new
 provider registered and every token binding present; `exports` narrowed to what other modules

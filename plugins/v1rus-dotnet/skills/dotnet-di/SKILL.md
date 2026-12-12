@@ -1,6 +1,7 @@
 ---
 name: dotnet-di
-description: "Dependency injection in v1rus ASP.NET Core services: the three lifetimes and what each is actually for, the captive dependency that makes a scoped DbContext a de-facto singleton shared by every request, resolving a scope with IServiceScopeFactory inside a singleton or a BackgroundService, ValidateScopes and ValidateOnBuild so the mistake fails at startup instead of under load, one AddXxx extension per area called from Program.cs, constructor injection only with no service locator, keyed services and decorators, and who owns disposal of an injected dependency. Load when registering a service, choosing between singleton scoped and transient, writing a hosted or background service, wiring a new feature module, or when a dependency needs to be resolved somewhere there is no constructor."
+description: |-
+  .NET dependency injection: service lifetimes, captive dependencies, ValidateScopes, AddXxx registration extensions, decorators, hosted services with a scope per unit of work. Load when registering a service, choosing a lifetime or writing a background service.
 ---
 
 # Dependency Injection
@@ -49,23 +50,17 @@ Default to `Scoped` in a web app and justify anything else.
 
 ## The captive dependency
 
-**A dependency resolved into a longer-lived object lives as long as that object.** A `DbContext` injected
-into a singleton is created once and shared by every concurrent request from then on — which is both a
-threading violation (`rules/efcore.md`) and a change tracker that grows for the lifetime of the process.
-It works perfectly in development and fails intermittently in production.
-
-The same mistake in its usual disguises: a scoped service injected into middleware's **constructor**
-(middleware is constructed once — take it as an `InvokeAsync` parameter instead); a scoped service in an
-`IHostedService` or `BackgroundService` constructor; a scoped service injected into a singleton endpoint
-filter; `IOptionsSnapshot<T>` (scoped) injected into a singleton (`dotnet-configuration`).
-
-Make the container catch it:
+A dependency resolved into a longer-lived object lives as long as that object: a `DbContext` in a
+singleton is shared by every concurrent request. Usual disguises: a scoped service in a middleware
+**constructor** (take it in `InvokeAsync`), in a hosted service constructor, in a singleton endpoint
+filter, or `IOptionsSnapshot<T>` in a singleton. Make the container catch it everywhere, not only in
+Development:
 
 ```csharp
 builder.Host.UseDefaultServiceProvider(options =>
 {
-    options.ValidateScopes = true;   // on by default in Development only — turn it on everywhere
-    options.ValidateOnBuild = true;  // fail at startup, not at the first request that needs it
+    options.ValidateScopes = true;
+    options.ValidateOnBuild = true;  // fail at startup, not at the first request
 });
 ```
 

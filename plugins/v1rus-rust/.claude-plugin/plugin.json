@@ -1,0 +1,11 @@
+{
+  "name": "v1rus-rust",
+  "version": "1.0.0",
+  "description": "Rust layer: path-scoped rules for .rs, Cargo manifests and tests; error handling, tokio async, testing, dependency intelligence; the Rust pipeline profile and MVP blueprint. No agents: core's implementer and verifier do the work.",
+  "author": {
+    "name": "v1rus"
+  },
+  "dependencies": [
+    "v1rus-core"
+  ]
+}

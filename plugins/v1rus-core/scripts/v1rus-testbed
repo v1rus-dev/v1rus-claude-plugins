@@ -106,6 +106,7 @@ DEFAULT_LOG_ERRORS = r"Traceback|FATAL|panic:"
 # plus the testbed instance directory: files/sql steps never read or write these.
 SECRET_PATH_PATTERNS = [
     r"(^|[/\\])\.env(\.|$)",
+    r"(^|[/\\])runtime[/\\]runner\.env$",
     r"(^|[/\\])\.git[/\\]",
     r"(^|[/\\])node_modules[/\\]",
     r"(^|[/\\])\.ssh[/\\]",

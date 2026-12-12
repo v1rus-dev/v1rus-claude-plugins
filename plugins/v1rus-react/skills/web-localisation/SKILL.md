@@ -1,6 +1,7 @@
 ---
 name: web-localisation
-description: "Localisation in a v1rus web app with next-intl: every user-visible string comes from a message file including empty copy, error copy, placeholders, alt text, accessible names and page titles, keys namespaced per feature and added to every locale in the same change with the drift check failing CI instead of relying on review, ICU plural and select instead of concatenation, Intl for dates numbers and currency with an explicit time zone, shipping only the namespaces a client component needs, locale routing and metadata, RTL and text-expansion safe layout, and free-form server text shown verbatim while closed-set tokens are mapped to labels. Load before adding any user-visible text, an aria-label, a fallback value, a formatted date, or a new message key."
+description: |-
+  next-intl localisation: message keys only, key naming, locale sync checked in CI, ICU plurals, Intl formatting with an explicit time zone, server vs client namespaces. Load when adding user-visible text, a locale, or date/number formatting.
 ---
 
 # Localisation

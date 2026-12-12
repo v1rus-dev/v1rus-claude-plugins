@@ -1,6 +1,7 @@
 ---
 name: dotnet-configuration
-description: "Configuration in a v1rus ASP.NET Core service: the options pattern with a bound and validated class per area instead of IConfiguration injected everywhere or magic strings at call sites, the difference between IOptions and IOptionsSnapshot and IOptionsMonitor and the captive dependency that comes from injecting the wrong one into a singleton, ValidateDataAnnotations plus ValidateOnStart so a bad setting fails at boot rather than at the first request, the provider precedence order and environment-variable key syntax, and secrets living in user-secrets or the environment or a vault and never in appsettings.json or a connection string in source. Load when adding a setting, binding an options class, reading configuration in code, wiring a connection string or an API key, or setting up per-environment configuration."
+description: |-
+  .NET configuration: options pattern with ValidateOnStart, configuration sources and precedence, secrets kept out of appsettings.json, per-environment settings. Load when adding a setting, an options class or a secret, or touching appsettings.
 ---
 
 # Configuration

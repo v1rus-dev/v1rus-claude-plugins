@@ -105,6 +105,9 @@ RETIRED = {
     # 2026-12: no user-chosen modes; one task folder; dead references
     "--lite", "--quiet", "--no-questions", "--interactive", "--quick",
     "swarm-report", "/acceptance", "create-pr", "qa-and-testing", "task-types",
+    # 2026-12: stack layers ship no agents; Go skills folded into the profile, blueprint and core
+    "dotnet-engineer", "flutter-engineer", "flutter-ui-developer", "node-engineer", "go-engineer", "go-reviewer", "go-test-runner", "go-perf-analyst",
+    "go-verify", "go-deps", "go-bootstrap", "go-write-tests", "go-new-service", "go-concurrency-review",
 }
 
 
@@ -239,6 +242,8 @@ def check_plugin(pdir, listed):
 
     # rules / charter
     for rl in sorted((pdir / "rules").glob("*.md")):
+        if rl.name == "README.md":  # notes for authors; the hook skips files without `paths:`
+            continue
         fm = frontmatter(rl.read_text(encoding="utf-8")) or ""
         if not re.search(r"^paths\s*:", fm, re.M):
             warn("%s: rule without `paths:` is never injected by the path engine (put always-on text in core's hooks/charter.md)" % rl.relative_to(ROOT))
