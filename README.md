@@ -743,7 +743,8 @@ echo '{"session_id":"t","tool_name":"Edit","tool_input":{"file_path":"/x/lib/a.d
 ## Состояние
 
 Слои `v1rus-core`, `v1rus-kotlin`, `v1rus-compose`, `v1rus-kmp`, `v1rus-android`, `v1rus-flutter`,
-`v1rus-dotnet`, `v1rus-typescript`, `v1rus-node`, `v1rus-react`, `v1rus-fullstack`, `v1rus-go`
+`v1rus-dotnet`, `v1rus-typescript`, `v1rus-node`, `v1rus-react`, `v1rus-fullstack`, `v1rus-go`,
+`v1rus-rust`
 проходят `scripts/check-plugins.py --all` и `claude plugin validate --strict`.
 
 Дальше: обкатка `v1rus-android` и остальных новых слоёв на реальных проектах — слои написаны от
