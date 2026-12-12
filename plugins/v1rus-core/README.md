@@ -5,7 +5,7 @@ layer, directly or as a dependency of `v1rus-kotlin` / `v1rus-compose` / `v1rus-
 `v1rus-android` / `v1rus-flutter`.
 
 ```
-/plugin install v1rus-core@v1rus
+/plugin install v1rus-core@v1rus-dev
 ```
 
 ## What it contains

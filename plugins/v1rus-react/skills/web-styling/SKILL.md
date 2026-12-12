@@ -1,6 +1,7 @@
 ---
 name: web-styling
-description: "Styling a v1rus web app through design tokens: Tailwind as the default with a CSS-variable token layer so feature code names a token and never a raw hex, spacing and radius and typography on a scale, dark mode and theming by redefining the variables rather than forking the markup, variants expressed as a closed prop mapped to token classes instead of conditional strings, where a component's styles live and when it graduates to components/ui, safe class composition and why a dynamically built class name disappears in production, and motion with prefers-reduced-motion. Load when styling a component, adding a colour or a spacing value, adding a variant, setting up or extending the theme, or reviewing markup full of raw values."
+description: |-
+  Web styling: Tailwind over a CSS-variable token layer, no raw values in feature code, variants as closed unions, class composition, theming and dark mode, responsive layout, motion. Load when styling a component, adding a token or variant, or reviewing visual code.
 ---
 
 # Styling and Design Tokens

@@ -1,13 +1,13 @@
 ---
 name: flutter-testing
-description: "How tests are written and run in a v1rus Flutter project: bloc_test for blocs asserting the exact emitted state sequence with effects asserted separately, mocktail for collaborators and handwritten fakes when the double carries behaviour, widget tests for screen states rather than golden-by-default, a Drift migration test for every schema bump, one test file per production file named _test.dart, and the flutter test / dart analyze commands read from the project rather than guessed. Load when writing or fixing tests for Dart code, testing a Bloc or widget, or when a change breaks existing tests."
+description: |-
+  Tests in a Flutter project: bloc_test state sequences with effects asserted separately, mocktail and handwritten fakes, widget tests per screen state, Dio adapter stubs, a Drift migration test per schema bump. Load when writing, fixing or reviewing Dart tests.
 ---
 
 # Flutter Testing
 
-**Whether tests are written at all is decided by the complexity band, not here** — see the `v1rus-workflow`
-skill (tests from complexity 7 upward; below that verification is build + static analysis + the quality
-gate). This skill covers *how* they are written when warranted.
+Whether tests are written at all is decided by the complexity band (`v1rus-workflow`); this skill covers
+how they are written when warranted.
 
 ## Layout and naming
 
@@ -82,16 +82,7 @@ blocTest<OrderListBloc, OrderListState>(
 
 ## Running
 
-Read the project's `CLAUDE.md` for the exact commands; the usual shape is `flutter test` for the suite,
-`flutter test <path>` for one file, `dart analyze` for static analysis (which also runs `import_lint` when
-configured — `flutter-architecture`). Never invent a command; if the project documents nothing and the
-choice is ambiguous, ask rather than guessing.
-
-Scope the run to the change (`check` skill): a logic change runs the affected tests, a pure rename or a
-comment edit needs analysis only. Long runs go to the `test-runner` agent so a full suite does not consume
-the orchestrating session's context.
-
-## Non-negotiable
-
-Whoever breaks an existing test fixes it in the same change. A `skip:` without a tracked-issue reference is
-forbidden, and a red suite is never merged — `v1rus-workflow`, "author fixes broken tests".
+Commands come from the project's `CLAUDE.md` (usual shape: `flutter test [path]`, `dart analyze`, which
+also runs `import_lint` when configured). Scope the run to the change (`check`); long runs go to
+`v1rus-core:verifier`, after codegen when an annotated source or `.arb` file changed
+(`flutter-pipeline-profile` § Verification).

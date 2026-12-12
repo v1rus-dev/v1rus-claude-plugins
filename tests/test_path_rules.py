@@ -48,6 +48,43 @@ class ShellPathsTest(unittest.TestCase):
         self.assertTrue(rules.matches("shared/feature/home/src/ui/Home.kt", ["**/feature/**/*.kt"]))
 
 
+class GlobTest(unittest.TestCase):
+    """Globs follow Claude Code `.claude/rules` semantics, relative to the project root."""
+
+    def setUp(self):
+        self.env = os.environ.pop("CLAUDE_PROJECT_DIR", None)
+
+    def tearDown(self):
+        if self.env is not None:
+            os.environ["CLAUDE_PROJECT_DIR"] = self.env
+
+    def test_root_glob_matches_an_absolute_path_inside_the_project(self):
+        self.assertTrue(rules.matches("/proj/Cargo.lock", ["Cargo.lock"], "/proj"))
+        self.assertTrue(rules.matches("/proj/tests/api/x.ts", ["tests/**"], "/proj"))
+        self.assertFalse(rules.matches("/proj/crates/a/Cargo.lock", ["Cargo.lock"], "/proj"))
+
+    def test_double_star_slash_matches_zero_directories(self):
+        for path in ("/proj/tests/a.rs", "/proj/sub/tests/a.rs", "/proj/sub/tests/x/y/a.rs"):
+            self.assertTrue(rules.matches(path, ["**/tests/**/*.rs"], "/proj"), path)
+
+    def test_single_star_stays_in_one_segment(self):
+        self.assertTrue(rules.matches("/proj/README.md", ["*.md"], "/proj"))
+        self.assertFalse(rules.matches("/proj/docs/README.md", ["*.md"], "/proj"))
+        self.assertTrue(rules.matches("/proj/docs/README.md", ["**/*.md"], "/proj"))
+
+    def test_a_path_outside_the_project_needs_a_double_star_glob(self):
+        self.assertFalse(rules.matches("/elsewhere/go.mod", ["go.mod"], "/proj"))
+        self.assertTrue(rules.matches("/elsewhere/go.mod", ["**/go.mod"], "/proj"))
+
+    def test_directories_above_the_project_root_do_not_count(self):
+        self.assertFalse(rules.matches("/w/app/page.tsx", ["**/app/page.tsx"], "/w/app"))
+        self.assertTrue(rules.matches("/w/app/app/page.tsx", ["**/app/page.tsx"], "/w/app"))
+
+    def test_relative_path_without_cwd(self):
+        self.assertTrue(rules.matches("src/Foo.kt", ["**/*.kt"]))
+        self.assertTrue(rules.matches("Foo.kt", ["**/*.kt"]))
+
+
 class HookRunTest(unittest.TestCase):
     def run_hook(self, plugin, session, command):
         env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(PLUGINS / plugin), CLAUDE_PLUGIN_DATA=self.data)

@@ -1,13 +1,14 @@
 ---
 name: web-pipeline-profile
-description: "Stack profile that binds the stack-agnostic v1rus feature pipeline to a React / Next.js App Router web project: the folder vocabulary the architecture plan uses, the stack-specific sections of architecture-plan.md and the self-questions it must answer, which convention skill owns which area, the presentation pattern (server components by default with the client boundary at the leaves, server state in the query library, URL state), design-spec mapping onto the token layer and components/ui, where tests live and on what (Vitest plus Testing Library, MSW, Playwright), how to typecheck build and verify, which engineer agents implementation escalates to, and the finalizer's stack checklist. Loaded by planner, designer, implementer, test-writer and the finalize skill when the pipeline detects a Next.js web project. Do NOT load for pipeline mechanics — gates, complexity bands and commit discipline live in feature-pipeline."
+description: |-
+  Binds the /feature pipeline to a React / Next.js App Router project: folder vocabulary, plan sections, which convention skill owns what, tests (Vitest, MSW, Playwright), verification order. Loaded by the pipeline agents; in a NestJS + Next monorepo use fullstack-pipeline-profile.
 ---
 
 # Pipeline profile — React / Next.js (App Router)
 
-The pipeline agents (`v1rus-core:planner`, `v1rus-core:designer`, `v1rus-core:implementer`,
-`test-writer`) and the `finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a
-Next.js web project.
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the
+`finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a Next.js web project.
+No engineer agent ships on this layer: `v1rus-core:implementer` writes the code, loading the skills below.
 
 Two boundaries that matter:
 
@@ -118,29 +119,36 @@ spec must name every screen state, the focus behaviour for dialogs and navigatio
 
 ## Verification
 
-In this order — an earlier failure makes every later result a lie:
+Commands come verbatim from the project's `CLAUDE.md` and `package.json` scripts. Use the package
+manager the lockfile implies (another one rewrites the lock); install only when dependencies are missing
+or the lockfile changed, with the frozen-lockfile form. If a plausible choice is undocumented (test scope,
+whether e2e needs a running server or installed browsers, build-time env), report `blocked` instead of
+guessing. In this order — an earlier failure makes every later result a lie:
 
 1. **Typecheck** (`tsc --noEmit` or the project's script) — the first real gate on this stack.
-2. **Lint** — ESLint including the React-hooks and import-boundary rules; a warning that the project
-   treats as blocking is a failure.
+2. **Lint** — ESLint including the React-hooks, accessibility and import-boundary rules; a warning the
+   project treats as blocking is a failure.
 3. **Unit and component tests** at the scope the change warrants (`v1rus-core:check`).
-4. **Production build** for anything touching routing, the client boundary, env access or bundle size —
-   several classes of error exist only in a production build.
-5. **Playwright** only when the change touches a covered flow.
+4. **Production build** for anything touching routing, the client boundary, env access or dependencies —
+   several classes of error exist only there.
+5. **Playwright** only when the change touches a covered flow and it can run headlessly; otherwise say
+   it was skipped.
 
-Commands come from the project's `package.json` and `CLAUDE.md`. Full runs belong to
-`v1rus-react:test-runner`. Never read `.next/`, `node_modules/` or a coverage directory.
+The full run belongs to `v1rus-core:verifier`. Never use flags that hide a failure
+(`--passWithNoTests`, `SKIP_ENV_VALIDATION`). Never read `.next/`, `node_modules/`, `coverage/` or
+`playwright-report/`; read the console output.
 
-## Implementation escalation targets
+## Convention skills the implementer loads
 
-| Work | Agent |
-|---|---|
-| Pages, components, styling, routing, forms, client logic, tests for them | `v1rus-react:web-developer` |
-| Verification runs | `v1rus-react:test-runner` |
-| Backend / NestJS side of the same task | `v1rus-node`'s engineer, when installed |
-| Floor when none is installed | `v1rus-core:implementer` |
+Before writing: read the project's `CLAUDE.md` (layout, path alias, package manager, token and i18n
+setup, which state/data libraries are in use); find the existing primitive, token, message key,
+query-key factory or fetcher with `ast-index` before adding one (a missing primitive goes to
+`components/ui`, not the feature); check version-sensitive APIs (App Router caching, async `params`,
+query-library option names) for the resolved version (`v1rus-core:v1rus-sources`). Then load the skills
+from *Convention skills by area* for the areas the plan touches; `web-ui-conventions` for any screen.
+Write the state branches before the content and place `"use client"` last, on the leaf that forced it.
 
-## Finalizer stack checklist
+## Finalize stack checklist
 
 On top of the generic cleanup: no `"use client"` higher in the tree than it needs to be; no secret in a
 `NEXT_PUBLIC_` variable or in a client component's props; no server data mirrored into `useState`; no

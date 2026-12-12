@@ -1,6 +1,7 @@
 ---
 name: flutter-ui-conventions
-description: "The Flutter widget and accessibility checklist a v1rus screen must satisfy before review: every screen handles loading / empty / error-with-retry / content (plus not-found for a fetched detail), back navigation reachable in every state including error and loading, colours and typography exclusively from ThemeExtension tokens rather than Colors.* or hardcoded Color values, tap targets at least 48dp with a Semantics label on every interactive control, ListView.builder with keys for dynamic lists, const constructors, no logic or async work in build, no raw enum rendered to the user, and disposal of every controller. Load before writing or reviewing any widget or screen."
+description: |-
+  The checklist a Flutter screen must meet: loading/empty/error/content (+not-found), back reachable in every state, ThemeExtension tokens only, 48dp targets with semantics labels, keyed lists, no raw enums shown. Load before writing or reviewing a widget or screen.
 ---
 
 # Flutter UI Conventions
@@ -45,22 +46,13 @@ before the code.
 
 ## Widgets
 
-- **No logic in `build`.** No network calls, no `await`, no computation that could be `late final` or
-  hoisted. `build` runs often and unpredictably; work placed there runs that often too.
-- **`const` constructors and `const` widget literals wherever possible** — this is what lets Flutter skip
-  rebuilding subtrees.
-- Extract widgets into **classes, not methods returning `Widget`**. A `_buildHeader()` method cannot be
-  `const`, cannot be skipped in a rebuild, and does not show up as its own element in the tree.
-- Keep the widget tree shallow where it costs nothing; avoid a `Container` that only adds padding.
-- **After every `await` in a callback, check `context.mounted`** before touching the context. The
-  analyzer catches many of these, not all — an unmounted context is a crash.
-- **Dispose everything you create**: `AnimationController`, `TextEditingController`, `ScrollController`,
-  `FocusNode`, `StreamSubscription`. A missing `dispose` is a leak that survives navigation.
+Widget-level Dart rules (`const`, widget classes over `_buildX()`, nothing in `build`, `context.mounted`
+after `await`, disposal) are in `${CLAUDE_PLUGIN_ROOT}/rules/dart.md`, injected on every `.dart` edit.
+Beyond those: keep the tree shallow where it costs nothing; no `Container` that only adds padding.
 
 ## Lists
 
-- Dynamic lists use `ListView.builder` / `SliverList` with a **stable `key`** per item — never index-based
-  identity for a reorderable or filterable list.
+- `ListView.builder` / `SliverList` with a stable `key` per item (`rules/dart.md`).
 - Hoist per-item work out of `itemBuilder`; precompute in the state, not during scroll.
 - Long lists get `itemExtent` / `prototypeItem` when items are uniform — it removes layout cost per frame.
 - Paginate rather than loading everything; show the loading tail as part of the list, not as a dialog.
@@ -82,6 +74,5 @@ before the code.
 
 ## API verification
 
-Flutter's widget and Material APIs move fast, and Material 3 defaults changed across releases. Before
-writing a non-trivial widget, check the current API and the recommended approach for the Flutter version
-the project uses — the trust-tier and multi-channel rules are in the `v1rus-sources` skill.
+Material 3 defaults and widget signatures change across Flutter releases: check the API for the project's
+Flutter version (`v1rus-sources`) before writing a non-trivial widget.

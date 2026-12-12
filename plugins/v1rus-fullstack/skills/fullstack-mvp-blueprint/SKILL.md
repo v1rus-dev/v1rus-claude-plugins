@@ -1,6 +1,7 @@
 ---
 name: fullstack-mvp-blueprint
-description: "The /mvp-init MVP blueprint for a TypeScript fullstack repository holding a NestJS backend and a Next.js web app: when one repository for both is the right answer and when it is not, the bootstrap route (workspace root first, then each app's own generator, and what of each generated template is removed), the MVP-sized apps/packages graph with the rule for when each deferred package appears, the baseline dependency set by role with no versions, root and per-app build configuration, the scaffold that proves the seam (contract package, one endpoint, one page rendering it, docker-compose infrastructure, env split), the first vertical slice as real working code across both runtimes, the facts the generated root CLAUDE.md must record, the verification command order, and the traps that break a fresh fullstack monorepo. Load when scaffolding a new NestJS plus Next.js repository from scratch, laying out a new workspace, or generating a new fullstack project's CLAUDE.md. Do NOT load to add a feature to an existing repository — that is fullstack-pipeline-profile — and do NOT load for a backend-only or frontend-only project, where v1rus-node:node-mvp-blueprint or v1rus-react:web-mvp-blueprint applies."
+description: |-
+  /mvp-init blueprint for a new TypeScript monorepo with a NestJS backend and a Next.js web app: when one repo fits, root-first bootstrap, MVP package graph, seam scaffold, first slice across both apps, root CLAUDE.md facts. Not for one-app projects (node/web blueprints).
 ---
 
 # MVP blueprint — TypeScript fullstack (NestJS + Next.js)
@@ -209,24 +210,16 @@ e2e              both apps running, Playwright against them
 
 "Runnable" here means: `docker compose up`, both dev servers running, and the slice's page showing
 the seeded list in a browser. The agent verifies through the e2e run and hands over the dev command
-— it never claims the app runs on something it did not start. Full runs belong to the test-runner
-agent of the half being verified.
+— it never claims the app runs on something it did not start. Full runs belong to
+`v1rus-core:verifier`, in the order above.
 
-## 10. Escalation targets
+## 10. Order of scaffolding
 
-| Scaffold role | Agent |
-|---|---|
-| Workspace root, task pipeline, compiler baseline, `docker-compose`, CI workflow | `v1rus-node:node-engineer` — the backend half owns the infrastructure stack; there is no separate build agent on this stack |
-| `packages/contracts`, `packages/config` | `v1rus-node:node-engineer` |
-| `apps/api` in full | `v1rus-node:node-engineer` |
-| `apps/web` in full, and `e2e/` | `v1rus-react:web-developer` |
-| Verification runs | `v1rus-node:test-runner`, `v1rus-react:test-runner` |
-| Floor when none is installed | `v1rus-core:implementer` |
-
-**This layer ships no engineer agent of its own** — a scaffold spanning two runtimes is better
-built by the two specialists than by a generalist who is second-best at both. Order: root and
-packages, then the backend, then the frontend. The contract package must exist and typecheck before
-either app is wired to it, and the two app agents never edit it concurrently.
+No engineer agent ships on this stack; `v1rus-core:implementer` builds the scaffold, one dispatch
+per step: root and packages (workspace files, task pipeline, compiler baseline, `docker-compose`,
+CI, `packages/contracts`, `packages/config`), then `apps/api`, then `apps/web` with `e2e/`. The
+contract package exists and typechecks before either app is wired to it, and two dispatches never
+edit it concurrently.
 
 ## 11. Known first-run traps
 

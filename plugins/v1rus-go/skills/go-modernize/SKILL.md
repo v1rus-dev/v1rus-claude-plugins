@@ -1,9 +1,7 @@
 ---
 name: go-modernize
 description: |-
-  Modernize Go code after a go-line or toolchain bump, or when code uses pre-1.22 idioms (loop-variable copies, interface{}, sort.Slice, ioutil, 3-clause counting loops) using go fix.
-  Use when: the go directive is being raised, the user asks to modernize or clean up legacy idioms.
-  Not for: bug fixes or feature work (minimal-diff rule: do not mix modernization into them); raising the go line without an explicit plan-stage decision.
+  Modernize Go code with go fix after a go-line or toolchain bump, or to remove pre-1.22 idioms (loop-var copies, interface{}, sort.Slice, ioutil). Load when the go directive is raised or modernization is asked for. Never mixed into a bug fix or feature change.
 ---
 
 Follow [reference/modernize.md](reference/modernize.md). Modernization is its own change, never bundled with behavior changes.

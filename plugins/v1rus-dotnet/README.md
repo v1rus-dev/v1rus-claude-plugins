@@ -4,11 +4,12 @@ The C# / ASP.NET Core backend layer. Depends on `v1rus-core`, so installing it p
 baseline with it.
 
 ```
-/plugin install v1rus-dotnet@v1rus
+/plugin install v1rus-dotnet@v1rus-dev
 ```
 
-Backend only. This layer ships no UI conventions and no UI agent — a service with server-rendered pages
-is out of its scope, and it says so rather than improvising one.
+Backend only. This layer ships no UI conventions — a service with server-rendered pages is out of its
+scope. It ships no agents either: `v1rus-core:implementer` writes the code using the skills below, and
+`v1rus-core:verifier` runs build and tests with the order given in `dotnet-pipeline-profile`.
 
 ## The stack this plugin standardises
 
@@ -53,8 +54,6 @@ handler all require **.NET 8+**, and that is stated as a floor, never as the ver
 | `rules/csharp.md` | Injected before any `.cs` edit: async, cancellation, nullability, collections, culture and time, exceptions, disposal |
 | `rules/aspnetcore.md` | Injected before editing `Program.cs`, an endpoint module, a controller, middleware or a filter |
 | `rules/efcore.md` | Injected before editing a `DbContext`, a configuration, a migration or a repository |
-| `agents/dotnet-engineer` | Writes all four projects, DI, configuration and tests. The only implementer this layer ships. |
-| `agents/test-runner` | Runs build → format → tests; reports PASS/FAIL. Never edits code. |
 
 ## Design notes
 

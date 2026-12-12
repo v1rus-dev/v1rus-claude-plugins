@@ -11,82 +11,38 @@ paths:
   - "**/main.ts"
 ---
 
-# NestJS — rules for this file
+# NestJS rules
 
-Only what a model gets wrong or omits without a reminder. Generic TypeScript is not here — the
-`v1rus-typescript` layer owns type discipline, ESM, `exports` maps and the lint config, and ESLint
-enforces the rest.
+Only what a model omits without a reminder. TypeScript itself (types, ESM, async, lint) is `v1rus-typescript`'s.
 
-## Modules
+## Modules and providers
 
-- A module declares what it **owns** in `providers` and what other modules may use in `exports`.
-  A provider that is not exported is private — that is the only boundary Nest gives you, so use it.
-  Exporting everything turns the module graph into one namespace.
-- **A feature module never imports another feature module to reach its internals.** Cross-feature
-  reuse goes through a shared module, a domain port, or an event — not through `exports` of a service
-  that was meant to be internal.
-- **`forwardRef` is a defect marker, not a tool.** Two modules referring to each other means a third
-  thing wants to exist: extract the shared contract into its own module, or invert one direction with
-  an event. Write `forwardRef` only with a comment saying why extraction is impossible here.
-- Configuration that a module needs comes in through a `register`/`registerAsync` static factory on
-  that module, not by reading `process.env` inside it.
-
-## Providers and injection
-
-- **Constructor injection only.** `private readonly x: X` in the constructor. Property injection
-  (`@Inject()` on a field) hides the dependency from the type signature and from every test.
-- Inject an **interface through a token**, not a concrete class, wherever the implementation is meant
-  to be swappable (a repository, a clock, an outbound HTTP client). A `Symbol` or a `const` token plus
-  an `InjectionToken`-typed provider keeps the domain free of the infrastructure class.
-- **Default scope is singleton and that is the default you keep.** A `Scope.REQUEST` provider makes
-  every provider that injects it request-scoped too, transitively up to the controller — the whole
-  chain is then re-instantiated per request. If you need request data, inject a request-context
-  service backed by `AsyncLocalStorage` instead of making the graph request-scoped.
-- Async initialisation goes in `onModuleInit`, never in the constructor. A constructor that awaits
-  cannot; a constructor that starts a floating promise leaves the provider half-built.
-- Anything holding a resource (a connection, an interval, a subscription, a queue worker) implements
-  `onModuleDestroy` and releases it there.
+- `exports` is the module's public API; export only what another module uses. A feature module never imports another feature's internals: go through a port, a shared module or an event.
+- `forwardRef` marks a missing third module: extract the shared contract or invert one edge with an event. Keep it only with a comment saying why.
+- Module config arrives via `register`/`registerAsync`, never `process.env` inside the module.
+- Constructor injection only (`private readonly`). Swappable dependencies (repository, clock, outbound client) are injected by a token declared next to the interface in `domain`.
+- Singleton scope by default. `Scope.REQUEST` makes the whole injection chain request-scoped up to the controller; use an `AsyncLocalStorage` request context instead.
+- Async init in `onModuleInit`, never the constructor. Anything holding a resource releases it in `onModuleDestroy`.
 
 ## Controllers
 
-- A controller **maps HTTP to a call and back**. Route, DTO, status code, response shape. No business
-  rules, no persistence, no orchestration of two services — that belongs in the application service.
-- **The input type is a DTO class with validation decorators**, never `any`, never a bare `Record`,
-  never the persistence model. The global `ValidationPipe` must run with `whitelist: true` and
-  `forbidNonWhitelisted: true`; without `whitelist` the pipe validates the declared fields and passes
-  every undeclared one straight through to your service.
-- **The output type is an explicit response DTO.** Returning a Prisma model, a TypeORM entity or a
-  domain object publishes whatever anyone adds to that type later — including the password hash added
-  in a different sprint. Map explicitly, or serialise through a class with `@Expose` and
-  `ClassSerializerInterceptor`; never rely on `@Exclude` alone on a type you did not define.
-- `@Res()` opts the handler out of the Nest response pipeline — interceptors and the serializer stop
-  running for it. Use `@Res({ passthrough: true })` when you only need to set a header or a cookie.
-- Errors leave a controller as a thrown typed error, not as a manually built error body. One
-  exception filter owns the wire format (`nest-error-handling`).
+- A controller maps HTTP to one application call and back: no business rules, no ORM, no transactions.
+- Input is a DTO class with validation decorators; the global `ValidationPipe` runs with `whitelist`, `forbidNonWhitelisted` and `transform`. No `enableImplicitConversion`: convert per field (`@Type` + `@IsInt`, `ParseIntPipe`, `ParseUUIDPipe`).
+- Output is an explicit response DTO. Never return a Prisma model, entity or domain object; `@Exclude` on a type you do not own is not a safeguard.
+- `@Res()` disables interceptors and the serializer; use `@Res({ passthrough: true })` to set a header or cookie.
+- Errors leave as thrown typed domain errors; one exception filter owns the wire format (`nest-error-handling`).
 
-## Guards, interceptors, pipes, filters
+## Pipeline
 
-- Order is fixed: middleware → guard → interceptor (before) → pipe → handler → interceptor (after) →
-  exception filter. Authorisation belongs in a guard, not in the first three lines of the handler.
-- A guard returns a boolean or throws; it does not mutate the response and does not perform writes.
-- An interceptor that wraps the response must not swallow errors: rethrow, or map deliberately.
-- An exception filter never passes an internal message or a stack to the client. Log the detail with
-  the correlation id, return the stable shape (`nest-error-handling`).
+- Order: middleware → guard → interceptor → pipe → handler → interceptor → filter. Authorisation is a guard, not handler code; a guard never writes.
+- An interceptor never swallows an error. A filter never sends a stack, an internal message or driver text to the client.
 
-## Configuration and logging
+## Config and logging
 
-- **`process.env` is read in exactly one place** — the config module, at startup, validated. A
-  `process.env.X` anywhere else is a defect: it is untyped, unvalidated, and invisible to the
-  fail-fast check (`node-configuration`).
-- No `console.log` / `console.error`. The injected logger only, structured, with the request
-  correlation id (`node-observability`, `v1rus-core:v1rus-logging`).
-- Never log a token, an authorization header, a password, a full request body or a PII field.
+- `process.env` is read only in the config module, validated at startup (`node-configuration`).
+- No `console.*`: the injected structured logger with the correlation id. Never log tokens, auth headers, passwords, full bodies or PII.
 
 ## main.ts
 
-- The bootstrap enables, in this order: the global validation pipe, the global exception filter, the
-  global serializer, versioning, CORS and security headers, and **`app.enableShutdownHooks()`**.
-  Without shutdown hooks `onModuleDestroy` never runs on SIGTERM and every deploy kills in-flight
-  requests (`node-runtime`).
-- `main.ts` wires; it holds no business logic and no `if (env === 'production')` branches beyond
-  what the config object already answers.
+- Registers the global validation pipe, exception filter, serializer, URI versioning, CORS allowlist and security headers, and `app.enableShutdownHooks()` (without it `onModuleDestroy` never runs on SIGTERM).
+- Wiring only: no business logic, no environment branching the config object already answers.

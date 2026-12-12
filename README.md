@@ -38,7 +38,9 @@ v1rus-core                        процесс, коммуникация, ге
   │
   ├── v1rus-flutter               Flutter + Dart
   │
-  ├── v1rus-go                    Go: правила, проверка, агенты
+  ├── v1rus-go                    Go: сервисы, CLI, библиотеки
+  │
+  ├── v1rus-rust                  Rust: ошибки, tokio, Cargo, axum-сервис
   │
   ├── v1rus-typescript            TypeScript: типы, границы I/O, ESM, ESLint
   │     ├── v1rus-node            бэкенд: NestJS, Prisma, конфиг, очереди
@@ -101,6 +103,7 @@ claude plugin install v1rus-fullstack@v1rus-dev  # приедут обе пол�
 | Kotlin-бэкенд, Gradle-инфраструктура, библиотека | `v1rus-kotlin` |
 | Бэкенд на C# / ASP.NET Core | `v1rus-dotnet` |
 | Go-сервис, CLI или библиотека | `v1rus-go` |
+| Rust-сервис, CLI или библиотека | `v1rus-rust` |
 | Бэкенд на Node.js / NestJS | `v1rus-node` |
 | Веб-фронтенд на React / Next | `v1rus-react` |
 | Монорепа, где бэкенд и веб живут вместе | `v1rus-fullstack` |
@@ -179,8 +182,7 @@ Bloc на экраны и Cubit на компоненты; эффекты отд
 поверх Dio с single-flight refresh; Drift + secure storage + preferences; get_it модулями по фичам;
 типизированные роуты go_router; модели без кодогенерации — нативные `sealed`-классы + `equatable`;
 ARB + `gen-l10n` с проверкой синхронности локалей в CI; профиль `flutter-pipeline-profile`, которым
-feature-pipeline получает Flutter-словарь. Агенты `flutter-engineer`, `flutter-ui-developer`,
-`test-runner`.
+feature-pipeline получает Flutter-словарь. Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
 
 ### [`v1rus-dotnet`](plugins/v1rus-dotnet/) — C# и ASP.NET Core
 
@@ -192,14 +194,23 @@ feature-pipeline получает Flutter-словарь. Агенты `flutter-
 запрет секретов в `appsettings.json`; `ILogger<T>` message templates; xUnit + `WebApplicationFactory` +
 Testcontainers с явным запретом EF in-memory. Правила инжектятся по типу файла: `csharp.md` на любой
 `.cs`, `aspnetcore.md` на `Program.cs` и эндпоинты, `efcore.md` на `DbContext`, миграции и репозитории.
-Профиль `dotnet-pipeline-profile`, блюпринт `dotnet-mvp-blueprint`. Агенты `dotnet-engineer`,
-`test-runner`.
+Профиль `dotnet-pipeline-profile`, блюпринт `dotnet-mvp-blueprint`. Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
 
 ### [`v1rus-go`](plugins/v1rus-go/) — Go
 
-Path-scoped правила для `.go`, `go.mod`, тестов, SQL и build-конфигов, поток проверки (`go-verify`),
-скиллы под HTTP-эндпоинты, БД, ошибки и логирование, конкурентность, зависимости и релизную сборку.
-Агенты `go-engineer`, `go-reviewer`, `go-test-runner`.
+Path-scoped правила для `.go`, `go.mod`, тестов, SQL и build-конфигов; `go-conventions` с чеклистом
+ревью по приоритетам; скиллы под HTTP-эндпоинты, БД, ошибки и логирование, тесты, релизную сборку,
+модернизацию и производительность. Профиль `go-pipeline-profile` (сервис, CLI, библиотека; порядок
+проверок для verifier), блюпринт `go-mvp-blueprint`. Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
+
+### [`v1rus-rust`](plugins/v1rus-rust/) — Rust
+
+Path-scoped правила для `.rs`, Cargo-манифестов и тестов: только то, что модель упускает (лишние
+`clone`, `unwrap` вне тестов, блокировка внутри async, `unsafe` без `SAFETY`, clippy как гейт, аддитивные
+features, наследование зависимостей и линтов в workspace). Скиллы: ошибки (`thiserror` в библиотеках,
+`anyhow` в бинарниках), tokio (владение задачами, отмена, `JoinSet`, graceful shutdown), тесты,
+dependency-intelligence по crates.io, docs.rs и исходникам из cargo registry. Профиль
+`rust-pipeline-profile`, блюпринт `rust-mvp-blueprint` (axum + tokio + sqlx). Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
 
 ### [`v1rus-typescript`](plugins/v1rus-typescript/) — TypeScript как язык
 
@@ -224,7 +235,7 @@ DTO с `whitelist` и ответы об ошибке в формате RFC 9457;
 инжектится типизированным конфигом; блокировки event loop, backpressure и graceful shutdown; pino с
 correlation id через `AsyncLocalStorage`; BullMQ с transactional outbox; Vitest + supertest поверх
 Testcontainers, без замоканной Prisma. Профиль `node-pipeline-profile`, блюпринт `node-mvp-blueprint`.
-Агенты `node-engineer`, `test-runner`.
+Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
 
 ### [`v1rus-react`](plugins/v1rus-react/) — веб-фронтенд на React и Next
 
@@ -236,7 +247,7 @@ not-found / content, выход доступен в любом состояни�
 `div onClick`, клавиатура, контраст); токены темы вместо сырых значений; react-hook-form + zod-резолвер
 с обязательной перепроверкой на сервере; next-intl с проверкой расхождения локалей в CI; Vitest +
 Testing Library + MSW на транспортной границе, Playwright на сценарии. Профиль `web-pipeline-profile`,
-блюпринт `web-mvp-blueprint`. Агенты `web-developer`, `test-runner`.
+блюпринт `web-mvp-blueprint`. Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
 
 ### [`v1rus-fullstack`](plugins/v1rus-fullstack/) — шов между бэкендом и вебом
 
@@ -247,8 +258,9 @@ workspaces и граф задач Turborepo, кто кому имеет прав
 выигрывают; сессия через HttpOnly-куку, single-flight refresh с reuse-detection и правило двух URL для
 API (браузер против серверного процесса фронтенда); разделение env с жёсткой линией «серверный секрет не
 попадает в клиентский бандл»; contract-тесты и e2e через шов. Профиль `fullstack-pipeline-profile`
-работает композицией — загружает профили обеих половин и переставляет план на contract-first. Своих
-агентов-инженеров нет: эскалация в `v1rus-node:node-engineer` и `v1rus-react:web-developer`.
+работает композицией — загружает профили обеих половин и переставляет план на contract-first. Агентов
+нет: фичу через шов реализует `v1rus-core:implementer` по порядку контракт → бэкенд → фронтенд,
+проверяет `v1rus-core:verifier` одним списком проверок на весь workspace.
 
 ---
 
@@ -322,33 +334,29 @@ build.gradle.kts                          →  rules/gradle-style.md
 
 ## Стоимость контекста
 
-Измерено `claude plugin details` (в always-on не входит чартер — хук инжектится в рантайме,
-это ещё ~2.2k токенов):
+Always-on — описания скиллов, агентов и команд: они грузятся в каждую сессию, тела — только при вызове.
+Бюджет описания 300 символов держит `scripts/check-plugins.py`. Оценка по объёму описаний (≈4 символа на
+токен; чартер ещё ~2.2k токенов, инжектится хуком):
 
-| Плагин | Always-on | Компоненты |
-|---|---|---|
-| `v1rus-core` | ~8.6k | 21 скилл, 16 агентов |
-| `v1rus-kotlin` | ~3.0k | 4 скилла, 3 агента |
-| `v1rus-compose` | ~11.5k | 35 скиллов, 1 агент |
-| `v1rus-kmp` | ~3.5k | 4 скилла, 3 агента |
-| `v1rus-android` | ~1.5k | 4 скилла, 1 агент |
-| `v1rus-flutter` | ~4.8k | 15 скиллов, 3 агента |
-| `v1rus-dotnet` | ~4.6k* | 13 скиллов, 2 агента |
-| `v1rus-go` | не измерено | 12 скиллов, 3 агента |
-| `v1rus-typescript` | ~2.9k* | 8 скиллов, без агентов |
-| `v1rus-node` | ~4.9k* | 13 скиллов, 2 агента |
-| `v1rus-react` | ~4.5k* | 13 скиллов, 2 агента |
-| `v1rus-fullstack` | ~2.7k* | 7 скиллов, без агентов |
+| Плагин | Always-on | Компоненты | Path-rules |
+|---|---|---|---|
+| `v1rus-core` | ~1.9k | 15 скиллов, 11 агентов, 6 команд | — |
+| `v1rus-kotlin` | ~0.3k | 5 скиллов | 9.9 KB |
+| `v1rus-compose` | ~0.3k | 5 скиллов | 1.0 KB |
+| `v1rus-kmp` | ~0.4k | 7 скиллов | 1.0 KB |
+| `v1rus-android` | ~0.4k | 7 скиллов | 2.2 KB |
+| `v1rus-flutter` | ~1.0k | 15 скиллов | 3.8 KB |
+| `v1rus-dotnet` | ~0.9k | 13 скиллов | 6.1 KB |
+| `v1rus-go` | ~0.7k | 10 скиллов | 9.2 KB |
+| `v1rus-rust` | ~0.5k | 7 скиллов | 6.4 KB |
+| `v1rus-typescript` | ~0.9k | 13 скиллов | 5.9 KB |
+| `v1rus-node` | ~0.9k | 13 скиллов | 4.8 KB |
+| `v1rus-react` | ~0.9k | 13 скиллов | 5.7 KB |
+| `v1rus-fullstack` | ~0.5k | 7 скиллов | 2.6 KB |
 
-\* Пять новых слоёв ещё не измерены `claude plugin details` — цифры со звёздочкой оценены по объёму
-описаний скиллов и агентов с калибровкой на измеренных слоях. Точное число появится после установки.
-
-Реальные сочетания с чартером: Flutter-разработчик ≈ **15k**, Android-разработчик ≈ **27k**,
-KMP-разработчик ≈ **29k**, Node-бэкендер ≈ **18k**, веб-разработчик ≈ **18k**, fullstack ≈ **26k**,
-.NET-бэкендер ≈ **15k**. Основная часть мобильных сочетаний — общий Compose-слой; выделение его из `v1rus-kmp` цену для
-KMP не изменило (те же скиллы, другой плагин), но Android-слой получил их бесплатно вместо копии.
-Основное — описания скиллов и агентов, тела грузятся только при вызове. Свою цифру всегда можно
-посмотреть:
+Path-rules — сумма всех правил слоя; в сессию попадают только те, чьи `paths:` совпали с правкой, каждое
+один раз. Агенты есть только в `v1rus-core`: стековые слои дают знания скиллами и профилем.
+Точную цифру для установленного слоя показывает:
 
 ```bash
 claude plugin details v1rus-kmp@v1rus-dev
@@ -408,8 +416,8 @@ python3 scripts/build-targets.py --opencode-root "$HOME/.config/opencode" --code
 Что делает генератор:
 - `${CLAUDE_PLUGIN_ROOT}` заменяется во всех текстах (скиллы - относительным путём от папки скилла, агенты и команды -
   путём под `--*-root`); ссылка на несуществующий файл или оставшийся токен - ошибка сборки.
-- Коллизия имён скиллов - ошибка с указанием обоих плагинов. Агент `test-runner` есть в четырёх стековых плагинах,
-  поэтому в выводе он переименован в `test-runner-<стек>` (`test-runner-flutter` и т.д.).
+- Коллизия имён скиллов - ошибка с указанием обоих плагинов. Одноимённые агенты из разных плагинов в выводе
+  получают суффикс стека (`<агент>-<стек>`); сейчас агенты есть только в `v1rus-core`, так что коллизий нет.
 - Хуки (`git-guard.py`, `secrets-guard.py`, `inject-charter.py`, `path-rules.py`) копируются **без изменений**.
 
 ### OpenCode

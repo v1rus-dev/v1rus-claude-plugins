@@ -1,10 +1,14 @@
 ---
 name: ts-security-checklist
 description: |-
-  Use when writing or reviewing TypeScript/JavaScript that touches user input, regular expressions, merging of untrusted objects, child processes, file paths, crypto or secrets; feeds the expert-reviewer security lens.
-  Do NOT use for general code review or non-security style issues.
+  JS/TS-specific security checklist: injection sinks, prototype pollution, ReDoS, child processes, paths, crypto, secrets. Load when JS/TS code touches untrusted input or these APIs; the general security review is expert-reviewer's security lens.
 ---
 
 # Security checklist (JS/TS)
 
-Apply the `ts-boundaries-validation` skill for untrusted input, then walk `${CLAUDE_PLUGIN_ROOT}/skills/ts-security-checklist/reference/checklist.md`. Report findings with file and line; policy choices (algorithms, key management, auth model) are escalated to the user, not decided. For a deep review hand the diff to `v1rus-core:expert-reviewer` (lens `security`).
+This is the language-specific list; the review itself (threat model, auth, policy) is
+`v1rus-core:expert-reviewer` with lens `security`, which can be handed this checklist.
+
+1. Untrusted input is parsed at the boundary (`ts-boundaries-validation`).
+2. Walk [reference/checklist.md](reference/checklist.md); report findings with file and line.
+3. Policy choices (algorithms, key management, auth model) go to the developer, not decided here.

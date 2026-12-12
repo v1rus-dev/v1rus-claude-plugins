@@ -1,6 +1,7 @@
 ---
 name: flutter-architecture
-description: "The v1rus Flutter layered architecture: a single package with lib/{core,design_system,domain,data,features}, domain always present (entities, repository interfaces, errors) with UseCases only where real logic exists, data owning DTOs and repository implementations, features owning Bloc plus widgets and never importing each other, and the dependency direction enforced mechanically by the import_lint analyzer plugin rather than by review. Load when creating a feature, deciding which layer a class belongs to, adding a folder, reviewing a module boundary, or setting up analysis_options.yaml."
+description: |-
+  Flutter layered architecture: lib/{core,design_system,domain,data,features}, dependency direction enforced by import_lint, when a UseCase is warranted, adding a feature. Load when creating a feature, placing a class in a layer or reviewing an import boundary.
 ---
 
 # Flutter Architecture
@@ -31,15 +32,6 @@ lib/
 Anything under `features/<x>/` that is not `routes/` is **private to that feature**.
 
 ## Dependency direction
-
-```
-features ──▶ domain ──▶ (nothing)
-   │           ▲
-   │           │
-   └──▶ core   └── data ──▶ core
-        ▲
-   design_system
-```
 
 Hard rules:
 
@@ -76,19 +68,8 @@ A **UseCase is mandatory** when the operation:
 A UseCase is **not** created for a pass-through. For trivial single-repository reads and writes the
 Bloc calls the repository interface directly.
 
-```dart
-// features/orders — trivial read, no use case
-class OrderListBloc extends Bloc<OrderListEvent, OrderListState> {
-  OrderListBloc(this._repository) : super(const OrderListLoading());
-  final OrderRepository _repository;   // domain interface
-}
-
-// features/checkout — real logic across two repositories → use case
-class CheckoutBloc extends Bloc<CheckoutEvent, CheckoutState> {
-  CheckoutBloc(this._placeOrder) : super(const CheckoutIdle());
-  final PlaceOrder _placeOrder;        // domain use case
-}
-```
+Example: an order list reading one repository injects `OrderRepository` (domain interface) directly;
+checkout spanning two repositories injects a `PlaceOrder` use case.
 
 A UseCase has **one public entry point** — `call(...)`, invoked as `useCase(args)` — and no state.
 
