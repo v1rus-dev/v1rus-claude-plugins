@@ -40,7 +40,10 @@ v1rus-core                        процесс, коммуникация, ге
   │
   ├── v1rus-go                    Go: сервисы, CLI, библиотеки
   │
-  ├── v1rus-rust                  Rust: ошибки, tokio, Cargo, axum-сервис
+  ├── v1rus-rust                  Rust: правила по крейтам, cargo-хуки, CLI и библиотеки
+  │     ├── v1rus-rust-backend    сервисы: axum, tokio, sqlx, миграции, Docker
+  │     ├── v1rus-rust-embedded   no_std: esp-hal, embassy, прошивка
+  │     └── v1rus-rust-android    мост Rust ⇄ Kotlin: uniffi, cargo-ndk (+ v1rus-android)
   │
   ├── v1rus-typescript            TypeScript: типы, границы I/O, ESM, ESLint
   │     ├── v1rus-node            бэкенд: NestJS, Prisma, конфиг, очереди
@@ -90,6 +93,7 @@ claude plugin install v1rus-android@v1rus-dev    # то же самое, без 
 claude plugin install v1rus-flutter@v1rus-dev    # приедет v1rus-core
 claude plugin install v1rus-dotnet@v1rus-dev     # приедет v1rus-core
 claude plugin install v1rus-go@v1rus-dev         # приедет v1rus-core
+claude plugin install v1rus-rust-backend@v1rus-dev  # приедут v1rus-rust, v1rus-core
 claude plugin install v1rus-node@v1rus-dev       # приедут v1rus-typescript, v1rus-core
 claude plugin install v1rus-react@v1rus-dev      # то же самое, веб-половина
 claude plugin install v1rus-fullstack@v1rus-dev  # приедут обе половины и всё под ними
@@ -103,7 +107,10 @@ claude plugin install v1rus-fullstack@v1rus-dev  # приедут обе пол�
 | Kotlin-бэкенд, Gradle-инфраструктура, библиотека | `v1rus-kotlin` |
 | Бэкенд на C# / ASP.NET Core | `v1rus-dotnet` |
 | Go-сервис, CLI или библиотека | `v1rus-go` |
-| Rust-сервис, CLI или библиотека | `v1rus-rust` |
+| Rust: CLI, библиотека, любой крейт | `v1rus-rust` |
+| Rust-сервис (axum / tonic / sqlx) | `v1rus-rust-backend` |
+| Rust-ядро под Android-приложением | `v1rus-rust-android` |
+| Прошивка на Rust (ESP32, embassy) | `v1rus-rust-embedded` |
 | Бэкенд на Node.js / NestJS | `v1rus-node` |
 | Веб-фронтенд на React / Next | `v1rus-react` |
 | Монорепа, где бэкенд и веб живут вместе | `v1rus-fullstack` |
@@ -203,14 +210,20 @@ Path-scoped правила для `.go`, `go.mod`, тестов, SQL и build-к
 модернизацию и производительность. Профиль `go-pipeline-profile` (сервис, CLI, библиотека; порядок
 проверок для verifier), блюпринт `go-mvp-blueprint`. Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
 
-### [`v1rus-rust`](plugins/v1rus-rust/) — Rust
+### [`v1rus-rust`](plugins/v1rus-rust/) — Rust: ядро и профили крейтов
 
-Path-scoped правила для `.rs`, Cargo-манифестов и тестов: только то, что модель упускает (лишние
-`clone`, `unwrap` вне тестов, блокировка внутри async, `unsafe` без `SAFETY`, clippy как гейт, аддитивные
-features, наследование зависимостей и линтов в workspace). Скиллы: ошибки (`thiserror` в библиотеках,
-`anyhow` в бинарниках), tokio (владение задачами, отмена, `JoinSet`, graceful shutdown), тесты,
-dependency-intelligence по crates.io, docs.rs и исходникам из cargo registry. Профиль
-`rust-pipeline-profile`, блюпринт `rust-mvp-blueprint` (axum + tokio + sqlx). Своих агентов нет: код пишет `v1rus-core:implementer`, сборку и тесты гоняет `v1rus-core:verifier`.
+Ядро плюс подплагины по видам крейтов, по модели Kotlin → Android/Compose/KMP. Профиль определяется
+**по каждому крейту** по его `Cargo.toml`: в одном workspace сервис, CLI, библиотека и прошивка получают
+каждый свои правила (ключи `manifest:` / `manifest-any` / `manifest-none` в frontmatter правил,
+разбираются общим `path-rules.py`). Ядро `v1rus-rust`: правила для любого крейта (владение вместо
+`clone`, `unwrap`, `unsafe` с `SAFETY`, clippy-гейт), для std-крейтов (`thiserror`/`anyhow`, `tracing`,
+tokio), для CLI на clap и публикуемых библиотек; хуки `cargo check` после правки `.rs` и гейт
+clippy + nextest/test перед завершением; отчёт на старте сессии, какие профили есть и какие слои
+нужны; rust-analyzer через `.lsp.json`. Скиллы: `rust-fix`, `rust-deps`, `rust-new`, `rust-lib-api`,
+профиль `rust-pipeline-profile`, блюпринт `rust-mvp-blueprint`. Слои: `v1rus-rust-backend` (axum, sqlx,
+миграции, Dockerfile), `v1rus-rust-android` (uniffi, JNI, cargo-ndk, ABI; зависит и от
+`v1rus-android`), `v1rus-rust-embedded` (no_std, embassy, esp-hal; заменяет std-правила ядра). Своих
+агентов и команд нет: ревью — `v1rus-core:reviewer` с чеклистом `rust-conventions`.
 
 ### [`v1rus-typescript`](plugins/v1rus-typescript/) — TypeScript как язык
 
@@ -348,7 +361,10 @@ Always-on — описания скиллов, агентов и команд: �
 | `v1rus-flutter` | ~1.0k | 15 скиллов | 3.8 KB |
 | `v1rus-dotnet` | ~0.9k | 13 скиллов | 6.1 KB |
 | `v1rus-go` | ~0.7k | 10 скиллов | 9.2 KB |
-| `v1rus-rust` | ~0.5k | 7 скиллов | 6.4 KB |
+| `v1rus-rust` | ~0.7k | 10 скиллов | 10.5 KB |
+| `v1rus-rust-backend` | ~0.1k | 2 скилла | 3.8 KB |
+| `v1rus-rust-android` | ~0.1k | 1 скилл | 3.4 KB |
+| `v1rus-rust-embedded` | ~0.1k | 1 скилл | 2.8 KB |
 | `v1rus-typescript` | ~0.9k | 13 скиллов | 5.9 KB |
 | `v1rus-node` | ~0.9k | 13 скиллов | 4.8 KB |
 | `v1rus-react` | ~0.9k | 13 скиллов | 5.7 KB |
@@ -744,7 +760,7 @@ echo '{"session_id":"t","tool_name":"Edit","tool_input":{"file_path":"/x/lib/a.d
 
 Слои `v1rus-core`, `v1rus-kotlin`, `v1rus-compose`, `v1rus-kmp`, `v1rus-android`, `v1rus-flutter`,
 `v1rus-dotnet`, `v1rus-typescript`, `v1rus-node`, `v1rus-react`, `v1rus-fullstack`, `v1rus-go`,
-`v1rus-rust`
+`v1rus-rust`, `v1rus-rust-backend`, `v1rus-rust-android`, `v1rus-rust-embedded`
 проходят `scripts/check-plugins.py --all` и `claude plugin validate --strict`.
 
 Дальше: обкатка `v1rus-android` и остальных новых слоёв на реальных проектах — слои написаны от

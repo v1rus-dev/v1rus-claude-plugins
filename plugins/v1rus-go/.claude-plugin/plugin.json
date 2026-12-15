@@ -1,6 +1,6 @@
 {
   "name": "v1rus-go",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Go layer: path-scoped rules for .go, go.mod, tests, SQL and build files; the Go pipeline profile and MVP blueprint; skills for HTTP, databases, errors and logging, testing, builds, modernization and performance. No agents: core implementer, verifier and reviewer run the work.",
   "author": {
     "name": "v1rus"

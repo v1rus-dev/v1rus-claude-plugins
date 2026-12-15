@@ -135,7 +135,7 @@ class BuildTargetsTest(unittest.TestCase):
 
     def test_codex_marketplace_and_manifests(self):
         market = json.loads((self.cx / ".agents/plugins/marketplace.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(market["plugins"]), 13)
+        self.assertEqual(len(market["plugins"]), 16)
         for entry in market["plugins"]:
             self.assertEqual(entry["policy"]["installation"], "AVAILABLE")
             self.assertTrue(entry["category"])

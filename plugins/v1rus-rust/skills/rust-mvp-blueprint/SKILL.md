@@ -1,7 +1,7 @@
 ---
 name: rust-mvp-blueprint
 description: |-
-  The /mvp-init blueprint for a Rust backend service (axum + tokio + sqlx): when Rust fits the brief, cargo bootstrap, MVP workspace layout, dependencies by role, skeleton, first vertical slice, CLAUDE.md facts, verification. Not for features in an existing project (rust-pipeline-profile).
+  The /mvp-init blueprint for a Rust backend service (axum + tokio + sqlx): when Rust fits the brief, cargo bootstrap, MVP workspace layout, dependencies by role, skeleton, first vertical slice, CLAUDE.md facts. Not for an existing project (rust-pipeline-profile) or a lone crate (rust-new).
 ---
 
 # MVP blueprint — Rust service
@@ -147,7 +147,7 @@ its request id. Whether slice tests are written follows the complexity band (`v1
 | Tests | unit in-module, integration in each crate's `tests/`, router tests in `server/tests/`, database strategy |
 | API | base path and versioning, error body shape, pagination shape |
 | Decisions | edition and MSRV, database, auth scheme, migrations at startup or as a step |
-| v1rus plugins to enable | `v1rus-core`, `v1rus-rust` |
+| v1rus plugins to enable | `v1rus-core`, `v1rus-rust`, `v1rus-rust-backend` (written to `.claude/settings.json` `enabledPlugins`) |
 
 ## 9. Verification
 
@@ -166,8 +166,10 @@ against real deployed infrastructure.
 
 ## 10. Who does what
 
-`v1rus-core:implementer` builds the scaffold, loading `rust-conventions`, `rust-error-handling`,
-`rust-async` and `rust-testing` by area; `v1rus-core:verifier` runs §9.
+`v1rus-core:implementer` builds the scaffold, loading `rust-new` (common skeleton),
+`v1rus-rust-backend:rust-backend` and `v1rus-rust-backend:rust-sqlx` (service and persistence),
+`rust-conventions`, `rust-error-handling`, `rust-async` and `rust-testing` by area; `v1rus-core:verifier`
+runs §9. A brief for a CLI or a library uses `rust-new` with that profile instead of §3-§7.
 
 ## 11. Known first-run traps
 
