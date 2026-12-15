@@ -56,8 +56,26 @@
     {
       "name": "v1rus-rust",
       "source": "./plugins/v1rus-rust",
-      "description": "Rust layer: path-scoped rules for .rs files, Cargo manifests and tests; error handling with thiserror/anyhow, tokio async (task ownership, cancellation, shutdown), testing, crate dependency intelligence; the Rust pipeline profile and the /mvp-init blueprint for an axum + tokio + sqlx service. No agents: core's implementer and verifier do the work. Pulls in v1rus-core.",
+      "description": "Rust core: per-crate rules for every crate, std crates, CLIs and publishable libraries; cargo check after edits and a clippy + tests gate before stopping; crate-profile detection naming the layers a project needs; rust-analyzer LSP; skills for errors, async, tests, dependency audit, fix loop, scaffolding. Pulls in v1rus-core.",
       "category": "language"
+    },
+    {
+      "name": "v1rus-rust-backend",
+      "source": "./plugins/v1rus-rust-backend",
+      "description": "Rust services: axum/tokio/sqlx rules applied per crate (thin handlers, one ApiError, typed config, timeouts, graceful shutdown), migrations and Dockerfile rules, service and sqlx skills. Pulls in v1rus-rust and v1rus-core.",
+      "category": "platform"
+    },
+    {
+      "name": "v1rus-rust-android",
+      "source": "./plugins/v1rus-rust-android",
+      "description": "Bridge between a Rust core and an Android app: uniffi/JNI FFI rules, Kotlin-side bridge rules, cargo-ndk, ABIs, bindgen and Gradle wiring. Pulls in v1rus-rust and v1rus-android.",
+      "category": "platform"
+    },
+    {
+      "name": "v1rus-rust-embedded",
+      "source": "./plugins/v1rus-rust-embedded",
+      "description": "Embedded Rust: no_std rules replacing the std ones per crate (esp-hal, embassy, cortex-m), ESP32 toolchains, flashing, size and host-side testing. Pulls in v1rus-rust and v1rus-core.",
+      "category": "platform"
     },
     {
       "name": "v1rus-typescript",

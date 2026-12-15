@@ -1,135 +1,133 @@
 ---
 name: rust-pipeline-profile
 description: |-
-  Binds the /feature pipeline to a Rust (Cargo) project: crate-as-layer vocabulary, plan sections, which convention skill owns what, where tests live, cargo fmt/clippy/test verification. Loaded by the pipeline agents, not for general Rust questions.
+  Feature-pipeline stack profile for a Rust (Cargo) project: per-crate profiles (backend, cli, lib, android, embedded), crate-as-layer vocabulary, plan sections, which skill owns what, tests, ordered cargo verification. Loaded by the pipeline agents, not for general Rust questions.
 ---
 
-# Pipeline profile — Rust
+# Pipeline profile: Rust
 
-The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the
-`finalize` skill are stack-agnostic. This profile is the **vocabulary** they use on a Rust project:
-what the layers are called, what the plan must cover, where tests go, which convention skill owns which
-rule.
+The pipeline agents (`planner`, `designer`, `implementer`, `test-writer`, `verifier`) and the `finalize`
+skill are stack-agnostic. This profile is the **vocabulary** they use on a Rust project.
 
-- **Pipeline mechanics are not here.** Phase order, gates, complexity bands, artifact names, commit
-  discipline and resume live in the `feature-pipeline` skill.
-- **The project owns the names.** Real crate names, binaries, features and commands come from the
-  project's `CLAUDE.md` and the workspace `Cargo.toml`. Never invent a crate that is not a workspace
-  member, and never invent a command or an `xtask`.
+- **Pipeline mechanics are not here**: phase order, gates, bands, artifacts and commits live in
+  `feature-pipeline`.
+- **The project owns the names**: crates, binaries, features, targets and commands come from its
+  `CLAUDE.md` and `Cargo.toml` files. Never invent a crate that is not a workspace member, a command
+  or an `xtask`.
 
-## Stack identity
+No engineer agent ships with the Rust layers: `v1rus-core:implementer` writes the code, loading the
+skills below.
 
-Markers: a root `Cargo.toml` (`[package]` or a `[workspace]` with `members`), `Cargo.lock`, `src/main.rs`
-or `src/lib.rs`, often `rust-toolchain.toml`, `deny.toml`, `clippy.toml`. A Rust crate embedded in
-another stack (a native module under an app) is a polyglot repo: ask which surface the task touches.
+## Stack identity and crate profiles
 
-House stack for services on this profile: tokio, axum, sqlx, serde, tracing, thiserror in libraries and
-anyhow in binaries. A CLI or library uses the same layering without the HTTP crate.
+Markers: `Cargo.toml` (`[package]` or `[workspace]`), `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`.
+A Rust crate inside another stack (an Android app with a `rust/` directory) is polyglot: the Android
+half follows its own profile, the bridge follows `v1rus-rust-android`.
+
+**Profiles are per crate**, decided by the crate's own `Cargo.toml`; one workspace can mix them. The
+SessionStart report of `v1rus-rust` lists every package with its profile; otherwise read the manifests.
+
+| Profile | Marker in the crate's manifest | Layer with its rules and skills |
+|---|---|---|
+| backend | `axum`, `actix-web`, `tonic`, `sqlx`, `sea-orm`, `diesel` ... | `v1rus-rust-backend` |
+| android | `uniffi`, `jni`, `ndk`, `android_logger` | `v1rus-rust-android` (also pulls `v1rus-android`) |
+| embedded | `esp-hal`, `embassy-*`, `cortex-m(-rt)`, `defmt`, `embedded-hal` | `v1rus-rust-embedded` (replaces std rules) |
+| cli | `clap`, `argh`, `lexopt` | this layer: `rules/rust-cli.md` |
+| lib | `src/lib.rs`, publishable | this layer: `rust-lib-api` |
+| desktop (`tauri`), wasm (`wasm-bindgen`) | | no v1rus layer: core rules only, say so in the plan |
+
+A crate needing a layer that is not installed: record it in the plan's assumptions and tell the
+developer the install command; continue with the core rules.
 
 ## Layer vocabulary
 
-Layers are **crates in one Cargo workspace** for a service; a small tool may be one crate with the same
-layers as modules (`src/domain/`, ...). Read which shape the project uses; do not split a single crate
-into a workspace as part of a feature.
+Layers are **crates of one workspace** (or modules of one crate for a small tool; never split a crate
+into a workspace as part of a feature). Generic shape; a profile layer refines it for its crates:
 
 | Layer | Holds |
 |---|---|
-| `domain` crate | entities, newtypes with validation, domain errors (thiserror), port **traits** (repositories, clocks, outbound services); no tokio, sqlx, axum or serde-for-wire dependencies |
-| `application` crate | use cases (one struct or function per operation) orchestrating ports, transaction boundaries, application errors |
-| `infrastructure` crate | sqlx repositories and migrations, HTTP clients, message queues — implementations of the domain ports, mapping driver errors at the edge |
-| `api` / bin crate | `main.rs` (the only composition root), axum router and handlers, request/response DTOs (serde), `ApiError: IntoResponse`, config loading, tracing setup, graceful shutdown |
+| `domain` | types, validated newtypes, domain errors (`thiserror`), port traits; no runtime, I/O or wire crates |
+| `app` / use cases | operations orchestrating ports, transaction boundaries, application errors |
+| adapters (`infra`, `ffi`, `hal`) | implementations of ports: database, HTTP clients, FFI surface, hardware drivers |
+| entry (`bin`, `server`, `cli`, firmware `main`) | the only composition root: config, wiring, startup, shutdown |
 
-Hard boundaries: `domain` depends on no other workspace crate; `application` depends on `domain` only;
-`infrastructure` implements `domain` ports; only the bin crate wires concrete types together; wire DTOs
-never leak into `domain`; no `pub` item wider than the crate needs (`pub(crate)` default).
+Hard boundaries: `domain` depends on no workspace crate; dependency direction is the crate graph;
+only the entry crate wires concrete types; `pub(crate)` by default.
 
-## `architecture-plan.md` — stack sections
+## `architecture-plan.md`: stack sections
 
 ```
-## 3. Domain changes          (types, newtypes + validation, invariants, new error variants, port traits)
-## 4. Application changes     (use cases, transaction boundary, error mapping from domain)
-## 5. Infrastructure changes  (sqlx queries + migration, adapters implementing ports, outbound clients
-                               with timeouts)
-## 6. API & wiring            (routes, handlers, DTOs, status mapping in ApiError, state/extractor
-                               changes, config keys, main.rs wiring, feature flags in Cargo.toml)
+## 3. Crates and profiles   (touched crates, their profile, a new crate and why, Cargo features)
+## 4. Domain changes        (types, newtypes, invariants, errors, port traits)
+## 5. Adapter changes       (per profile: queries + migration / FFI surface / drivers; timeouts)
+## 6. Entry & wiring        (routes or CLI surface or exported API; config; main wiring; Cargo.toml)
 ```
 
-Self-questions the plan must answer: which crate owns the code, and is a new crate actually justified;
-does anything drag tokio/sqlx/axum into `domain`; does a schema change ship a migration; which errors are
-new and what status each maps to; is any new work blocking or CPU-heavy inside async; are new tasks owned
-and shut down; does a public API or a Cargo feature change in a breaking way; does a new crate pass
-`evaluate-dependency`.
+Self-questions: which crate owns the code and is a new crate justified; does anything pull a runtime
+or wire crate into `domain`; which errors are new and how each surfaces at the edge; is any new work
+blocking inside async; are new tasks owned and shut down; does a `pub` item, a Cargo feature or the
+MSRV change incompatibly; does a new crate pass `evaluate-dependency`.
 
 ## Convention skills by area
 
 | Area | Skill |
 |---|---|
-| ownership, panics, types, visibility, unsafe, lints | `v1rus-rust:rust-conventions` |
-| error types, context, HTTP error mapping | `v1rus-rust:rust-error-handling` |
-| tokio tasks, cancellation, blocking work, timeouts, shutdown | `v1rus-rust:rust-async` |
+| ownership, panics, unsafe, types, lints; the review checklist | `v1rus-rust:rust-conventions` |
+| error types, context, where errors are mapped | `v1rus-rust:rust-error-handling` |
+| tokio tasks, cancellation, blocking work, shutdown | `v1rus-rust:rust-async` |
 | tests | `v1rus-rust:rust-testing` |
-| crate API ground truth, versions, advisories | `v1rus-rust:rust-dependency-intelligence` |
-| `Cargo.toml`, workspace inheritance, features, lockfile | `${CLAUDE_PLUGIN_ROOT}/rules/cargo.md` (injected on edit) |
+| crate API ground truth, dependency audit | `v1rus-rust:rust-deps` |
+| public API, semver, features, docs | `v1rus-rust:rust-lib-api` |
+| a new crate or project | `v1rus-rust:rust-new` |
+| HTTP, persistence, config, deployment | `v1rus-rust-backend:rust-backend`, `v1rus-rust-backend:rust-sqlx` |
+| uniffi / JNI bridge, cargo-ndk, Kotlin side | `v1rus-rust-android:rust-android` |
+| no_std, embassy, esp-hal, flashing | `v1rus-rust-embedded:rust-embedded` |
 | adding or bumping a dependency | `v1rus-core:evaluate-dependency` |
-| logging | `v1rus-core:v1rus-logging` (via `tracing`) |
 
-## Request pattern
+Name the applicable ones in the plan; the profile-layer skills apply only when that layer is installed.
 
-Handler (axum extractor → validated command) → use case in `application` → ports → result mapped to a
-response DTO. Handlers stay thin: no SQL, no business rules. Shared state is one `AppState` (cheaply
-cloneable, `Arc` inside) passed with `with_state`; no global statics for services. Validation happens
-when constructing domain newtypes, so an invalid value cannot exist past the handler.
+## Presentation and design-spec mapping
 
-## Design-spec mapping
-
-No UI on this stack. For an API change the "design" is the contract: routes, request/response shapes,
-status codes and error bodies, written into the plan's API section; for a CLI, the command/flag surface
-and its output format.
+No UI on this stack. The "design" is the contract written into the plan: routes, payloads and status
+codes (backend); commands, flags, output format and exit codes (cli); the exported API and its errors
+(lib, android). A Tauri or Android UI is designed in its own stack.
 
 ## Tests
 
-- Unit: `#[cfg(test)] mod tests` in the same file; integration: the crate's `tests/`; HTTP: the router
-  driven in-process with `tower::ServiceExt::oneshot`.
-- Doubles: handwritten fakes implementing the port traits; mocking crates only if the project uses them.
-- Database: `#[sqlx::test]` or a container per test binary — whatever the project already uses.
-- Naming: `<behaviour>_when_<condition>`. Detail: `v1rus-rust:rust-testing`.
-- Out of scope unless asked: benchmarks, fuzzing, load tests.
+- Unit: `#[cfg(test)] mod tests` in the same file; integration: the crate's `tests/`; doc tests for
+  public API examples. Doubles: handwritten fakes behind port traits; a mocking crate only if the
+  project uses one. Detail: `rust-testing`.
+- Embedded: hardware-independent logic tested on the host in a `std`-capable crate; on-target tests
+  only if the project has them (`rust-embedded`).
+- Naming: `<behaviour>_when_<condition>`. Out of scope unless asked: benchmarks, fuzzing, load tests.
 
 ## Verification
 
-In order — an earlier failure makes later results meaningless:
+In order; an earlier failure makes the later ones meaningless. Scope with `-p <crate>` while
+iterating, the whole workspace at acceptance; feature matrix and targets from the project's `CLAUDE.md`.
 
 1. `cargo fmt --all -- --check`
-2. `cargo clippy --workspace --all-targets --locked -- -D warnings` (plus the project's feature matrix,
-   e.g. `--all-features`, if its `CLAUDE.md` says so)
-3. `cargo test --workspace --locked` (or `cargo nextest run` + `cargo test --doc` when the project uses
-   nextest); scope with `-p <crate>` during iteration, whole workspace at acceptance
-4. `cargo deny check` or `cargo audit` when the project has them configured
-5. sqlx offline data: when queries changed and the project uses `query!` macros with `SQLX_OFFLINE`,
-   regenerate with `cargo sqlx prepare` (the project's command) and include `.sqlx/`
+2. `cargo clippy --workspace --all-targets --locked -- -D warnings` (embedded crates: their target,
+   without `--all-targets`)
+3. `cargo nextest run --workspace --locked` plus `cargo test --doc` when the project uses nextest, else
+   `cargo test --workspace --locked`
+4. `cargo deny check` / `cargo audit` when configured
+5. Profile extras: sqlx offline data (`cargo sqlx prepare`), regenerated uniffi bindings, firmware
+   `cargo build --release` for the target
 
-The full build + test run belongs to `v1rus-core:verifier`, which takes the exact commands from the
-project's `CLAUDE.md` and this list. Compile check after an implementation pass: `cargo check
---workspace --all-targets`. Never read `target/`; read the console output.
-
-## Convention skills the implementer loads
-
-No engineer agent ships with this layer; `v1rus-core:implementer` writes all code and loads the skill
-that owns the area: any Rust → `rust-conventions`; errors → `rust-error-handling`; async, tasks,
-shutdown → `rust-async`; tests → `rust-testing`; calling a crate API → `rust-dependency-intelligence`.
+`v1rus-core:verifier` runs the full set. In a session the `v1rus-rust` hooks already run
+`cargo check` after each `.rs` edit and clippy + tests on changed crates before stopping; they do not
+replace acceptance. Never read `target/`.
 
 ## Finalize stack checklist
 
-On top of the generic cleanup: `cargo fmt` clean; clippy clean without new crate-wide `allow`s; no new
-`unwrap()`/`expect()` on external data; no `dbg!`/`println!`/`todo!()`/`unimplemented!()` left; every
-`unsafe` has a `// SAFETY:` comment; no clone added only to satisfy the borrow checker; no blocking call
-in async code; spawned tasks owned; `domain` still free of infrastructure crates; schema change has a
-migration (and sqlx offline data if used); `Cargo.lock` updated only by cargo; new dependencies recorded
-in the report.
+The `rust-conventions` review checklist, plus: `cargo fmt` clean; no new crate-wide `allow`; `Cargo.lock`
+changed only by cargo; new dependencies listed in the report; profile-layer items (migration with
+schema change, regenerated bindings, firmware size) when those crates changed.
 
-## Typical expert reviews to flag
+## Typical expert reviews
 
-`expert-reviewer` lenses: `security` for auth, input parsing, `unsafe`, FFI, secrets in config or
-`Debug` output, new dependencies; `performance` for hot paths, allocation in loops, blocking in async,
-lock contention, query patterns; `architecture` for a new crate, a cross-crate move, a public API or
-Cargo feature change; `product` for a changed API contract or CLI surface.
+`security`: auth, input parsing, `unsafe`, FFI, secrets in config or `Debug`, new dependencies.
+`performance`: hot paths, allocation in loops, blocking in async, lock contention, queries, firmware
+size and power. `architecture`: a new crate, a cross-crate move, a public API or feature change.
+`product`: a changed API contract or CLI surface.

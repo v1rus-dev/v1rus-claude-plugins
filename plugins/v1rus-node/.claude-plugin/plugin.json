@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-node",
   "displayName": "v1rus Node",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Node.js backend layer for v1rus: NestJS feature modules with inner layering, constructor injection with singleton scope, whitelisting validation and explicit response DTOs, typed domain errors as RFC 9457 problems, Prisma behind repositories, startup-validated config, pino with correlation ids, BullMQ with an outbox, graceful shutdown, Vitest + supertest + Testcontainers. Path rules, skills and the pipeline profile; no agents (core implementer and verifier do the work).",
   "author": {
     "name": "v1rus"

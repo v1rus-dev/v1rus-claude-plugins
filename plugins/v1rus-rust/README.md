@@ -1,53 +1,86 @@
 # v1rus-rust
 
-The Rust layer. Depends on `v1rus-core`.
+The Rust core layer. Depends on `v1rus-core`; it is the base for the profile layers
+`v1rus-rust-backend`, `v1rus-rust-android` and `v1rus-rust-embedded`.
 
 ```
-claude plugin install v1rus-rust@v1rus-dev
+claude plugin install v1rus-rust@v1rus-dev            # any Rust project
+claude plugin install v1rus-rust-backend@v1rus-dev    # + axum/tokio/sqlx services (pulls v1rus-rust)
+claude plugin install v1rus-rust-android@v1rus-dev    # + Rust core behind an Android app (pulls v1rus-android too)
+claude plugin install v1rus-rust-embedded@v1rus-dev   # + no_std firmware: embassy, esp-hal
 ```
 
-## The stack this layer standardises
+## Profiles are per crate
 
-| Area | Decision |
+A Rust workspace often mixes kinds of crates: a server, a CLI, a shared library, an FFI bridge. Each
+crate gets the rules of **its own** profile, decided by its own `Cargo.toml`:
+
+| Profile | Marker in the crate's `Cargo.toml` | Rules from |
+|---|---|---|
+| every crate | | `rules/rust.md` |
+| std (not embedded) | no embedded marker | `rules/rust-std.md` (errors, `tracing`, tokio) |
+| cli | `clap`, `argh`, `lexopt` | `rules/rust-cli.md` |
+| lib | `src/lib.rs`, not `publish = false`, not `cdylib`/`staticlib` | `rules/rust-lib.md` |
+| backend | `axum`, `actix-web`, `tonic`, `sqlx`, `sea-orm`, `diesel`, ... | `v1rus-rust-backend` |
+| android | `uniffi`, `jni`, `ndk`, `android_logger` | `v1rus-rust-android` |
+| embedded | `esp-hal`, `embassy-*`, `cortex-m`, `defmt`, `embedded-hal`, ... | `v1rus-rust-embedded`, which replaces `rust-std.md` |
+| desktop (`tauri`), wasm (`wasm-bindgen`) | | no layer yet: core rules only |
+
+The mechanism is the shared `path-rules.py` hook: a rule's frontmatter may carry `manifest: Cargo.toml`
+plus `manifest-any` / `manifest-none` / `manifest-files`, checked against the nearest manifest above
+the edited file. A profile layer's rule therefore never fires in a crate of another profile, and
+several layers work side by side in one workspace. The marker lists live in `hooks/cargo-hooks.py`
+(`PROFILES`); `tests/test_cargo_hooks.py` keeps every rule's regexes equal to them.
+
+**Which layers a project needs.** At session start `hooks/cargo-hooks.py` lists every Cargo package
+with its profile and names the layers those profiles need. The model checks its skill list and, if a
+layer is missing, gives the developer the install command once. Nothing is installed or enabled
+automatically: like the Kotlin family, a layer is installed by the developer (or listed in the
+project's `.claude/settings.json` `enabledPlugins`, which `/mvp-init` writes).
+
+## Hooks
+
+| Event | What |
 |---|---|
-| Layout | one Cargo workspace; for a service the crates `domain` / `app` / `infra` / `server`, dependency direction enforced by the crate graph. A small tool may be one crate with the same layers as modules |
-| Async | tokio; every task owned (`JoinSet`), cancellation via `CancellationToken`, blocking work in `spawn_blocking` |
-| HTTP | axum + tower-http, one `ApiError: IntoResponse`, problem-details error bodies |
-| Persistence | sqlx (Postgres), migrations in the infra crate |
-| Errors | `thiserror` in library crates, `anyhow` with context in binaries |
-| Logging | `tracing` + `tracing-subscriber` |
-| Manifests | workspace inheritance of dependencies, package fields and lints; `Cargo.lock` committed; CI with `--locked` |
-| Tests | in-module unit tests, `tests/` integration tests, handwritten fakes behind traits, router tests in-process |
-| Gate | `cargo fmt --check`, `cargo clippy --all-targets -D warnings`, `cargo test`, optional `cargo deny` |
+| SessionStart | path-rules overrides report; the crate-profile report above |
+| PreToolUse | path-scoped rules before a write |
+| PostToolUse (Write/Edit of `.rs` or `Cargo.toml`) | `cargo check --message-format=short` for the owning package; errors come back as context, silent when clean, on timeout or without cargo |
+| Stop | for packages changed in the session: `cargo clippy -- -D warnings`, then `cargo nextest run` (fallback `cargo test`; no tests for embedded crates). Failure blocks the stop once with the output; it re-runs only after the packages change again (file fingerprint, so shell writes count), at most 3 times, and releases when the model stops again without changing them (an intended red step). No clippy component: lint skipped |
 
-**No version is pinned anywhere here**: crates are named, versions are resolved by `cargo add` at plan
-time through the `v1rus-core:evaluate-dependency` gate.
+A package written only through shell commands is not marked changed: PostToolUse sees Write/Edit.
+`V1RUS_RUST_HOOKS=0` turns the check and the gate off; `V1RUS_RUST_CHECK_TIMEOUT` (default 60 s) and
+`V1RUS_RUST_GATE_TIMEOUT` (default 300 s) bound them. A timeout gives no verdict and never blocks.
 
-## What it contains
+`.lsp.json` registers `rust-analyzer` (from `PATH`; `rustup component add rust-analyzer`) for Claude
+Code's code intelligence.
 
-| Component | Covers |
+## Skills
+
+| Skill | Covers |
 |---|---|
-| `rules/rust.md` | Injected on any `.rs` edit: ownership instead of clone, panic policy, error types, async pitfalls, types and visibility, unsafe, lints |
-| `rules/cargo.md` | Injected on `Cargo.toml`, `Cargo.lock`, toolchain, cargo config, `deny.toml`, `clippy.toml`, `rustfmt.toml` |
-| `rules/rust-test.md` | Injected on `tests/` and `benches/` files |
-| `skills/rust-conventions` | Thin door to `rules/rust.md` for reviews and planning |
-| `skills/rust-error-handling` | Error type per layer, keeping sources, HTTP mapping |
-| `skills/rust-async` | tokio task ownership, cancellation, blocking work, timeouts, backpressure, shutdown, `Send` in traits |
-| `skills/rust-testing` | Test locations, fakes, database tests, proptest/insta, cargo test vs nextest |
-| `skills/rust-dependency-intelligence` | Reading the resolved crate's source, docs.rs, versions, RustSec advisories, `cargo tree` |
-| `skills/rust-pipeline-profile` | The stack profile for `/feature` and `/bugfix` |
-| `skills/rust-mvp-blueprint` | The `/mvp-init` blueprint for an axum + tokio + sqlx service |
-| `hooks/hooks.json` + `hooks/path-rules.py` | Delivery of the path-scoped rules |
+| `rust-conventions` | Door to the rule files by crate profile + the review checklist (stands in for a reviewer agent) |
+| `rust-error-handling` | Error type per layer, keeping sources, where errors are mapped and logged |
+| `rust-async` | tokio task ownership, cancellation, blocking work, timeouts, backpressure, shutdown, `Send` |
+| `rust-testing` | Test locations, fakes, database tests, proptest/insta, cargo test vs nextest |
+| `rust-deps` | `/v1rus-rust:rust-deps`: advisories, licenses, unused, duplicates, outdated; crate ground truth |
+| `rust-fix` | `/v1rus-rust:rust-fix`: fmt → check → clippy → tests loop to green without suppressing |
+| `rust-new` | `/v1rus-rust:rust-new`: a project or workspace crate by profile |
+| `rust-lib-api` | semver, `cargo semver-checks`, features, docs and doc tests, MSRV |
+| `rust-pipeline-profile` | The stack profile for `/feature` and `/bugfix`, with per-crate profiles |
+| `rust-mvp-blueprint` | The `/mvp-init` blueprint for an axum + tokio + sqlx service |
+
+"Check" is `/v1rus-core:check`: it reads the verification order from `rust-pipeline-profile`.
 
 ## What is deliberately absent
 
-**No agents of its own.** Code is written by the main session or `v1rus-core:implementer`, builds and
-tests run in `v1rus-core:verifier` with the commands from the project's `CLAUDE.md` and the profile.
+**No agents or commands.** Like every stack layer: code is written by the main session or
+`v1rus-core:implementer`, builds run in `v1rus-core:verifier`, reviews in `v1rus-core:reviewer` with the
+`rust-conventions` checklist. User-invocable work is a skill (`/v1rus-rust:<skill>`).
 
-**No framework catalogue.** Only the house stack is described; a project on actix-web, diesel or
-SeaORM keeps its own choice, and the general rules (errors, async, tests) still apply.
+**No framework catalogue.** The house stack is described; a project on other crates keeps its choice and
+the general rules still apply.
 
 ## What stays with the project
 
-Crate names, binaries, Cargo features, the toolchain channel and every command. The plugin carries the
-pattern, the project's `CLAUDE.md` carries the names.
+Crate names, binaries, Cargo features, targets, the toolchain channel and every command. The plugin
+carries the pattern, the project's `CLAUDE.md` carries the names.

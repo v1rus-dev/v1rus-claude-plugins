@@ -6,7 +6,7 @@ description: |-
 
 # Rust Async (tokio)
 
-The short rules are in `${CLAUDE_PLUGIN_ROOT}/rules/rust.md` § Async. This skill is the detail.
+The short rules are in `${CLAUDE_PLUGIN_ROOT}/rules/rust-std.md` § Async. This skill is the detail. Embedded async (embassy) is `v1rus-rust-embedded:rust-embedded`, not this.
 
 ## Task ownership
 

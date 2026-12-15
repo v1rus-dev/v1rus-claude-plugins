@@ -1,25 +1,43 @@
 ---
 name: rust-conventions
 description: |-
-  v1rus Rust conventions a model omits by default: borrow instead of clone, unwrap/expect policy, typed errors vs anyhow, no blocking in async, Send bounds, unsafe with SAFETY, clippy gate. Load when writing or reviewing Rust outside an edit (the rule is injected on edit).
+  v1rus Rust rules and the Rust review checklist: unwrap/expect, clones and Arc<Mutex> against the borrow checker, unsafe without SAFETY, blocking in async, leaked types in a public API, errors, lints. Load to review or plan Rust; rules are injected on edit anyway.
 ---
 
-# Rust Conventions
+# Rust conventions
 
-The full rulebook is `${CLAUDE_PLUGIN_ROOT}/rules/rust.md` — **read it** before writing or reviewing
-non-trivial Rust. It is the single source: the same file is injected by this plugin's `path-rules` hook
-before any `.rs` edit, so it may already be in context. Read it directly when reviewing, since a review
-triggers no injection. Manifests: `${CLAUDE_PLUGIN_ROOT}/rules/cargo.md`; tests:
-`${CLAUDE_PLUGIN_ROOT}/rules/rust-test.md`.
+The rulebooks are files in this plugin, injected per crate before an edit (by the crate's own
+`Cargo.toml`). A review or a plan triggers no injection, so **read the ones that match the crate**:
 
-The rules most often violated:
+| Crate | Rules |
+|---|---|
+| every crate | `${CLAUDE_PLUGIN_ROOT}/rules/rust.md` |
+| std crates (not embedded) | `${CLAUDE_PLUGIN_ROOT}/rules/rust-std.md` |
+| depends on clap | `${CLAUDE_PLUGIN_ROOT}/rules/rust-cli.md` |
+| publishable `src/lib.rs` | `${CLAUDE_PLUGIN_ROOT}/rules/rust-lib.md` |
+| `Cargo.toml`, toolchain, deny/clippy/rustfmt config | `${CLAUDE_PLUGIN_ROOT}/rules/cargo.md` |
+| `tests/`, `benches/` | `${CLAUDE_PLUGIN_ROOT}/rules/rust-test.md` |
 
-- **A `.clone()` or `Arc<Mutex<_>>` added to silence the borrow checker.** Borrow, shorten the borrow or
-  restructure first.
-- **`unwrap()` on anything a user or peer controls.** Return an error; `expect` only states an invariant.
-- **An error that loses its source** (`map_err(|_| ...)`), or `anyhow` in a library API.
-- **Blocking inside async**, or a `MutexGuard`/`RefCell` borrow held across `.await`.
-- **A lint silenced crate-wide** instead of a local `#[expect(..., reason = "...")]`.
+Profile layers add their own (`v1rus-rust-backend`, `v1rus-rust-android`, `v1rus-rust-embedded`); for
+their crates the layer's rule wins over the files above.
 
-Related: `rust-error-handling`, `rust-async`, `rust-testing`, and `rust-dependency-intelligence` before
-coding against a crate's API.
+## Review checklist
+
+This layer ships no reviewer agent: `v1rus-core:reviewer` and `/v1rus-core:review` do the review, and
+whoever briefs them passes this list. Report each hit with `file:line`, the rule, the fix.
+
+1. **Panics on external data**: `unwrap`/`expect` outside tests without a stated invariant; indexing,
+   slicing or arithmetic on input.
+2. **Borrow-checker workarounds**: a `.clone()`, `Rc<RefCell>`, `Arc<Mutex>`, `'static` or `Box::leak`
+   added where a borrow or an ownership change works; a new lifetime parameter on a long-lived struct.
+3. **`unsafe`** without a `// SAFETY:` comment proving its preconditions, or spread outside the
+   module that owns the crate's unsafe code.
+4. **Async**: blocking calls in async code, a guard or `RefCell` borrow across `.await`, a spawned
+   task without an owner, an outbound call without a timeout, an unbounded channel without a reason.
+5. **Public API leaks**: a dependency's type, `anyhow` or `Box<dyn Error>` in a `pub` signature;
+   `pub` fields or exhaustive enums that will grow; a `pub` item that should be `pub(crate)`.
+6. **Errors** that lose their source, stringified errors, an error logged at every layer.
+7. **Hygiene**: `println!`/`dbg!` instead of `tracing`, crate-wide `#![allow]`, `todo!()`, a new
+   dependency that did not pass `evaluate-dependency`, `Cargo.lock` edited by hand.
+
+Related: `rust-error-handling`, `rust-async`, `rust-testing`, `rust-deps`, `rust-lib-api`.
