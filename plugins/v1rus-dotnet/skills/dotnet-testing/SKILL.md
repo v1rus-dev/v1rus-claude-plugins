@@ -1,6 +1,7 @@
 ---
 name: dotnet-testing
-description: "How tests are written and run in a v1rus ASP.NET Core project: xUnit with one test project per kind (unit, integration, architecture), unit tests constructing the class under test with fakes and never a container, integration tests over WebApplicationFactory with the real pipeline and a Testcontainers database rather than an in-memory provider, replacing a registration with RemoveAll before AddSingleton, a shared container fixture with per-test data reset, FakeTimeProvider instead of waiting, asserting the status code and the ProblemDetails contract rather than only the happy path, a migration test for a schema change, and the dotnet build and test commands read from the project rather than guessed. Load when writing or fixing tests for C# code, testing an endpoint or a use case or a repository, setting up a test project, or when a change breaks existing tests."
+description: |-
+  .NET tests: xUnit unit tests with fakes, WebApplicationFactory integration tests over Testcontainers (never EF in-memory), architecture tests, migration tests, faked TimeProvider. Load when writing, running or reviewing .NET tests.
 ---
 
 # .NET Testing
@@ -125,15 +126,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
 ## Running
 
-Read the project's `CLAUDE.md` for the exact commands; the usual shape is `dotnet build` for the
-compile gate, `dotnet test` for the suite, `dotnet test <project>` or `--filter` for a scope, and
-`dotnet format --verify-no-changes` for style. Never invent a command; if the project documents nothing
-and the choice is ambiguous, say so rather than guessing.
-
-Scope the run to the change (`check` skill): a logic change runs the affected project, a rename or a
-comment edit needs the build only. Integration tests need a container runtime available — when there is
-none, say so instead of reporting a pass for a level that did not run. Long runs go to the `test-runner`
-agent so a full suite does not consume the orchestrating session's context.
+Commands come from the project's `CLAUDE.md`; scope follows the `check` skill. Integration tests need a
+container runtime — without one, say the level was skipped. Long runs go to `v1rus-core:verifier`; the
+order of checks is in `dotnet-pipeline-profile` § Verification.
 
 ## Non-negotiable
 

@@ -1,6 +1,7 @@
 ---
 name: web-forms
-description: "Forms in a v1rus web app: react-hook-form with a zod resolver, the schema declared once and re-validated on the server because client validation is a convenience and never a control, uncontrolled fields by default and what a controlled field costs, accessible errors (label tied to input, aria-invalid, aria-describedby, focus moved to the first error, a live region for the summary), submit state that cannot double-submit, server-side field errors mapped back onto fields, resetting a form when the entity changes, and unsaved-changes handling. Load when building or reviewing a form, wiring validation, handling a submit failure, or making an existing form accessible. Do NOT load for how the mutation itself is sent and invalidated — that is web-data-fetching."
+description: |-
+  Web forms: react-hook-form with a zod resolver, one schema re-validated on the server, uncontrolled fields, accessible field errors, submit and pending state, server-side field errors, reset. Load when building or reviewing a form; not for where non-form state lives (react-state-management).
 ---
 
 # Forms and Validation

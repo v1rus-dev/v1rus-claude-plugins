@@ -1,6 +1,7 @@
 ---
 name: flutter-networking
-description: "Networking conventions for v1rus Flutter projects: Dio as the transport (one configured instance built in core with base options and timeouts) and Retrofit as the endpoint declaration layer (@RestApi abstract classes in data, generated implementations, no hand-written Dio calls in a repository); interceptors for auth token injection, single-flight token refresh with request queueing, and logging that never prints tokens or bodies; DTOs owned by data and mapped to entities at the boundary; a single session-expired channel that the app root observes to trigger re-auth rather than ad-hoc handling per call site; and cancellation tokens tied to screen lifetime. Load when adding an endpoint, writing a Retrofit API client, configuring Dio, implementing auth refresh, handling 401, or debugging a network layer."
+description: |-
+  Flutter networking: one Dio in core, Retrofit @RestApi clients in data, interceptor order, single-flight token refresh, one session-expired channel, cancellation, DTO mapping. Load when adding an endpoint, configuring Dio, handling 401 or debugging the network layer.
 ---
 
 # Networking (Dio + Retrofit)
@@ -113,15 +114,8 @@ rather than emitting `AppError`.
 - Nullability in a DTO mirrors what the server **actually** sends. Making everything non-null because
   "it should always be there" turns a missing field into a parse crash for every user at once.
 
-## Errors
+## Errors and API checks
 
-The whole failure surface is mapped to `AppError` inside `data` — see `flutter-error-handling`. A
-`DioException` must never reach a Bloc.
-
-## Verifying before writing code
-
-Dio's interceptor API, Retrofit's annotation set and Flutter's HTTP stack all change between majors.
-Before writing or editing networking code, check the current API against the package's own docs for the
-version the project resolves — never from memory. Version resolution itself happens at plan time
-(`evaluate-dependency`);
-for Dart use `dart pub outdated` and the package page rather than pinning a remembered number.
+The failure surface is mapped to `AppError` inside `data` (`flutter-error-handling`). Dio's interceptor
+API and Retrofit's annotation set change between majors: check them for the resolved version
+(`v1rus-sources`), never from memory.

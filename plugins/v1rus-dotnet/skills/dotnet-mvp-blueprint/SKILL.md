@@ -1,6 +1,7 @@
 ---
 name: dotnet-mvp-blueprint
-description: "The /mvp-init MVP blueprint for C# / ASP.NET Core: how a new backend service comes into existence and what it must contain on day one. Covers when .NET is the right stack and when it is not, the dotnet new bootstrap route and exactly what of the generated template is deleted, the MVP-sized four-project solution with the rule for when each deferred piece appears, the baseline package set by role (no versions), Directory.Build.props and Directory.Packages.props and .editorconfig and appsettings layering, the app skeleton (Program.cs composition root, registration extensions, DbContext, ProblemDetails exception handler, health checks, OpenTelemetry, auth), the first vertical slice as real working code from endpoint through use case to database, the facts the generated project CLAUDE.md must record, the verification commands, and the traps that break a fresh .NET service. Load when scaffolding a new ASP.NET Core service, running dotnet new for a fresh backend MVP, laying out the solution for a new project, or generating a new .NET project's CLAUDE.md. Do NOT load to add a feature to an existing .NET project — that is dotnet-pipeline-profile."
+description: |-
+  The /mvp-init blueprint for an ASP.NET Core backend: when a brief picks .NET, solution creation, the four-project layout, baseline packages, the first vertical slice, facts for the project CLAUDE.md. Loaded by /mvp-init, not for an existing solution.
 ---
 
 # MVP blueprint — C# / ASP.NET Core
@@ -209,18 +210,19 @@ dotnet test tests/<Product>.IntegrationTests   # needs a container runtime
 "Runnable" here means the service starts, `/health/ready` reports healthy against the real database, and
 the slice's endpoints return the documented status codes. The agent verifies what it can and hands over
 the exact command for anything it could not run — never claiming a level it skipped. Full runs belong to
-`v1rus-dotnet:test-runner`, which discovers the project's own commands.
+`v1rus-core:verifier`, which takes the commands from the project's `CLAUDE.md`.
 
-## 10. Escalation targets
+## 10. Who does what
 
-| Scaffold role | Agent |
+Code is written by the main session or `v1rus-core:implementer`, loading the skill that owns the area:
+
+| Work | Skill |
 |---|---|
-| `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`, `global.json`, project references, Dockerfile | `v1rus-dotnet:dotnet-engineer` — there is no separate build agent here |
-| `Domain`, `Application`, `Infrastructure`, `Api`, DI, configuration | `v1rus-dotnet:dotnet-engineer` |
-| Verification runs | `v1rus-dotnet:test-runner` |
-| Floor when none is installed | `v1rus-core:implementer` |
-
-There is no UI implementer in this layer and none is needed.
+| `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`, `global.json`, project references | `dotnet-analysis`, `dotnet-architecture` |
+| `Domain`, `Application`, `Infrastructure`, `Api` | `dotnet-architecture`, `dotnet-error-handling`, `efcore-persistence`, `aspnetcore-api` |
+| DI, configuration, logging, health checks | `dotnet-di`, `dotnet-configuration`, `dotnet-observability` |
+| tests | `dotnet-testing` |
+| verification runs | agent `v1rus-core:verifier` |
 
 ## 11. Known first-run traps
 

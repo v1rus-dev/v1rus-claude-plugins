@@ -5,7 +5,7 @@ The seam between a NestJS backend and a Next.js web app **in one repository**. D
 `v1rus-typescript` and the corporate baseline in `v1rus-core`.
 
 ```
-/plugin install v1rus-fullstack@v1rus
+/plugin install v1rus-fullstack@v1rus-dev
 ```
 
 Install this only when both halves live in the same repository. A backend alone is `v1rus-node`;
@@ -29,7 +29,7 @@ down. What is left is what is untrue for either side alone — the seam.
 | Refresh | single-flight, retry once, rotation with reuse detection and a short grace window for concurrent server fetches |
 | Environment | each app owns its own `.env`; no root `.env`; a client-exposed prefix means *publish*; two variables for the API URL (browser vs server process) |
 | Verification | contract tests in the backend against the real handler; Playwright at repo level against a real backend and a real database; workspace-wide typecheck always |
-| Engineers | **none shipped here** — see below |
+| Agents | none — see below |
 
 **No versions are pinned anywhere in this plugin.** Package names only; every version is resolved
 at plan time through the `evaluate-dependency` gate.
@@ -43,24 +43,17 @@ at plan time through the `evaluate-dependency` gate.
 | `skills/fullstack-auth` | Cookie vs bearer, what the deployment topology does to cookie attributes, reading the session on the server, single-flight refresh, CSRF, a logout that clears both sides |
 | `skills/fullstack-configuration` | Which variable belongs to which app, the public/secret line, the two-URL rule, startup validation, task-runner env declarations, the dev/CI/prod matrix |
 | `skills/fullstack-verification` | Contract tests, Playwright against the real stack, seeding and resetting, per-app vs whole-repo scope, CI task order |
-| `skills/fullstack-pipeline-profile` | Binds the feature pipeline to a fullstack repo: seam vocabulary, contract-first plan sections, which agent implements which half, what "done" means with one half finished |
+| `skills/fullstack-pipeline-profile` | Binds the feature pipeline to a fullstack repo: seam vocabulary, contract-first plan sections and order of work, workspace-wide verification, what "done" means with one half finished |
 | `skills/fullstack-mvp-blueprint` | The `/mvp-init` blueprint: root-before-apps bootstrap, the MVP-sized graph, the scaffold that proves the seam, the first vertical slice across both runtimes, the root `CLAUDE.md` |
-| `rules/workspace.md` | Injected before editing `package.json`, `turbo.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `.env*` or `docker-compose*.yml` |
+| `rules/workspace.md` | Injected before editing `package.json`, `turbo.json`, `tsconfig.base.json`, `.env.example` or `docker-compose*.yml`; general `package.json` rules come from `v1rus-typescript`'s `ts-package.md` |
 
-## Why no engineer agents
+## No agents
 
-This layer ships **no implementation agent**, and that is a decision rather than an omission.
-
-A feature crossing the seam is two pieces of work in two runtimes. An agent owning both would be
-strictly worse at each than the specialist that owns one, and it would need a copy of both layers'
-conventions to function — the copy that drifts. So implementation escalates to
-`v1rus-node:node-engineer` for the contract package and everything in `apps/api`, and to
-`v1rus-react:web-developer` for `apps/web` and the e2e suite. Verification escalates to those
-layers' `test-runner` agents. `fullstack-pipeline-profile` names the split and fixes the order of
-work: contract, then backend, then frontend.
-
-What this layer contributes to a fullstack feature is not labour but **sequencing and boundaries** —
-which is exactly what the two specialists cannot supply, because neither can see the other's half.
+This layer ships no agents, like every v1rus stack layer. `v1rus-core:implementer` implements a
+fullstack feature in a fixed order — contract, then backend half, then frontend half, one dispatch
+each — and `v1rus-core:verifier` runs the workspace-wide check list from
+`fullstack-pipeline-profile`. What this layer contributes is sequencing and boundaries, which
+neither half can see on its own.
 
 ## Design notes
 

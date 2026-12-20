@@ -1,6 +1,7 @@
 ---
 name: flutter-analysis
-description: "Static analysis setup for v1rus Flutter projects: flutter_lints as the official base plus a named set of v1rus additions the base omits, the strict analyzer language flags (strict-casts, strict-inference, strict-raw-types), treating analyzer output as CI-blocking rather than advisory, generated files excluded from analysis but not from review of their sources, the import_lint layer rules, and the rule that an ignore comment needs a reason. Load when setting up or editing analysis_options.yaml, when a lint fires and you are considering an ignore, or when adding a lint rule to the standard."
+description: |-
+  Flutter static analysis: analysis_options.yaml with flutter_lints plus v1rus additions, strict analyzer flags, analyzer output as a CI gate, an ignore comment needs a reason. Load when editing analysis_options.yaml or considering an // ignore.
 ---
 
 # Static Analysis

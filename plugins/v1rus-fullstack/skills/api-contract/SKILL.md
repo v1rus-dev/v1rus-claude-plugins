@@ -1,14 +1,15 @@
 ---
 name: api-contract
-description: "The API contract between a NestJS backend and a Next.js frontend in one repository as a single source of truth: the v1rus default is a shared schema package that the backend validates requests and responses with and the frontend derives its types and its parsing from, with OpenAPI-generated clients and end-to-end typed RPC as the two documented alternatives and when each wins. Covers what lives in the contract package and what must never, request and response and error shapes, versioning a breaking change, and how a contract break is detected at typecheck and by contract tests instead of at runtime. Load when adding or changing an endpoint that the web app consumes, defining or moving a DTO, deciding how the frontend learns the backend's types, seeing a type duplicated on both sides, or reviewing a change that alters a payload. Do NOT load for how a controller or a validation pipe is written (v1rus-node:nest-http-api), how the frontend fetches and caches (v1rus-react:web-data-fetching), or schema validation as a language technique (v1rus-typescript:ts-boundaries-validation)."
+description: |-
+  API contract between a NestJS backend and a Next.js app in one repo: shared schema package as single source of truth, route descriptors, request/response/error shapes, breaking-change sequencing, OpenAPI or typed RPC alternatives. Load when adding or changing an endpoint the web app uses.
 ---
 
 # The API contract
 
-**A shape that crosses the wire is declared once.** Two declarations of the same payload — a DTO
-class in the backend and an interface in the frontend — are not a contract, they are two opinions
-that agree until someone edits one. The whole reason both apps live in one repository is that this
-is avoidable.
+**A shape that crosses the wire is declared once.** A backend DTO class plus a frontend interface
+for the same payload are two opinions that agree until someone edits one. Controllers and pipes:
+`v1rus-node:nest-http-api`; fetching and caching: `v1rus-react:web-data-fetching`; parsing as a
+technique: `v1rus-typescript:ts-boundaries-validation`.
 
 ## The v1rus default: a shared schema package
 
@@ -68,10 +69,8 @@ the server process alike:
 | Backend still serves non-TypeScript clients | yes — it is ordinary HTTP | yes | poorly — the wire format is an implementation detail |
 | Breaking change is caught by | `typecheck` on both apps | regeneration + typecheck, if regeneration ran | `typecheck` on both apps |
 
-The shared schema wins on the two properties that actually cost time: the contract is a hand-written
-artifact a reviewer can read, and there is no generation step between changing it and both sides
-seeing the change. Its cost is honest — the schemas are maintained by hand, and the backend must
-keep its persistence model mapped rather than exposed.
+The shared schema wins on readability in the diff and on having no generation step; its cost is
+hand-maintained schemas and a backend that maps its persistence model instead of exposing it.
 
 ### When another option wins
 
@@ -130,26 +129,11 @@ suffix is unmigrated code with a new name.
 
 ## Detecting a break before runtime
 
-Three layers, cheapest first:
+1. **Workspace-wide typecheck** — both apps depend on the contract, so a removed field fails the
+   frontend in the same run. Only if nothing launders the type: no `any`, no `as` onto a response, no
+   re-declared interface — a cast over a contract type is a review blocker.
+2. **Contract tests** — the real handler's output parsed with the response schema; they catch what
+   the ORM, serializer and interceptors did to the declared type (`fullstack-verification`).
+3. **e2e** — the last net, not the first.
 
-1. **Typecheck across the workspace.** Both apps depend on the contract package, so removing a field
-   fails the frontend's `typecheck` in the same CI run that built the backend. This only works if
-   nothing launders the type: no `any`, no `as` onto a response, no re-declared local interface. A
-   cast over a contract type defeats every other layer below, which is why it is a review blocker.
-2. **Contract tests** (backend): the real handler's output is parsed with the contract's response
-   schema. The typechecker sees the declared return type; the contract test sees what the handler
-   *actually* returns after the ORM, the serializer and the interceptors have touched it — a `Date`
-   instead of a string, an extra relation, a `null` where the schema says absent. This is the layer
-   that catches what types cannot.
-3. **e2e** against a running stack — the last net, not the first. Detail: `fullstack-verification`.
-
-A change to `packages/contracts` marks both apps as affected in the task graph, so all three run on
-that PR without anyone deciding to. That is the payoff for keeping the package a leaf.
-
-## Related
-
-`monorepo-layout` (where the package sits and why it is a leaf), `fullstack-verification` (the
-contract test and the e2e layer), `fullstack-pipeline-profile` (contract-first order of work for a
-feature spanning both sides), `v1rus-node:nest-http-api` (controllers, pipes, serialization),
-`v1rus-react:web-data-fetching` (the client, caching, error rendering),
-`v1rus-typescript:ts-boundaries-validation` (parsing at a boundary as a language technique).
+Related: `monorepo-layout`, `fullstack-verification`, `fullstack-pipeline-profile` (contract-first order of work).

@@ -12,6 +12,5 @@ paths:
 - Mutexes: zero-value, named field, never embedded, never copied (vet `copylocks`). Prefer typed atomics (`atomic.Int64`, `atomic.Pointer[T]`) over the raw functions.
 - Channels: sender closes, never the receiver; direction in parameter types; buffer 0 or 1 unless measured. Every blocking send/receive in a long-lived goroutine also selects on `ctx.Done()`.
 - Timers and tickers: call `Stop` when done.
-- Never call `t.Fatal`/`FailNow` from a goroutine other than the test's.
-- New background workers ship with a test that proves they stop; run it with `-race`. Use `testing/synctest` for time-dependent behavior instead of sleeps (needs 1.25+; real network I/O and mutexes are not durable blocks inside a bubble).
+- New background workers ship with a test that proves they stop, run with `-race`; time-dependent behaviour via `testing/synctest` (1.25+), not sleeps.
 - Do not set `GOMAXPROCS` manually or add `automaxprocs` on 1.25+ (cgroup-aware by default).

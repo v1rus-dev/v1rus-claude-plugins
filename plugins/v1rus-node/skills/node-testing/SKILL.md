@@ -1,13 +1,13 @@
 ---
 name: node-testing
-description: "How tests are written and run for a v1rus NestJS service: Vitest as the runner with the decorator-metadata caveat that esbuild alone cannot satisfy, unit tests constructing a service directly with fakes instead of spinning a Nest testing module, Test.createTestingModule with overrideProvider by token when the wiring itself is under test, e2e with supertest against the real application including the global pipes and exception filter, a Testcontainers Postgres for anything touching the database instead of a mocked Prisma client, migrate-then-truncate isolation between tests, injected clock and id generator so assertions are deterministic, testing the error contract and not just the happy path, migration tests on a schema bump, and what not to test. Load when writing or fixing tests for Node or NestJS code, setting up the test runner or the test database, testing a controller, service, repository or job, or when a change breaks existing tests."
+description: |-
+  Tests for a NestJS service: Vitest with SWC decorator metadata, unit tests with fakes, testing modules overridden by token, supertest e2e with the real globals, Testcontainers Postgres, error-contract and migration tests. Load when writing, fixing or running Node tests.
 ---
 
 # Testing a NestJS Service
 
-**Whether tests are written at all is the complexity band's call**, not this skill's — see
-`v1rus-core:v1rus-workflow` (tests from complexity 7 upward; below that verification is build + static
-analysis + the quality gate). This covers *how* they are written when warranted.
+Whether tests are written at all is the complexity band's call (`v1rus-core:v1rus-workflow`); this is
+how they are written.
 
 ## Runner
 
@@ -140,11 +140,6 @@ and what counts as trivial are `v1rus-core:v1rus-workflow`, "public-API coverage
 
 ## Running
 
-Read the exact commands from the project's `CLAUDE.md` and `package.json` — never invent one. The
-usual shape is a unit script, a separate e2e script with its own config, a type-check, and a lint
-run; the full run belongs to `v1rus-node:test-runner` so a long suite does not consume the
-orchestrating session's context. Scope the run to the change (`v1rus-core:check`): a logic change
-runs the affected suites, a rename or a comment edit needs a type-check only.
-
-Whoever breaks an existing test fixes it in the same change; a `.skip` without a tracked issue is
-forbidden (`v1rus-core:v1rus-workflow`, "author fixes broken tests").
+Commands and order: the profile's *Verification* (`node-pipeline-profile`); full runs go to
+`v1rus-core:verifier`, scoped by `v1rus-core:check`. Whoever breaks a test fixes it in the same change;
+no `.skip` without a tracked issue.

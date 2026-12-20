@@ -4,7 +4,7 @@ The native-Android layer. Depends on `v1rus-compose`, which depends on `v1rus-ko
 on `v1rus-core`: installing this plugin pulls the whole chain.
 
 ```
-claude plugin install v1rus-android@v1rus
+claude plugin install v1rus-android@v1rus-dev
 ```
 
 ## The stack this layer standardises

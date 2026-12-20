@@ -1,6 +1,7 @@
 ---
 name: react-component-conventions
-description: "How a v1rus React component is designed and organised: composition over configuration and the children/slot pattern instead of a boolean-flag prop explosion, prop API design (narrow props, no prop drilling past two levels, event-handler naming, no spreading unknown props onto DOM elements), one component per file with the file named after it, where a component lives once it is used twice, controlled versus uncontrolled, custom hooks as the unit of reuse, and forwarding refs and class names on a design-system primitive. Load when creating a component, splitting one that grew too large, designing its props, extracting a custom hook, or reviewing component structure. Do NOT load for the mechanical traps — keys, effects, hooks order, hydration — those are in this layer's react.md rule, nor for state placement, which is react-state-management."
+description: |-
+  React component design: composition and slots over boolean props, narrow prop API, one component per file, when to split, custom hooks, ref and className forwarding on primitives. Load when creating, splitting or reviewing a component; not for keys/effects/hooks traps (react.md rule).
 ---
 
 # React Component Conventions

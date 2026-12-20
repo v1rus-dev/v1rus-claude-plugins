@@ -1,0 +1,11 @@
+{
+  "name": "v1rus-rust",
+  "version": "2.0.0",
+  "description": "Rust core layer: per-crate rules for every crate, std crates, CLIs and publishable libraries; Cargo and test rules; cargo check after each edit and a clippy + tests gate before stopping; crate-profile detection that names the profile layers a project needs; rust-analyzer LSP; skills for errors, async, tests, dependency audit, the fix loop, scaffolding, library API, the pipeline profile and MVP blueprint. No agents: core's implementer, verifier and reviewer do the work.",
+  "author": {
+    "name": "v1rus"
+  },
+  "dependencies": [
+    "v1rus-core"
+  ]
+}

@@ -1,6 +1,7 @@
 ---
 name: node-background-jobs
-description: "Background work in a v1rus Node service with BullMQ: deciding what leaves the request path at all, queues and typed job payloads that carry ids rather than whole objects and are validated on the way in, at-least-once delivery making every handler idempotent, retries with exponential backoff and a dead-letter destination instead of infinite requeues, the transactional outbox for the write-then-publish problem that a publish inside a transaction does not solve, concurrency and rate limits, long jobs that block the event loop or lose their lock, scheduled and repeatable jobs with a single-instance guard, correlation ids carried into jobs, and draining workers on shutdown. Load when adding a queue or a job, writing a processor, sending an email or webhook after a write, scheduling recurring work, or diagnosing duplicated, stuck or lost jobs."
+description: |-
+  Node background work with BullMQ: job payloads, idempotent handlers, retries and backoff, the transactional outbox, scheduling, worker shutdown. Load when adding a queue, job, processor or scheduled task, or publishing an event after a write.
 ---
 
 # Background Jobs and Queues
