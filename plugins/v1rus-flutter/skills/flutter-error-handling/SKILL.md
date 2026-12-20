@@ -1,15 +1,15 @@
 ---
 name: flutter-error-handling
-description: "Error handling across the v1rus Flutter layers: a hand-written sealed Result<T> with Ok and Err living in core with no external dependencies, a hand-written sealed AppError union in domain, repositories returning Result carrying a domain AppError, DioException and Drift and platform exceptions mapped inside the data layer and never escaping it, exhaustive switch consumption in the Bloc, and the rules for what is a recoverable AppError versus a programmer error that should throw. Load when writing a repository, mapping a network or database failure, deciding between throwing and returning, or adding an error state to a screen."
+description: |-
+  Flutter error handling: hand-written sealed Result<T> in core, sealed AppError in domain, transport exceptions mapped only inside data, exhaustive switch in the Bloc, Result versus throw. Load when writing a repository, mapping a failure or adding an error state.
 ---
 
 # Error Handling
 
 ## `Result<T>` — hand-written, in `core`, no dependencies
 
-This is the shape the official Flutter architecture guidance prescribes, and it is deliberately
-hand-written: the type at the foundation of every repository signature must not be something a third
-party can break or abandon.
+The shape the official Flutter architecture guidance prescribes, hand-written so the type under every
+repository signature has no third-party dependency.
 
 ```dart
 // core/result/result.dart
@@ -42,42 +42,23 @@ It describes failures **in terms the app cares about**, not in terms of the tran
 // domain/errors/app_error.dart
 sealed class AppError extends Equatable {
   const AppError();
-
   @override
   List<Object?> get props => const [];
 }
 
-final class NetworkError extends AppError {        // no connectivity, timeout
-  const NetworkError();
-}
-
-final class UnauthorizedError extends AppError {   // 401 after refresh failed
-  const UnauthorizedError();
-}
-
-final class NotFoundError extends AppError {       // 404
-  const NotFoundError();
-}
-
-final class ValidationError extends AppError {
-  const ValidationError(this.fields);
-  final Map<String, String> fields;
-
-  @override
-  List<Object?> get props => [fields];
-}
+final class NetworkError extends AppError { const NetworkError(); }           // no connectivity, timeout
+final class UnauthorizedError extends AppError { const UnauthorizedError(); } // 401 after refresh failed
 
 final class ServerError extends AppError {
   const ServerError({this.status, this.message});
   final int? status;
   final String? message;
-
   @override
   List<Object?> get props => [status, message];
 }
 ```
 
-Plus `ForbiddenError`, `StorageError` and `UnknownError({Object? cause})` in the same shape. `AppError`
+Plus `NotFoundError`, `ForbiddenError`, `ValidationError(fields)`, `StorageError` and `UnknownError({Object? cause})` in the same shape. `AppError`
 carries value equality because it is reachable from Bloc state, and a state whose error differs must not
 compare equal (`bloc-conventions`).
 

@@ -28,12 +28,18 @@ Claude Code loads a matching project rule itself when Read or Write touch a file
 shell write, and Codex / OpenCode (V1RUS_HOST set by their adapters) never do: in those cases
 this hook injects the project copy, if its own `paths:` match, in place of the plugin's.
 
+A rule can also be scoped to a package (a crate, a module, a workspace member) by the nearest
+manifest above the edited file, inside the project: `manifest: Cargo.toml` names the file, and
+`manifest-any:` (one regex must match its text), `manifest-none:` (no regex may match) and
+`manifest-files:` (one path relative to the manifest's directory must exist) narrow it. Without a
+manifest the rule does not apply; without `manifest:` the keys are ignored. Regexes are Python `re`
+in multiline mode; an invalid one makes the rule not apply.
+
 At SessionStart the hook reports, one line each, which of this plugin's rules and skills the
 project replaces, so a stale project copy does not go unnoticed. It compares names only and is
 silent when nothing collides. Every failure is silent: a hook must never break a session.
 """
 
-import fnmatch
 import hashlib
 import json
 import os
@@ -141,8 +147,16 @@ def collisions(cwd: str) -> list[str]:
     return list(dict.fromkeys(lines))
 
 
-def parse_paths(text: str) -> list[str]:
-    """Extract the `paths:` glob list from a rule's YAML frontmatter.
+def unquote(value: str) -> str:
+    """Drop one matching pair of surrounding quotes; a quote inside the value (a regex) stays."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value.strip("\"'")
+
+
+def parse_list(text: str, key: str) -> list[str]:
+    """Extract the list under `key:` (block or inline `[a, b]`) from a rule's YAML frontmatter.
 
     Deliberately a small hand-rolled reader instead of PyYAML: hooks must run on a bare
     python3 with no site-packages.
@@ -150,38 +164,155 @@ def parse_paths(text: str) -> list[str]:
     match = FRONTMATTER.match(text)
     if not match:
         return []
-    globs: list[str] = []
-    in_paths = False
+    items: list[str] = []
+    in_list = False
+    head = re.compile(r"^" + re.escape(key) + r":\s*$")
+    inline_re = re.compile(r"^" + re.escape(key) + r":\s*\[(.*)\]\s*$")
     for raw in match.group(1).splitlines():
         line = raw.rstrip()
         if not line.strip():
             continue
-        if re.match(r"^paths:\s*$", line):
-            in_paths = True
+        if head.match(line):
+            in_list = True
             continue
-        if in_paths:
+        if in_list:
             item = re.match(r"^\s*-\s*(.+?)\s*$", line)
             if item:
-                globs.append(item.group(1).strip().strip("\"'"))
+                items.append(unquote(item.group(1)))
                 continue
-            in_paths = False
-        inline = re.match(r"^paths:\s*\[(.*)\]\s*$", line)
+            in_list = False
+        inline = inline_re.match(line)
         if inline:
-            globs.extend(p.strip().strip("\"'") for p in inline.group(1).split(",") if p.strip())
-    return [g for g in globs if g]
+            items.extend(unquote(p) for p in inline.group(1).split(",") if p.strip())
+    return [i for i in items if i]
 
 
-def matches(path: str, globs: list[str]) -> bool:
-    candidates = {path, path.lstrip("/")}
-    normalised = path.replace(os.sep, "/")
-    candidates.add(normalised)
+def parse_paths(text: str) -> list[str]:
+    return parse_list(text, "paths")
+
+
+def parse_scalar(text: str, key: str) -> str:
+    match = FRONTMATTER.match(text)
+    if not match:
+        return ""
+    for line in match.group(1).splitlines():
+        found = re.match(r"^" + re.escape(key) + r":\s*(\S.*?)\s*$", line)
+        if found:
+            return unquote(found.group(1))
+    return ""
+
+
+def manifest_scope(text: str) -> dict:
+    """The rule's package scope from its frontmatter; {} when the rule has none."""
+    name = parse_scalar(text, "manifest")
+    if not name:
+        return {}
+    return {"name": name, "any": parse_list(text, "manifest-any"),
+            "none": parse_list(text, "manifest-none"), "files": parse_list(text, "manifest-files")}
+
+
+def nearest_manifest(path: str, name: str, cwd: str) -> str:
+    """The nearest `name` file at or above `path`'s directory, not above the project's top; '' if none."""
+    absolute = os.path.abspath(os.path.join(cwd or os.getcwd(), path))
+    top = project_roots(cwd)[-1]
+    if os.path.commonpath([absolute, top]) != top:
+        top = os.path.dirname(absolute)
+    current = absolute if os.path.isdir(absolute) else os.path.dirname(absolute)
+    while True:
+        candidate = os.path.join(current, name)
+        if os.path.isfile(candidate):
+            return candidate
+        if current == top:
+            return ""
+        parent = os.path.dirname(current)
+        if parent == current:
+            return ""
+        current = parent
+
+
+def in_scope(path: str, scope: dict, cwd: str) -> bool:
+    """Whether the package that owns `path` satisfies the rule's manifest scope."""
+    if not scope:
+        return True
+    try:
+        manifest = nearest_manifest(path, scope["name"], cwd)
+        if not manifest:
+            return False
+        with open(manifest, encoding="utf-8") as handle:
+            body = handle.read()
+        if scope["any"] and not any(re.search(rx, body, re.M) for rx in scope["any"]):
+            return False
+        if any(re.search(rx, body, re.M) for rx in scope["none"]):
+            return False
+    except (OSError, ValueError, re.error):
+        return False
+    base = os.path.dirname(manifest)
+    return not scope["files"] or any(os.path.exists(os.path.join(base, f)) for f in scope["files"])
+
+
+_GLOB_CACHE: dict[str, "re.Pattern[str]"] = {}
+
+
+def glob_regex(glob: str) -> "re.Pattern[str]":
+    """Claude Code `.claude/rules` glob semantics: `**/` is zero or more directories, a trailing `/**`
+    is anything below, `*` and `?` stay inside one path segment. No `{a,b}` braces."""
+    cached = _GLOB_CACHE.get(glob)
+    if cached:
+        return cached
+    out, i = [], 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif glob[i] == "[":
+            end = glob.find("]", i + 1)
+            if end == -1:
+                out.append(re.escape(glob[i]))
+                i += 1
+            else:
+                body = glob[i + 1:end]
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = end + 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    pattern = re.compile("".join(out) + r"\Z")
+    _GLOB_CACHE[glob] = pattern
+    return pattern
+
+
+def matches(path: str, globs: list[str], cwd: str = "") -> bool:
+    """`path` against `globs`, which are relative to the project root (CLAUDE_PROJECT_DIR or cwd).
+    A path outside the project is matched as given, so only `**/` globs can reach it."""
+    candidates = set()
+    if os.path.isabs(path) or cwd:
+        root = os.path.abspath(os.environ.get("CLAUDE_PROJECT_DIR") or cwd or os.getcwd())
+        absolute = os.path.abspath(os.path.join(cwd or os.getcwd(), path))
+        try:
+            relative = os.path.relpath(absolute, root).replace(os.sep, "/")
+        except ValueError:  # another drive on Windows
+            relative = ".."
+        if relative != ".." and not relative.startswith("../"):
+            candidates.add(relative)
+    if not candidates:
+        # Outside the project, or a relative path without a cwd: directories above the project root
+        # must not count, so the path as given is used only here.
+        candidates.add(path.replace(os.sep, "/").lstrip("/"))
     for glob in globs:
-        for candidate in candidates:
-            if fnmatch.fnmatch(candidate, glob):
-                return True
-            # "**/*.kt" should also match a bare relative "src/Foo.kt"
-            if glob.startswith("**/") and fnmatch.fnmatch(candidate, glob[3:]):
-                return True
+        regex = glob_regex(glob)
+        if any(regex.match(candidate) for candidate in candidates):
+            return True
     return False
 
 
@@ -336,13 +467,14 @@ def main() -> None:
         globs = parse_paths(text)
         if not globs:
             continue
+        scope = manifest_scope(text)
         # A path inside a project that replaces the rule follows the project copy and its own
         # `paths:` (which may be wider than the plugin's); any other path follows the plugin rule.
         own, replaced = False, ""
         for p in paths:
             project = project_rule(name, p, cwd)
             if not project:
-                own = own or matches(p, globs)
+                own = own or (matches(p, globs, cwd) and in_scope(p, scope, cwd))
             elif deliver_project and not replaced and project_rule_applies(project, p, cwd):
                 replaced = project
         for chunk in (rule_chunk(marker_dir, name, text, f"{PLUGIN_NAME}/rules/{name}") if own else "",

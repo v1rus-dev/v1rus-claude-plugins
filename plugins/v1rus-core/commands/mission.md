@@ -1,12 +1,31 @@
 ---
-description: Control a mission (a planned task run one step per fresh session in the background) — status, watch, resume after a blocker or a pause, or stop
-argument-hint: [status | watch <slug> [--problems-only] | resume <slug> | stop <slug>]
+description: Control a mission (a planned task run one step per fresh session in the background) — status, watch, resume after a blocker or a pause, add work the developer asks for, or stop
+argument-hint: [status | watch <slug> [--problems-only] | resume <slug> | add <slug> <work> | stop <slug>]
 ---
 
 Missions are started by `/feature` for long, multi-step work (tier T3). They run in the background
 through the `v1rus-mission` runner, milestone by milestone; the mission revises its own plan as work
 reveals what it missed (planning sessions), inside the fixed requirements. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
 **$ARGUMENTS** (empty means `status`). Speak to the developer in their language (default Russian).
+
+Where it runs: on Linux with a running user systemd manager `RUNNER run <slug> --detach` starts the
+runner as a user service (`v1rus-mission-<slug>-<id>`, shown by `RUNNER status`), so closing or evicting
+the session that launched it does not end the mission; systemd restarts it after an abnormal death (killed
+by a signal), never after a normal exit (done, blocked, paused, stopped); in that half minute
+`RUNNER status` says `restarting`, and `stop` cancels the restart. Without lingering (`loginctl
+enable-linger`) logging out of the computer still stops it; the runner says so when it starts. The
+launching session's environment is saved to `runtime/runner.env` (owner-only, removed when the runner
+exits normally) for it. Elsewhere the runner is only detached
+from the terminal and ends with the launching session's cgroup or process tree; `runner.log` says which
+way it started. A network outage is checked every minute and the session resumes once it is back; a
+request blocked by region or VPN (HTTP 403) blocks the mission instead of waiting.
+
+History on the branch: after a session that committed, the runner amends its status update into that
+session's last commit, with the outcome as a `Mission: <event>` trailer, so a step is one commit, not
+two. It never amends a commit another ref holds (a remote-tracking or another local branch, a tag) or
+one a person made during a stop. A push straight to a URL leaves no ref to see: push the branch by name.
+A separate `[<slug>] mission: …` commit is left where no session commit precedes the event: milestone
+start and end, a retry or block without a commit, a rejected plan.
 
 - **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, the active
   milestone and its steps done of total, milestones done, cost so far, found work not yet planned, the
@@ -18,11 +37,12 @@ reveals what it missed (planning sessions), inside the fixed requirements. Call 
   watching it; the runner itself continues the session that was cut off. **Paused** (nothing is broken;
   the mission waits for a look): say what tripped it and what resuming means, then run it on the
   developer's go:
-  - `growth` / `milestones` — the plan grew past twice its planned size: show the steps it added
+  - `growth` / `milestones` — the plan grew past twice its planned size on its own (sub-steps of a
+    split and work the developer added are not counted): show the steps it added
     (`git log -p` of `mission.json` since the pause's milestone started, the `PLAN:` entries in
     `decisions.md`); resuming accepts the plan as it is now;
-  - `replans` — a milestone needed more than three plan revisions: show `failed.md` and the open found
-    work; resuming allows three more;
+  - `replans` — a milestone needed more than three plan revisions in a row without a step done (the
+    plan does not converge): show `failed.md` and the open found work; resuming allows three more;
   - `cost` — the cost cap is reached: resuming needs a higher `budget.cost_usd` in `mission.json`
     (the developer names it; commit `[<slug>] mission: raise cost cap`);
   - `between` — a milestone is done and the mission waits before the next one, as asked in the
@@ -38,10 +58,19 @@ reveals what it missed (planning sessions), inside the fixed requirements. Call 
   A blocked or rejected planning session needs no edit: the runner already put the plan back where it
   started (its work is kept under `refs/v1rus-mission/<slug>/…` and in `git stash list`, as
   `blocker.md` says) and runs it again on resume. Failed-attempt counters start afresh after a block.
+- **`add <slug> <what the developer wants>`** — new work the developer asks for during a mission.
+  The tree must be quiet: if the runner is alive, `RUNNER stop <slug> --after-session` and wait until
+  `RUNNER status` shows it stopped (the session in flight finishes its step). Append a found entry to
+  `mission.json`: next free `F<n>` id, `"by": "developer"`, `milestone` (the active one), `"now": true`
+  when the rest of the milestone depends on it, `text` (what, why, acceptance, pointers to any audit or
+  notes file in the task folder), `"status": "open"`. Record `DECISION: developer added F<n> — <what>`
+  in `decisions.md`, run `RUNNER validate <slug>`, commit `[<slug>] mission: add F<n>`, then
+  `RUNNER run <slug> --detach` and start watching it. A planning session turns the entry into steps;
+  those steps do not count as plan growth.
 - **`stop <slug>`** — `RUNNER stop <slug>` interrupts the running session cleanly and the runner
   exits; nothing of the mission keeps running. Uncommitted work of the step stays in the working tree
   and a later `resume` continues that same session. Add `--after-session` to let it finish its step
-  first. Without Claude: `kill <runner pid>` (the pid is in `RUNNER status`) does the same. With no runner alive (an interrupted, blocked or paused
+  first. Without Claude: `kill <runner pid>` or `systemctl --user stop <unit>` (both in `RUNNER status`) does the same. With no runner alive (an interrupted, blocked or paused
   mission) it only marks the mission stopped, so new sessions stop mentioning it. The mission can be
   resumed later.
 

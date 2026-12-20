@@ -1,6 +1,7 @@
 ---
 name: nest-error-handling
-description: "Error handling across a v1rus NestJS service: a typed DomainError hierarchy thrown by the domain and application layers, one global exception filter mapping every error class to a stable RFC 9457 application/problem+json response, why throwing beats returning a Result inside a Nest request pipeline and where Result still wins, never leaking a stack trace or an internal message or a driver error string to the client, the catch-all branch that logs with the correlation id and returns an opaque 500, the validation-error shape, filter ordering and @Catch specificity, mapping Prisma and HTTP-client errors at the infrastructure boundary, and logging an error exactly once. Load when defining a domain error, writing or changing an exception filter, choosing a status code, deciding between throwing and returning, or reviewing what an endpoint reveals on failure."
+description: |-
+  NestJS errors: typed DomainError hierarchy, one exception filter to RFC 9457 problem+json, status mapping, no leaked internals, mapping Prisma/HTTP errors in infrastructure, throw vs Result, log once. Load when defining an error, changing the filter or choosing a status code.
 ---
 
 # Error Handling

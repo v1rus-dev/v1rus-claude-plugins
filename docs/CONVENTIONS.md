@@ -12,6 +12,7 @@ plugins/v1rus-<name>/
   skills/<skill>/SKILL.md      thin door + optional supporting files
   agents/<agent>.md
   hooks/hooks.json, hooks/path-rules.py   standard path-rule injector; every plugin ships an identical copy
+  .lsp.json                    optional LSP servers (v1rus-rust: rust-analyzer)
   commands/<command>.md        v1rus-core only: /feature, /bugfix, /review, /mvp-init, /mission, mission-step
   scripts/v1rus-mission        v1rus-core only: the mission runner (stdlib Python)
 ```
@@ -43,6 +44,7 @@ paths:
 - Imperative bullets...
 ```
 
+- Optional package scope: `manifest: Cargo.toml` (any file name) limits the rule to files whose nearest such manifest (at or above the file, inside the project) passes `manifest-any:` (one regex matches its text), `manifest-none:` (no regex matches) and `manifest-files:` (one listed path exists next to it). Regexes are Python `re`, multiline, written in single quotes or unquoted (a double-quoted YAML escape like `\\s` is not unescaped). This is how a profile layer's rule applies per crate in a mixed Cargo workspace; a rule that must not reach a profile carries that profile's markers in `manifest-none`.
 - `paths` is a YAML list (or comma string); globs are relative to the project root, same semantics as Claude Code `.claude/rules`: `**/*.kt` for any depth, `*.md` only at root. Unlike Claude Code `.claude/rules`, `path-rules.py` does NOT expand `{a,b}` braces: list each glob on its own line.
 - A rule without `paths` is NOT injected by `path-rules.py` (checker warns): put always-on text in core's `hooks/charter.md`, or make it a skill.
 - One topic per file, under ~150 lines; the body is injected verbatim after frontmatter is stripped.

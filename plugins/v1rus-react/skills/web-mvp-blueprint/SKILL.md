@@ -1,6 +1,7 @@
 ---
 name: web-mvp-blueprint
-description: "The /mvp-init MVP blueprint for a React / Next.js App Router web app: when this stack is the right choice and when it is not, the create-next-app bootstrap route and exactly what of the template is deleted or replaced, the MVP-sized src/ layout with the rule for when each deferred folder appears, the baseline package set by role (names only, no versions), the tsconfig / ESLint / Tailwind token / i18n / env configuration, the app skeleton (root layout, providers, token layer, fetch client, error and not-found files, message seed), the first vertical slice as real working code with all its screen states, the facts the generated project CLAUDE.md must record, the verification commands, the escalation targets, and the traps that break a fresh Next.js project. Load when scaffolding a new web app, laying out src/ for a new project, or generating a new web project's CLAUDE.md. Do NOT load to add a feature to an existing web project — that is web-pipeline-profile."
+description: |-
+  The /mvp-init blueprint for a React / Next.js App Router web app: when to pick it, bootstrap, MVP layout, baseline packages by role, skeleton, first vertical slice, facts for the generated CLAUDE.md. Loaded by /mvp-init; not for an existing project.
 ---
 
 # MVP blueprint — React / Next.js (App Router)
@@ -208,17 +209,21 @@ In this order — an earlier failure makes every later result a lie:
 
 "Runnable" means the production build serves the slice's content state, its empty state and its error
 state. The agent verifies up to the build and the browser smoke test, then hands over the exact dev
-command — never claiming a visual result it did not see. Full runs belong to `v1rus-react:test-runner`.
+command — never claiming a visual result it did not see. Full runs belong to `v1rus-core:verifier`.
 
-## 10. Escalation targets
+## 10. Who does what
 
-| Scaffold role | Agent |
+Code is written by the main session or `v1rus-core:implementer`, loading the skill that owns the area:
+
+| Work | Skill |
 |---|---|
-| `package.json`, tsconfig, ESLint, Tailwind and token setup, env module, test configs | `v1rus-react:web-developer` (TypeScript-level config per `v1rus-typescript`) |
-| Layout, providers, primitives, the slice's components and routes | `v1rus-react:web-developer` |
-| Verification runs | `v1rus-react:test-runner` |
-| Backend package in the same repo | `v1rus-node`'s engineer; the workspace itself is `v1rus-fullstack` |
-| Floor when none is installed | `v1rus-core:implementer` |
+| `package.json`, tsconfig, ESLint, env module, test configs | `v1rus-typescript:ts-project-config`, `v1rus-typescript:ts-lint-and-format`, `web-testing` |
+| Tailwind and the token layer | `web-styling` |
+| Layout, providers, primitives, the slice's routes and components | `web-architecture`, `web-routing`, `web-ui-conventions`, `react-component-conventions` |
+| The slice's data access and form | `web-data-fetching`, `web-forms` |
+
+Build and test runs go to `v1rus-core:verifier`. A backend package in the same repo follows
+`v1rus-node`; the workspace itself is `v1rus-fullstack`.
 
 ## 11. Known first-run traps
 

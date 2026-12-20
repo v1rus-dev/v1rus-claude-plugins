@@ -3,7 +3,7 @@
 The Flutter / Dart layer. Depends on `v1rus-core`, so installing it pulls the corporate baseline with it.
 
 ```
-/plugin install v1rus-flutter@v1rus
+/plugin install v1rus-flutter@v1rus-dev
 ```
 
 ## The stack this plugin standardises
@@ -45,11 +45,12 @@ through the `evaluate-dependency` gate (`dart pub outdated` and the package's ow
 | `skills/flutter-analysis` | `analysis_options.yaml`, the v1rus lint additions, `// ignore` needs a reason |
 | `skills/flutter-mvp-blueprint` | The `/mvp-init` blueprint for this stack: the `flutter create` bootstrap and exactly what of the template is replaced, the MVP-sized `lib/` layout, the baseline package set by role, the app skeleton and its first vertical slice, and the generated project `CLAUDE.md`. |
 | `skills/dart-conventions` | Front door to `rules/dart.md` for read-only and review contexts |
-| `rules/dart.md` | Injected before any `.dart` edit: async gaps, nullability, disposal, equality, `const` |
+| `rules/dart.md` | Injected before any `.dart` edit: async gaps, nullability, disposal, equality, errors, widgets |
 | `rules/bloc.md` | Injected before editing a bloc/cubit/state/event/effect file |
-| `agents/flutter-engineer` | Writes `domain`, `data`, `core`, DI and the Bloc logic + tests. No widgets. |
-| `agents/flutter-ui-developer` | Writes widgets, screens, design system, routes, animations + widget tests. Consumes a Bloc. |
-| `agents/test-runner` | Runs codegen → `dart analyze` (+ `import_lint`) → tests; reports PASS/FAIL. Never edits code. |
+| `skills/flutter-pipeline-profile` | The `/feature` pipeline's Flutter vocabulary: layers, plan sections, skill map, codegen → analyze → tests verification order |
+
+No agents ship with this layer: code is written by `v1rus-core:implementer` loading the skills above, and
+builds and tests run in `v1rus-core:verifier` with the profile's verification order.
 
 ## Design notes
 

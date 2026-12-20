@@ -1,6 +1,7 @@
 ---
 name: dart-conventions
-description: "Dart and Flutter rules a model omits by default: checking context.mounted after every await, never passing BuildContext into a Bloc or repository, nullability mirroring what the source actually sends, avoiding bare `!` and `as`, value equality for anything emitted as state, disposing every controller and subscription, catching with a stack trace and never swallowing an error, const constructors and widget classes instead of _build methods, and stable keys in dynamic lists. Load when writing or reviewing Dart code, or when deciding how to handle an async gap, a nullable field, or a resource that needs disposal."
+description: |-
+  Dart/Flutter rules a model omits: context.mounted after await, no BuildContext below widgets, honest nullability, Equatable props, disposal, catch with stack trace, const and widget classes. Load when writing or reviewing Dart outside an edit (the rule is injected on edit).
 ---
 
 # Dart Conventions

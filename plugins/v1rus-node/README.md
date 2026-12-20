@@ -4,7 +4,7 @@ The Node.js backend layer — NestJS on TypeScript. Depends on `v1rus-typescript
 `v1rus-core`, so installing it pulls the language layer and the corporate baseline with it.
 
 ```
-/plugin install v1rus-node@v1rus
+/plugin install v1rus-node@v1rus-dev
 ```
 
 ## The stack this plugin standardises
@@ -38,7 +38,7 @@ copied into two layers. So:
 | tsconfig strictness and ESM, `any` / `unknown` / discriminated unions / branded types, schema validation at I/O boundaries as a principle, `Error` + `cause` and `Result`-vs-throw as a principle, floating promises and `AbortSignal` shape, package `exports` maps, the flat ESLint config | `v1rus-typescript` |
 | pnpm workspaces and turborepo, sharing API types with a frontend, cross-seam e2e, splitting environment between apps | `v1rus-fullstack` |
 | Anything React or Next | `v1rus-react` |
-| Gates, complexity bands, review agents, the feature pipeline, logging policy, the dependency gate | `v1rus-core` |
+| Gates, complexity bands, the implementer/verifier/reviewer agents, the feature pipeline, logging policy, the dependency gate | `v1rus-core` |
 
 This plugin references those by plugin-qualified skill name rather than restating them.
 
@@ -60,9 +60,11 @@ This plugin references those by plugin-qualified skill name rather than restatin
 | `skills/node-pipeline-profile` | The stack profile that gives the `v1rus-core` feature pipeline its Node vocabulary |
 | `skills/node-mvp-blueprint` | The `/mvp-init` blueprint for this stack: the `nest new` bootstrap, the MVP-sized `src/` layout, the baseline package set by role, the app skeleton and its first vertical slice, and the generated project `CLAUDE.md` |
 | `rules/nestjs.md` | Injected before editing a module, service, controller, resolver, guard, interceptor, filter, pipe or `main.ts` |
-| `rules/node-runtime.md` | Injected before editing `main.ts`, a worker, a job, a processor, a repository or a datasource |
-| `agents/node-engineer` | Writes modules, the API surface, application and domain logic, Prisma, config, jobs, runtime wiring + tests. No UI. |
-| `agents/test-runner` | Runs generate → migrate → typecheck → lint → unit → e2e; reports PASS/FAIL. Never edits code. |
+| `rules/node-runtime.md` | Injected before editing a worker, a job, a processor, a repository or a datasource |
+
+No agents ship on this layer: `v1rus-core:implementer` writes the code with these skills, and
+`v1rus-core:verifier` runs the checks in the order `node-pipeline-profile` gives (generate → migrate →
+typecheck → lint → unit → e2e).
 
 ### A note on the path-rule globs
 
@@ -73,7 +75,7 @@ hook would receive the NestJS rulebook, and a repository would receive the React
 
 So this layer's globs are **file-suffix-scoped**, never language-scoped: `**/*.module.ts`,
 `**/*.service.ts`, `**/*.controller.ts`, `**/*.resolver.ts`, `**/*.guard.ts`, `**/*.interceptor.ts`,
-`**/*.filter.ts`, `**/*.pipe.ts`, `**/main.ts` for the NestJS rulebook, and `**/main.ts`,
+`**/*.filter.ts`, `**/*.pipe.ts`, `**/main.ts` for the NestJS rulebook, and
 `**/*.worker.ts`, `**/*.job.ts`, `**/*.processor.ts`, `**/*.repository.ts`, `**/*.datasource.ts` for
 the runtime one. Language-wide TypeScript rules belong to `v1rus-typescript`, which owns that
 surface for both backends and frontends. Keep any rule added here suffix-scoped for the same reason.

@@ -1,6 +1,7 @@
 ---
 name: nest-http-api
-description: "The HTTP surface of a v1rus NestJS service: thin controllers, request DTO classes behind a global ValidationPipe configured with whitelist and forbidNonWhitelisted so unknown properties are stripped rather than passed through, explicit response DTOs instead of returning a Prisma model or domain entity, why implicit type conversion in the pipe is a trap, URI API versioning, pagination and idempotency conventions, the guard/interceptor/pipe/filter execution order, the @Res() escape hatch that disables the response pipeline, OpenAPI decorators that stay in sync, and the security defaults (CORS, helmet, body size limits, rate limiting). Load when adding or changing an HTTP endpoint, writing a DTO, configuring the validation pipe, designing a response shape, versioning an API, or reviewing a controller."
+description: |-
+  NestJS HTTP surface: thin controllers, DTOs behind a whitelisting ValidationPipe, explicit response DTOs, wire conventions, pagination, URI versioning, pipeline order, @Res, security defaults, OpenAPI. Load when adding or changing an endpoint or DTO.
 ---
 
 # NestJS HTTP API
@@ -105,18 +106,8 @@ the same application service until it is retired.
 
 ## Pipeline order
 
-```
-middleware → guard → interceptor (pre) → pipe → handler → interceptor (post) → exception filter
-```
-
-- **Authorisation is a guard.** A handler whose first three lines check a role has put the rule where
-  no other handler can reuse it and no test can target it.
-- A guard returns a boolean or throws. It does not write, and it does not mutate the response.
-- An interceptor that maps the response must rethrow on error; swallowing turns a 500 into a 200 with
-  an empty body.
-- **`@Res()` opts the handler out of everything after it** — interceptors and the serializer stop
-  applying, and Nest no longer sends the response for you. Use `@Res({ passthrough: true })` when you
-  only need to set a header or a cookie, and reserve the full escape hatch for streaming and SSE.
+Order, guard and interceptor duties and the `@Res()` escape hatch: `${CLAUDE_PLUGIN_ROOT}/rules/nestjs.md`.
+Use full `@Res()` only for streaming and SSE.
 
 ## Security defaults
 

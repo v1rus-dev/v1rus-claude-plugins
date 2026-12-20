@@ -1,6 +1,7 @@
 ---
 name: react-state-management
-description: "Where state lives in a v1rus web app: the four kinds (server, URL, client, form) and the decision table between them, why server state is owned by a server component or TanStack Query and never copied into useState where it goes stale, the URL as the default home for anything shareable or reloadable (filters, tabs, pagination, an open detail), Zustand for genuinely shared client state with context reserved for dependency injection, colocation and lifting only as far as needed, and resetting state with a key. Load when adding state to a component, choosing between useState / context / a store / the URL, fixing a stale or duplicated value, or reviewing a component that mirrors fetched data. Do NOT load for how the data is fetched or cached — that is web-data-fetching — or for form state mechanics, which is web-forms."
+description: |-
+  Where web state lives: server vs URL vs client vs form, never mirroring server data into useState, URL for shareable view state, Zustand for shared client state, context as DI. Load when adding state or fixing a stale value; not for fetching (web-data-fetching) or forms (web-forms).
 ---
 
 # State Management

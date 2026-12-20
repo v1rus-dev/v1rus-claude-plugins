@@ -1,0 +1,12 @@
+{
+  "name": "v1rus-rust-android",
+  "version": "1.0.0",
+  "description": "Bridge layer between a Rust core and an Android (Kotlin) app, on top of v1rus-rust and v1rus-android: FFI rules for crates using uniffi, jni or ndk (no panics or lifetimes across the boundary, error enums, object lifetimes, no panic=abort with uniffi), Kotlin-side rules for modules that load the bindings, and the uniffi / cargo-ndk / ABI / Gradle wiring skill.",
+  "author": {
+    "name": "v1rus"
+  },
+  "dependencies": [
+    "v1rus-rust",
+    "v1rus-android"
+  ]
+}

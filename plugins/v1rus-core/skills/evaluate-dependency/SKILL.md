@@ -14,7 +14,8 @@ Must run without any MCP server: use a Maven dependency-intelligence tool when o
 otherwise the ecosystem's own commands and the web, and say which you used. Mark what you could
 not establish as **unknown**, never as benign. JVM/Kotlin specifics (reading real source with
 `ksrc`, Maven version and advisory lookups, changelog diffs) are in the
-`v1rus-kotlin:jvm-dependency-intelligence` skill when that plugin is installed.
+`v1rus-kotlin:jvm-dependency-intelligence` skill when that plugin is installed; Rust crates (registry
+source, docs.rs, `cargo deny`/`cargo audit`) in `v1rus-rust:rust-deps` when that plugin is installed.
 
 ## 1. Identity and role
 

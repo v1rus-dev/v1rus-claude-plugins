@@ -1,6 +1,7 @@
 ---
 name: node-runtime
-description: "The Node process a v1rus service actually runs in: what blocks the single event loop (sync crypto, sync fs, large JSON, catastrophic regex) and how to measure the delay rather than guess, moving CPU-bound work to worker threads or a queue, streams with pipeline and real backpressure instead of buffering a whole payload, AbortSignal threaded from the incoming request down to every downstream call and timeout, graceful shutdown that stops accepting, drains in-flight work, closes resources in the right order and stays inside the orchestrator grace period, unhandled rejections and uncaught exceptions as crash-and-restart rather than log-and-continue, and process-level sizing (replicas over cluster, heap limit versus container limit, keep-alive timeouts). Load when writing main.ts, adding a long-running or CPU-heavy operation, handling uploads or large payloads, wiring cancellation, diagnosing latency spikes or restarts, or configuring shutdown."
+description: |-
+  The Node process: event-loop blocking and how to measure it, worker threads, streams and backpressure, AbortSignal and timeouts, graceful shutdown order, crash on unhandled rejection, process sizing. Load when writing main.ts, CPU-heavy or streaming work, or diagnosing latency or restarts.
 ---
 
 # The Node Runtime

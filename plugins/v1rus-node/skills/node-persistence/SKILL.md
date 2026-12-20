@@ -1,12 +1,12 @@
 ---
 name: node-persistence
-description: "Prisma as the data layer of a v1rus NestJS service: schema and naming conventions, the migrate dev / migrate deploy split and why db push and editing an applied migration are forbidden, the repository boundary that keeps Prisma types out of the domain, interactive transactions that cover the whole invariant and never wrap an HTTP call, connection-pool sizing and the exhaustion symptoms, the N+1 that a loop of awaits creates and how to batch it, selecting columns instead of whole rows, Decimal and BigInt not surviving JSON, unique-constraint races answered by catching P2002 rather than checking first, the PrismaService lifecycle and shutdown, and migration testing. Load when writing a repository, changing the Prisma schema, adding a migration, wrapping writes in a transaction, diagnosing a slow or pool-starved endpoint, or reviewing data access."
+description: |-
+  Prisma data layer: repository boundary and mappers, schema conventions, migrate dev vs deploy, expand-contract migrations, transactions, N+1, pool sizing, unique-constraint races, Decimal/BigInt. Load when writing a repository, changing the schema or diagnosing slow data access.
 ---
 
 # Persistence with Prisma
 
-Prisma is the default data layer for this stack (see the plugin README design notes). Everything
-below assumes it; a project on a different ORM keeps the *boundaries* and swaps the mechanics.
+Prisma is the default; another ORM keeps the boundaries and swaps the mechanics.
 
 ## The repository boundary
 
@@ -28,11 +28,6 @@ export class PrismaOrderRepository implements OrderRepository {
   }
 }
 ```
-
-Why it is worth the mapper: a generated model is the *table*, and a domain entity is the *concept*.
-When they are the same object, every column rename is a refactor of the business rules, and every
-business rule has to be expressed in terms the ORM can round-trip. The mapper is also the only place
-where `Decimal` and `BigInt` become domain value objects rather than leaking to the wire.
 
 `PrismaService extends PrismaClient` lives in `core/prisma`, is a singleton, connects in
 `onModuleInit` and disconnects in `onModuleDestroy`. **One client per process** — a second

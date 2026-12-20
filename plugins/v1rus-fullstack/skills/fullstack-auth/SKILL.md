@@ -1,14 +1,14 @@
 ---
 name: fullstack-auth
-description: "Authentication and session across the seam between a NestJS backend and a Next.js frontend: where the token actually lives (HttpOnly cookie by default, bearer only for non-browser clients and why), what the deployment topology does to cookie attributes, reading the session during server rendering and forwarding it on server-to-server fetches, refreshing without a race and without trying to set a cookie during a render, refresh-token rotation and reuse detection, CSRF for cookie auth, and a logout that clears the server session, both cookies and every client-side cache. Load when wiring login or logout end to end, deciding cookie versus bearer, a server component or middleware needs the current user, a token refresh races or loops, a user still sees the previous user's data after logout, or the frontend and backend sit on different origins. Do NOT load for how tokens are minted, verified or stored server-side (v1rus-node:nest-architecture and node-persistence), or for the login form and its UI states (v1rus-react:web-forms and web-routing)."
+description: |-
+  Session across a NestJS backend and a Next.js app: HttpOnly cookie vs bearer, cookie attributes per origin topology, session in server rendering, single-flight refresh, CSRF, logout that clears both sides. Load when wiring login/logout or a refresh races or loops.
 ---
 
 # Auth across the seam
 
-This skill owns exactly one question: **where the credential lives and how it crosses between the
-two apps.** Minting, verifying and storing it server-side is the backend's (`v1rus-node`); the
-login screen and its states are the web app's (`v1rus-react`). Those two get this wrong when nobody
-owns the middle, which is what this file is.
+This skill owns one question: **where the credential lives and how it crosses between the two
+apps.** Minting, verifying and storing it is `v1rus-node`'s; the login screen and its states are
+`v1rus-react`'s (`web-forms`, `web-routing`).
 
 ## Where the token lives
 
@@ -118,10 +118,4 @@ A session that expires server-side must funnel through the same teardown: one `s
 called by the logout button, by the refresh failure path and by an unrecoverable 401 — not three
 implementations that clear slightly different things.
 
-## Related
-
-`fullstack-configuration` (which of these values is a secret and which app holds it),
-`api-contract` (the auth endpoints and the error body), `fullstack-verification` (logging in once
-for e2e via the API and reusing the storage state), `v1rus-node:nest-http-api` and
-`v1rus-node:node-configuration` (how the backend issues and reads it),
-`v1rus-react:web-routing` (protected routes and redirects in the frontend).
+Related: `fullstack-configuration` (which values are secrets), `api-contract` (auth endpoints, error body), `fullstack-verification` (storage-state login for e2e).

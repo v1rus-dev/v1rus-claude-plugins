@@ -5,7 +5,7 @@ The web frontend layer: **React with the Next.js App Router, in TypeScript**. De
 corporate baseline with it.
 
 ```
-/plugin install v1rus-react@v1rus
+/plugin install v1rus-react@v1rus-dev
 ```
 
 ## The stack this plugin standardises
@@ -43,12 +43,13 @@ time through the `v1rus-core:evaluate-dependency` gate (`npm view` / the registr
 | `skills/web-performance` | Ship less JavaScript → render sooner → re-render less, images and fonts, lists, and measuring before optimising |
 | `skills/web-localisation` | Messages only, key discipline, mechanical locale sync, ICU, `Intl` with an explicit time zone, server vs client namespaces |
 | `skills/web-testing` | What is tested where (including what to do about server components), query priority, MSW at the boundary, Playwright discipline |
-| `skills/web-pipeline-profile` | The feature-pipeline stack profile: vocabulary, plan sections, skill map, tests, verification, finalizer checklist |
+| `skills/web-pipeline-profile` | The feature-pipeline stack profile: vocabulary, plan sections, skill map, tests, verification order, finalize checklist |
 | `skills/web-mvp-blueprint` | The `/mvp-init` blueprint: bootstrap, MVP-sized layout, baseline packages by role, the skeleton, the first vertical slice, the generated project `CLAUDE.md` |
 | `rules/react.md` | Injected before any `.tsx` / `.jsx` edit: render purity and hydration, derived state, when an effect is the wrong tool, hooks, keys, context re-renders, cancellation |
 | `rules/next-app-router.md` | Injected before editing a route file or `middleware.ts`: the `"use client"` boundary, `NEXT_PUBLIC_` and secrets, layouts vs templates, `error.tsx`, route handlers, waterfalls, middleware |
-| `agents/web-developer` | Writes routes, components, styling, forms, client and server-component data access, and their tests. No backend. |
-| `agents/test-runner` | Runs typecheck → lint → tests → build (→ browser flows); reports PASS/FAIL. Never edits code. |
+
+No agents ship on this layer: `v1rus-core:implementer` writes the code with these skills and
+`v1rus-core:verifier` runs typecheck → lint → tests → build in the order the profile gives.
 
 ### Path-rule globs and the fullstack case
 
@@ -68,7 +69,7 @@ glob here would inject React rules while someone edits a provider. TypeScript-la
 | tsconfig and ESM, `any`/`unknown`/discriminated unions/branded types, schema validation at I/O boundaries, `Error` + `cause` and Result-vs-throw, floating promises and `AbortSignal`, package `exports`, the ESLint flat config | `v1rus-typescript` |
 | NestJS, Prisma, the server runtime and everything behind the API | `v1rus-node` |
 | Monorepo tooling, sharing API types across the seam, cross-seam e2e, splitting env between apps | `v1rus-fullstack` |
-| Process, gates, complexity bands, logging, dependency approval, review agents | `v1rus-core` |
+| Process, gates, complexity bands, logging, dependency approval, all agents | `v1rus-core` |
 
 ## Design notes
 

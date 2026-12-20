@@ -1,6 +1,7 @@
 ---
 name: flutter-persistence
-description: "What is stored where in a v1rus Flutter project: Drift for structured relational data with typed DAOs, reactive watch queries and versioned migrations; flutter_secure_storage for anything secret (access and refresh tokens, PINs, keys); shared_preferences for non-sensitive user preferences and flags only; plus the non-negotiable that a token never goes into preferences, migrations are never edited after release, and storage is always behind a core interface so a Bloc never touches a DAO. Load when adding a table, a migration, a cached entity, a stored preference, or when deciding where a value belongs."
+description: |-
+  Flutter storage: Drift for structured data with watch queries and migrations, flutter_secure_storage for secrets, shared_preferences for non-sensitive flags, tokens never in preferences, storage behind core interfaces. Load when adding a table, migration, cache or stored value.
 ---
 
 # Persistence
