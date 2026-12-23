@@ -308,7 +308,7 @@ sessions, not here.
      "steps": [
        {"id": "M1.S1", "milestone": "M1", "title": "<imperative>", "after": [], "covers": ["AC-1"],
         "acceptance": "<observable result, checkable without judgement>",
-        "check": "<project command that proves it, from CLAUDE.md / the stack profile>",
+        "check": "<quick project command: the touched modules build, their tests pass>",
         "notes": "<files, plan section, tests to write>", "status": "todo",
         "model": "<only \"session\" for a risk-flag step>", "mcp": false}
      ]
@@ -328,9 +328,19 @@ sessions, not here.
    `covers`: every step and milestone names the `AC-N` ids of `requirements.md` it serves; the runner
    rejects unknown ids. Work that serves no AC is not planned.
 
-   `check`: every step has one, and it must fail while the step is not done. Only when nothing but a person
-   can check the result, write `"manual": "<why>"` instead; the step is then reported as not verified. The
-   runner rejects a step with neither.
+   **What is checked when.** The milestone's `check` is the proof: the whole scenario of the slice, every
+   test it needs, and it must fail while the slice is not done. It proves all steps of the milestone at once, so
+   put everything slow there: the full suite, device or end-to-end runs, screenshots.
+   A step's `check` only shows that nothing is broken: the touched modules build and their tests pass, in a
+   minute or two. It may be green before the step is done; never invent a test or a text search to make a step
+   look proved. The runner stops a step check after 3 minutes (`step_check_min`) and runs it in full at the end of
+   the milestone instead. When nothing can be checked before the milestone ends (only documents changed, or the
+   result shows only together with later steps), write `"later": "<why>"` instead of a `check`, or next to one that
+   covers only a part. When nothing but a person can check the result, `"manual": "<why>"`; the step
+   is then reported as not verified. The runner rejects a step with none of the three.
+   A milestone whose own result cannot be fully checked yet carries `"proved_in": "<later milestone>"` and
+   `"unproved": "<what is open and why>"`; that later milestone covers the same AC and its `check` must exercise
+   the open part. First try to cut the milestones so that each is provable on its own.
 
    `model`: step sessions execute a plan that already made the decisions, so the mission runs them on
    `"sonnet"`. The only per-step override is `"model": "session"` for a step with a risk flag (auth,
@@ -350,7 +360,7 @@ sessions, not here.
    runner runs a close session per milestone and the final one.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
-   `budget` keys only to override the defaults (3 sessions per step without progress, sessions per
+   `budget` keys only to override the defaults (a step check of at most 3 minutes (`step_check_min`), 3 sessions per step without progress, sessions per
    milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps (sub-steps
    of a split and work the developer added do not count), the milestone count doubles or a milestone
    needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the

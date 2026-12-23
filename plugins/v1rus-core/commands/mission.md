@@ -35,7 +35,7 @@ in the log and the notification, never the value); the mission goes on. A false 
 the branch once themselves, which releases it. A real one: it must be replaced where it was issued and
 removed from the unpushed history while the mission is stopped; tell the developer, do not do it unasked.
 
-What counts as done: the runner trusts no session. It re-runs a step's check, refuses `done` with files left
+What counts as done: the runner trusts no session. It re-runs a step's quick check (over 3 minutes: at the end of the milestone), lets the milestone check prove the steps, refuses `done` with files left
 uncommitted, needs a passing review receipt to close a milestone, runs every milestone check once more after
 the final session, and blocks what fails the same way three times. What a blocked step left uncommitted is put
 into a named stash (see `blocker.md`), so that the independent steps start clean.

@@ -5,12 +5,15 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "plugins" / "v1rus-core" / "scripts" / "v1rus-mission"
@@ -93,6 +96,12 @@ FAKE_CLAUDE = textwrap.dedent('''\
             f.write("fix\\n")
         subprocess.run(["git", "add", "work-fix.txt"], check=True)
         subprocess.run(["git", "commit", "-q", "-m", "fix"], check=True)
+        subprocess.run(mark + ["done"], check=True); ok()
+    if action == "close_receipt_only":
+        with open(os.path.join(mdir, "finalize-M1.md"), "w") as f:
+            f.write("Exit: PASS\\n")
+        subprocess.run(["git", "add", mdir], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "review"], check=True)
         subprocess.run(mark + ["done"], check=True); ok()
     if action.startswith("close_"):            # a review without a receipt, or with this Exit line
         commit(action[6:] if action != "close_none" else None)
@@ -1106,6 +1115,244 @@ class TestVerification(MissionCase):
         self.run_mission(["done"] * 3 + ["done_and_stop"])
         self.assertEqual(self.data()["steps"][0]["status"], "blocked")
         self.assertEqual(self.state().get("failures"), {})
+
+    def later_step(self, sid, why="needs the screen of S2", **kw):
+        s = dict(step(sid), later=why, **kw)
+        del s["check"]
+        return s
+
+    def test_a_step_that_nothing_can_check_yet_waits_for_the_milestone_check(self):
+        self.mission([self.later_step("S1"), step("S2", ["S1"])])
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Not proved yet: S1 — needs the screen of S2; the check of M1 proves it", self.task_file("progress.md"))
+        self.assertNotIn("Not verified", self.task_file("progress.md"))
+
+    def test_a_red_milestone_check_names_the_steps_nothing_proved_before(self):
+        self.mission([self.later_step("S1"), step("S2", ["S1"])], milestones=[milestone("M1", check="test -f work-M1.fix.txt")])
+        self.run_mission(["done", "done", "plan_blocked"])
+        self.assertIn("Not proved by any check until now, so look there too: S1.", self.task_file("failed.md"))
+
+    def test_a_long_step_check_is_stopped_and_runs_at_the_end_of_the_milestone(self):
+        slow = "echo x >> ../slow.log; sleep 2; echo y >> ../slow.log"
+        self.mission([step("S1", check=slow), step("S2", ["S1"])], budget={"step_check_min": 0.01})
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "S2", "final"])
+        self.assertIn("check S1 stopped after 0.01 min", self.log())
+        self.assertIn("check S1, moved to the end of M1", self.log())
+        # stopped once with its children, then run in full for the milestone and for the finished work
+        self.assertEqual((self.proj.parent / "slow.log").read_text().split(), ["x", "x", "y", "x", "y"])
+
+    def test_a_long_step_check_that_is_red_holds_the_milestone(self):
+        self.mission([step("S1", check="sleep 1; echo broken; exit 1")], budget={"step_check_min": 0.005})
+        self.run_mission(["done", "plan_blocked"])
+        self.assertEqual([c["step"] for c in self.calls()][:2], ["S1", "replan:M1"])
+        self.assertIn("broken", self.task_file("failed.md"))
+        self.assertNotEqual(self.data()["milestones"][0]["status"], "done")
+
+    def test_the_milestone_check_is_not_repeated_after_a_review_without_fixes(self):
+        two = [milestone("M1", check="echo x >> ../m1.log"), milestone("M2")]
+        runs = lambda: len((self.proj.parent / "m1.log").read_text().split())
+        self.mission([step("S1")], milestones=two, budget={"close_min_lines": 0})
+        self.run_mission(["done", "close_receipt_only", "interrupted_by_stop"])
+        self.assertIn("nothing changed since; not repeated", self.log())
+        self.assertIn("milestone M1 closed", self.log())
+        self.assertEqual(runs(), 1)
+
+    def test_the_milestone_check_is_repeated_after_a_review_that_fixed_something(self):
+        two = [milestone("M1", check="echo x >> ../m1.log"), milestone("M2")]
+        self.mission([step("S1")], milestones=two, budget={"close_min_lines": 0})
+        self.run_mission(["done", "done", "interrupted_by_stop"])
+        self.assertIn("milestone M1 closed", self.log())
+        self.assertEqual(len((self.proj.parent / "m1.log").read_text().split()), 2)
+
+    def test_product_state_sees_everything_but_the_missions_own_notes(self):
+        d = self.mission([step("S1")])
+        m = vm.Mission(str(self.proj), "demo")
+        state = lambda: vm.product_state(m, m.load(), "M1")
+        def commit(path, text):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            self.git("add", str(path))
+            self.git("commit", "-q", "-m", "x")
+        first = state()
+        self.assertTrue(first)
+        for name in ("progress.md", "finalize-M1.md", "history/M0.md"):
+            commit(d / name, "note\n")
+        self.assertEqual(state(), first)
+        seen = {first}
+        for path in (self.proj / "код.txt", d / "check.sh", d / "deep" / "er" / "data.md"):
+            commit(path, "1\n")
+            self.assertNotIn(state(), seen, path)
+            seen.add(state())
+        (self.proj / "README.md").write_text("changed\n")
+        self.assertNotIn(state(), seen)
+        seen.add(state())
+        (d / "env.sh").write_text("A=1\n")
+        self.assertNotIn(state(), seen)
+
+    def test_a_milestone_proved_by_a_later_one(self):
+        self.mission([step("S1"), step("S2", ms="M2")], milestones=[
+            milestone("M1", proved_in="M2", unproved="restoring the session needs the server part"), milestone("M2")])
+        r = self.run_mission(["done", "done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        notes = self.task_file("progress.md")
+        self.assertIn("Not proved yet: milestone M1 — restoring", notes)
+        self.assertLess(notes.index("Not proved yet: milestone M1"), notes.index("Proved now: milestone M1"))
+        self.assertIn("milestone M1 done; not fully proved until M2", self.log())
+
+    def test_what_a_milestone_may_leave_unproved(self):
+        base = {"version": 2, "slug": "s", "goal": "g", "branch": "b", "steps": []}
+        def errs(*ms):
+            return " ".join(vm.validate(dict(base, milestones=list(ms))))
+        open_ = dict(proved_in="M2", unproved="needs the server")
+        self.assertEqual(errs(milestone("M1", **open_), milestone("M2")), "")
+        self.assertIn("go together", errs(milestone("M1", proved_in="M2"), milestone("M2")))
+        self.assertIn("go together", errs(milestone("M1", unproved="later"), milestone("M2")))
+        self.assertIn("a later milestone", errs(milestone("M1", **open_)))
+        self.assertIn("a later milestone", errs(milestone("M2", **open_)))
+        self.assertIn("a later milestone", errs(milestone("M2"), milestone("M1", **open_)))
+        self.assertIn("same criteria", errs(milestone("M1", covers=["AC-1"], **open_), milestone("M2", covers=["AC-2"])))
+        both = dict(step("A"), later="x", manual="y")
+        self.assertIn("not both", " ".join(vm.validate(dict(base, milestones=[milestone("M1")], steps=[both]))))
+
+    def test_a_plan_may_defer_the_proof_of_its_own_milestone_but_not_change_its_check(self):
+        before = {"milestones": [milestone("M1", status="active"), milestone("M2")], "steps": [], "found": []}
+        def errs(**kw):
+            after = json.loads(json.dumps(before))
+            after["milestones"][0].update(kw)
+            return vm.compare_plans(before, after, "M1"), vm.compare_plans(before, after, "M2")
+        own, foreign = errs(proved_in="M2", unproved="needs the server")
+        self.assertEqual(own, [])
+        self.assertTrue(foreign)
+        self.assertTrue(errs(check="true # weaker")[0])
+
+    def test_a_check_that_leaves_a_process_behind_does_not_hang(self):
+        self.mission([step("S1", check="sleep 30 & exit 0")])
+        t = time.time()
+        r = self.run_mission(["done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertLess(time.time() - t, 20)
+
+    def test_a_stopped_check_takes_children_in_other_groups_with_it(self):
+        self.mission([step("S1")])
+        m = vm.Mission(str(self.proj), "demo")
+        late = self.proj.parent / "late"
+        for cmd in ("timeout 60 sh -c 'sleep 2; touch %s' && true", "setsid sh -c 'sleep 2; touch %s'; true"):
+            self.assertIsNone(vm.execute(m, cmd % late, 0.01)[0])
+        time.sleep(2.5)
+        self.assertFalse(late.exists())
+
+    def test_a_long_check_is_stopped_without_ps(self):
+        self.mission([step("S1")])
+        late = self.proj.parent / "late"
+        real = subprocess.run
+        def no_ps(cmd, *a, **kw):
+            if cmd[0] == "ps":
+                raise FileNotFoundError("ps")
+            return real(cmd, *a, **kw)
+        with mock.patch.object(vm.subprocess, "run", no_ps):
+            self.assertIsNone(vm.execute(vm.Mission(str(self.proj), "demo"), "sleep 1; touch %s" % late, 0.005)[0])
+        time.sleep(1.2)
+        self.assertFalse(late.exists())
+
+    def test_json_with_a_name_that_is_not_utf8_stays_readable(self):
+        path = self.proj / "x.json"
+        for data in ({"имя": "значение"}, {"caf\udce9.txt": 1}):
+            vm.write_json(str(path), data)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), data)
+        vm.write_json(str(path), {"имя": 1})
+        self.assertIn("имя", path.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(os.name == "nt", "no SIGHUP")
+    def test_a_closed_terminal_ends_the_check_too(self):
+        self.mission([step("S1")])
+        late = self.proj.parent / "late"
+        code = ("import importlib.machinery as a, importlib.util as b; l = a.SourceFileLoader('vm', %r); "
+                "vm = b.module_from_spec(b.spec_from_loader('vm', l)); l.exec_module(vm); print('up', flush=True); "
+                "vm.execute(vm.Mission(%r, 'demo'), 'sleep 2; touch %s', 1)" % (str(RUNNER), str(self.proj), late))
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        p.stdout.readline()
+        time.sleep(0.7)
+        p.send_signal(signal.SIGHUP)
+        self.assertEqual(p.wait(timeout=10), 129)
+        p.stdout.close()
+        time.sleep(2)
+        self.assertFalse(late.exists())
+
+    def test_product_state_sees_ignored_settings_and_task_scripts(self):
+        d = self.mission([step("S1")])
+        (self.proj / ".gitignore").write_text("local.properties\nbuild/\n")
+        (d / "check.sh").write_text("exit 0\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+        m = vm.Mission(str(self.proj), "demo")
+        m.ensure_runtime()
+        state = lambda: vm.product_state(m, m.load(), "M1")
+        seen = [state()]
+        (d / "runtime" / "x.log").write_text("log")
+        self.assertEqual(state(), seen[0])
+        for path, text in ((self.proj / "local.properties", "ok"), (self.proj / "local.properties", "bad"), (d / "check.sh", "exit 1")):
+            path.write_text(text)
+            self.assertNotIn(state(), seen)
+            seen.append(state())
+
+    def test_file_names_that_are_not_utf8(self):
+        self.mission([step("S1")])
+        for name, add in ((b"caf\xe9.txt", True), (b"m\xefne.txt", False)):
+            try:
+                with open(os.path.join(os.fsencode(str(self.proj)), name), "w") as f:
+                    f.write("x")
+            except OSError:
+                self.skipTest("the file system takes only UTF-8 names")
+            if add:
+                self.git("add", "-A")
+                self.git("commit", "-q", "-m", "x")
+        r = self.run_mission(["done", "done"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_check_broken_by_a_failed_review_holds_a_milestone_too_small_for_another(self):
+        self.mission([step("S1")], milestones=[milestone("M1", check="test ! -f work-close:M1.txt"), milestone("M2")],
+                     budget={"close_min_lines": 0})
+        m = vm.Mission(str(self.proj), "demo")
+        self.run_mission(["done", "done_and_stop"])
+        d = self.data()
+        d["budget"]["close_min_lines"] = 9999
+        m.save(d)
+        self.git("commit", "-qam", "x")
+        self.run_mission(["plan_blocked"])
+        self.assertEqual(self.calls()[-1]["step"], "replan:M1")
+        self.assertNotEqual(self.data()["milestones"][0]["status"], "done")
+
+    def test_a_red_check_of_a_split_step_holds_the_milestone(self):
+        self.mission([step("S1", check="false")])
+        r = self.run_mission(["split", "done", "done", "noop_plan", "plan_blocked"])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("check S1, moved to the end of M1", self.log())
+        self.assertNotIn("final", [c["step"] for c in self.calls()])
+
+    def test_a_stop_during_a_check_starts_no_session(self):
+        self.mission([step("S1")], milestones=[milestone("M1", check="touch .claude/tasks/demo/runtime/stop.request")])
+        self.run_mission(["done", "done"])
+        self.assertEqual([c["step"] for c in self.calls()], ["S1"])
+        self.assertEqual(self.state()["status"], "stopped")
+
+    def test_the_check_that_proves_an_earlier_milestone_may_only_grow(self):
+        before = {"milestones": [milestone("M1", status="done", proved_in="M3", unproved="u"), milestone("M2", status="active"),
+                                 milestone("M3", check="gate")], "steps": [], "found": []}
+        def errs(i, **kw):
+            after = json.loads(json.dumps(before))
+            after["milestones"][i].update(kw)
+            return vm.compare_plans(before, after, "M2")
+        self.assertTrue(errs(2, check="true"))
+        self.assertEqual(errs(2, check="gate && more 2>&1 && e2e"), [])
+        for weak in ("gate && true || true", "gate && x; true", "gate && x &", "gate && "):
+            self.assertTrue(errs(2, check=weak), weak)
+        before["milestones"][1].update(proved_in="M3", unproved="u")
+        after = json.loads(json.dumps(before))
+        del after["milestones"][1]["proved_in"], after["milestones"][1]["unproved"]
+        self.assertIn("was dropped", " ".join(vm.compare_plans(before, after, "M2")))
 
     def test_a_final_outcome_survives_a_runner_killed_during_the_checks(self):
         flag = self.proj.parent / "killed"

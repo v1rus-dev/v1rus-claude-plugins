@@ -18,8 +18,9 @@ progress.md, decisions.md, failed.md, blocker.md, followups.md, history/ (commit
 
 Milestones run in order; only the active one has detailed steps (a milestone without steps gets a
 `plan:<M>` session first). Each step runs as `claude -p "/v1rus-core:mission-step <slug>"` in a new
-session; the runner verifies it itself (a new commit, no product file left uncommitted, the step's check,
-and after `final` every milestone check once more). The same failure three times blocks the step. The branch
+session; the runner verifies it itself (a new commit, no product file left uncommitted, the step's quick check,
+and after `final` every milestone check once more). A step's check only shows that nothing is broken; the
+milestone's check is the proof. A step check that runs too long is stopped and runs at the end of the milestone. The same failure three times blocks the step. The branch
 is pushed after every finished milestone and when the mission ends or blocks, never after a single step; a
 value that looks like a secret in the task folder's unpushed commits holds the push. The runner's bookkeeping
 after a session that committed goes into that session's last commit (amend, never a pushed commit);
@@ -53,6 +54,7 @@ import socket
 import subprocess
 import sys
 import secrets
+import tempfile
 import time
 import uuid
 
@@ -73,6 +75,7 @@ DEFAULT_BUDGET = {
     "session_factor": 3,          # sessions per milestone <= factor * its steps + 3
     "session_timeout_min": 180,   # a single session is interrupted after this
     "check_timeout_min": 60,      # the runner's own run of a check command
+    "step_check_min": 3,          # a step's check running longer is stopped and moves to the end of the milestone
     "long_wait_notify_h": 24,     # notify once when waiting for a limit or the network this long
     "max_replans": 3,             # replan sessions of a milestone in a row (no step done between) before a pause
     "growth_factor": 2,           # a milestone's scope (and the milestone count) past this x planned -> pause;
@@ -170,9 +173,13 @@ class Mission:
 
 def write_json(path, data):
     tmp = path + ".tmp"
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:                    # a file name that is not UTF-8: escaped, any reader can parse it
+        text = json.dumps(data, indent=2)
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-        f.write("\n")
+        f.write(text + "\n")
     os.replace(tmp, path)
 
 
@@ -210,7 +217,7 @@ def redact(text):
 def append(path, text):
     """Append to a log or a note the runner commits; command output and agents' notes may carry secrets."""
     text = redact(text)
-    with open(path, "a", encoding="utf-8") as f:
+    with open(path, "a", encoding="utf-8", errors="backslashreplace") as f:
         f.write(text if text.endswith("\n") else text + "\n")
 
 
@@ -240,9 +247,9 @@ def ac_ids(m):
 
 
 def unchecked(data):
-    """Steps that name neither a check nor why only a person can check them (`manual`)."""
+    """Steps that name no check, nor why only a person can check them (`manual`) or nothing can yet (`later`)."""
     return [s.get("id") for s in data.get("steps") or [] if isinstance(s, dict)
-            and not any(isinstance(s.get(k), str) and s[k].strip() for k in ("check", "manual"))]
+            and not any(isinstance(s.get(k), str) and s[k].strip() for k in ("check", "manual", "later"))]
 
 
 def strict_checks(m, st):
@@ -292,6 +299,7 @@ def validate(data, ac=None, removed=(), strict=True):
         if "model" in x and (not isinstance(x["model"], str) or not x["model"].strip()):
             errs.append("%s: model must be a model name, an alias or \"session\"" % mid)
         covers(mid, x.get("covers"))
+        errs.extend(debt_errors(ms, x))
     steps = data.get("steps", [])
     if not isinstance(steps, list):
         return errs + ["steps must be a list"]
@@ -322,9 +330,11 @@ def validate(data, ac=None, removed=(), strict=True):
         for k in ("title", "acceptance"):
             if not isinstance(s.get(k), str) or not s.get(k):
                 errs.append("%s: missing %s" % (sid, k))
-        for k in ("check", "manual"):
+        for k in ("check", "manual", "later"):
             if k in s and not isinstance(s[k], str):
                 errs.append("%s: %s must be a string" % (sid, k))
+        if s.get("manual") and s.get("later"):
+            errs.append("%s: manual (only a person can check it) or later (the milestone check proves it), not both" % sid)
         if s.get("status", "todo") not in STEP_STATUSES:
             errs.append("%s: status must be one of %s" % (sid, ", ".join(STEP_STATUSES)))
         if s.get("milestone") not in mids:
@@ -365,11 +375,30 @@ def validate(data, ac=None, removed=(), strict=True):
         if sid in removed:
             errs.append("%s: reuses the id of a removed step" % sid)
     if strict:
-        errs += ["%s: needs a check (a project command), or manual: \"<why only a person can check it>\"" % i
+        errs += ["%s: needs a check (a quick project command), later: \"<why nothing can check it before the milestone "
+                 "ends>\" or manual: \"<why only a person can check it>\"" % i
                  for i in unchecked(data)]
     if not errs and has_cycle(steps):
         errs.append("step dependencies form a cycle")
     return errs
+
+
+def debt_errors(ms, x):
+    """A milestone whose result cannot be fully checked yet names what is open (`unproved`) and the later
+    milestone whose check proves it (`proved_in`)."""
+    mid = x.get("id")
+    if "proved_in" not in x and "unproved" not in x:
+        return []
+    if not all(isinstance(x.get(k), str) and x[k].strip() for k in ("proved_in", "unproved")):
+        return ["%s: proved_in (a later milestone) and unproved (what cannot be checked yet, and why) go together" % mid]
+    ids = [y.get("id") if isinstance(y, dict) else None for y in ms]
+    if x["proved_in"] not in ids[ids.index(mid) + 1:]:
+        return ["%s: proved_in must name a later milestone, not %s" % (mid, x["proved_in"])]
+    target = ms[ids.index(x["proved_in"])]
+    mine, its = x.get("covers"), target.get("covers")
+    if isinstance(mine, list) and isinstance(its, list) and not any(c in its for c in mine):
+        return ["%s: %s proves it, so it must cover one of the same criteria" % (mid, x["proved_in"])]
+    return []
 
 
 def has_cycle(steps):
@@ -567,7 +596,8 @@ def network_up():
 # --------------------------------------------------------------------------- git and notifications
 
 def git(project, *args, check=False):
-    r = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", project] + list(args), capture_output=True, text=True,
+                       encoding="utf-8", errors="surrogateescape")      # a file name may be any bytes
     if check and r.returncode:
         raise RuntimeError("git %s: %s" % (" ".join(args), r.stderr.strip()))
     return r
@@ -822,6 +852,32 @@ def kill_group(pid):
         pass
 
 
+def kill_tree(pid):
+    """Kill a command with everything it started, also what moved into a group or session of its own (`timeout`,
+    `setsid`). A daemon that detached itself from its parent is not found and lives on."""
+    kids, found = {}, []
+    if not WINDOWS:
+        try:
+            table = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True).stdout
+        except OSError:                           # no ps (a slim container): the group alone
+            table = ""
+        for line in table.splitlines():
+            a = line.split()
+            if len(a) == 2:
+                kids.setdefault(int(a[1]), []).append(int(a[0]))
+        todo = [pid]
+        while todo:
+            more = kids.get(todo.pop(), [])
+            found += more
+            todo += more
+    kill_group(pid)
+    for p in found:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+
+
 def process_table_windows():
     """{pid: (parent pid, exe name)} from a Toolhelp snapshot."""
     import ctypes
@@ -1059,22 +1115,126 @@ def read_failure(m, n):
         return None
 
 
-def run_check(m, step, b, log, cmd=None, label=None):
-    """The runner's own verification of a step marked done (or the preflight). -> (ok, tail_of_output)"""
-    cmd = cmd or step.get("check")
-    if not cmd:
-        return True, ""
-    log("check %s: %s" % (label or step["id"], cmd))
+def execute(m, cmd, minutes):
+    """Run a check command. -> (exit code, or None when it was stopped after `minutes`; tail of its output)"""
     env = dict(os.environ)
     env.update(load_env(m))
-    try:
-        r = subprocess.run(cmd, shell=True, cwd=m.project, capture_output=True, text=True, env=env,
-                           timeout=b["check_timeout_min"] * 60)
-    except subprocess.TimeoutExpired:
-        return False, "check timed out after %d min" % b["check_timeout_min"]
+    def hangup(signum, frame):
+        raise SystemExit(128 + signum)
+
+    # Files, not pipes: a daemon the command leaves behind may hold a pipe open for ever.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        old = None if WINDOWS else signal.getsignal(signal.SIGHUP)
+        if old == signal.SIG_DFL:                 # a closed terminal ends the runner: its check must not live on
+            signal.signal(signal.SIGHUP, hangup)
+        p = None
+        try:
+            p = subprocess.Popen(cmd, shell=True, cwd=m.project, env=env, stdout=out, stderr=err,
+                                 stdin=subprocess.DEVNULL, **detached_kwargs(console=True))
+            code = p.wait(timeout=minutes * 60)
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:
+            if p and p.returncode is None:        # with everything it started: it must not run beside the next session
+                kill_tree(p.pid)
+                p.wait()
+            if old == signal.SIG_DFL:
+                signal.signal(signal.SIGHUP, old)
+        text = ""
+        for f in (out, err):
+            f.seek(0)
+            text += f.read().decode("utf-8", "replace")
     # Redacted before it is cut: the tail of a private key alone would not be recognised.
-    tail = "\n".join(redact(r.stdout + r.stderr).strip().splitlines()[-40:])
-    return r.returncode == 0, tail
+    return code, "\n".join(redact(text).strip().splitlines()[-40:])
+
+
+def run_check(m, b, log, cmd, label):
+    """The runner's own run of a milestone check or the preflight. -> (ok, tail of the output)"""
+    log("check %s: %s" % (label, cmd))
+    code, tail = execute(m, cmd, b["check_timeout_min"])
+    if code is None:
+        return False, "check timed out after %d min" % b["check_timeout_min"]
+    return code == 0, tail
+
+
+def run_step_check(m, step, b, log):
+    """The quick check after a step: nothing is broken. -> (ok, tail). One that runs too long is not a failure:
+    it is marked `late_check` and runs at the end of the milestone. What is not proved is written down."""
+    sid, mid = step["id"], step["milestone"]
+    if step.get("check"):
+        minutes = min(b["step_check_min"], b["check_timeout_min"])
+        log("check %s: %s" % (sid, step["check"]))
+        code, tail = execute(m, step["check"], minutes)
+        if code is None:
+            step["late_check"] = True
+            log("check %s stopped after %g min; it runs at the end of %s" % (sid, minutes, mid))
+            append(m.p("progress.md"), "Not proved yet: %s — its check takes over %g min; it runs at the end of %s" % (
+                sid, minutes, mid))
+        elif code:
+            return False, tail
+        else:
+            step.pop("late_check", None)
+    if step.get("later"):
+        append(m.p("progress.md"), "Not proved yet: %s — %s; the check of %s proves it" % (sid, step["later"], mid))
+    elif step.get("manual"):
+        append(m.p("progress.md"), "Not verified: %s — only a person can check it: %s" % (sid, step["manual"]))
+    return True, ""
+
+
+def milestone_checks(data, mid):
+    """[(command, label)]: the milestone's check, then the step checks that did not pass after their step (too
+    long, or a split step's that was red)."""
+    out = {milestone_by_id(data, mid)["check"]: "milestone %s" % mid}
+    for s in milestone_steps(data, mid):
+        if s.get("late_check") and s.get("check"):
+            out.setdefault(s["check"], "%s, moved to the end of %s" % (s["id"], mid))
+    return list(out.items())
+
+
+def product_state(m, data, mid):
+    """Fingerprint of what a milestone check can depend on: the commit, every uncommitted file and the single
+    ignored files (local settings) without the mission's own notes, and the commands. Ignored folders (build outputs,
+    installed packages) are not looked into: the checks after `final` cover them. None when git cannot tell."""
+    prefix, up = (git(m.project, "rev-parse", "--show-prefix", "--show-cdup").stdout.split("\n") + ["", ""])[:2]
+    task = prefix + os.path.relpath(m.dir, m.project).replace(os.sep, "/") + "/"
+    note = re.compile(re.escape(task) + r"(?:mission\.json|(?:history/)?[^/]+\.md|runtime/.*)", re.S)
+    tree = git(m.project, "ls-tree", "-r", "-z", "--full-tree", "HEAD")
+    dirty = git(m.project, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+    top = os.path.join(m.project, up)
+    ignored = git(top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+    if tree.returncode or dirty.returncode or ignored.returncode:
+        return None
+    seen = [x for x in tree.stdout.split("\0") if x and not note.fullmatch(x.partition("\t")[2])]
+    for path in [x[3:] for x in dirty.stdout.split("\0")] + ignored.stdout.split("\0"):
+        if path and not path.endswith("/") and not note.fullmatch(path):
+            full = os.path.join(top, path)
+            seen.append([path, os.readlink(full) if os.path.islink(full) else file_hash(full)])
+    seen.append(milestone_checks(data, mid))
+    return hashlib.sha256(json.dumps(seen).encode("ascii")).hexdigest()
+
+
+def check_milestone(m, data, mst, mid, b, log):
+    """The proof of a milestone and of its steps. Not repeated when nothing it depends on changed since it was
+    green (a review that fixed nothing). -> (ok, tail)"""
+    now = product_state(m, data, mid)
+    if now and mst.get("green") == now:
+        log("check milestone %s: green before and nothing changed since; not repeated" % mid)
+        return True, ""
+    mst.pop("green", None)
+    for cmd, label in milestone_checks(data, mid):
+        ok, tail = run_check(m, b, log, cmd, label)
+        if not ok:
+            return False, tail
+    if now:
+        mst["green"] = now
+    return True, ""
+
+
+def suspects(data, mid):
+    """A line for failed.md: work that no check has proved before this one, where the cause may also be."""
+    late = [s["id"] for s in milestone_steps(data, mid) if s.get("later") or s.get("late_check")]
+    late += ["milestone %s (%s)" % (x["id"], x["unproved"]) for x in data["milestones"] if x.get("proved_in") == mid]
+    return "\nNot proved by any check until now, so look there too: %s.\n" % ", ".join(late) if late else ""
 
 
 # --------------------------------------------------------------------------- the loop
@@ -1303,12 +1463,15 @@ def next_session(m, data, st, b, clock, log):
         return finish(m, st, "blocked", log, "steps of %s wait on dependencies that cannot finish" % mid)
     if any(f.get("status", "open") == "open" for f in data.get("found", [])):
         return queue_replan(m, st, b, mid, log, "found work to plan before %s ends" % mid)
-    if not mst["checked"]:
-        ok, tail = run_check(m, None, b, log, cmd=cur["check"], label="milestone %s" % mid)
+    several = len(data["milestones"]) > 1 and not mst["closed"]
+    lines = diff_lines(m, cur.get("start")) if several else 0
+    review = several and (lines >= b["close_min_lines"] or cur.get("model") == "session")
+    if not mst["checked"] or (several and not review):    # a review that failed may have left it red
+        ok, tail = check_milestone(m, data, mst, mid, b, log)
         if not ok:
             mst["check_fails"] += 1
             append(m.p("failed.md"), "## %s — milestone %s check (runner)\n\nThe milestone check is red after its "
-                   "last step; plan the fix.\n\n```\n%s\n```\n" % (stamp(clock), mid, tail))
+                   "last step; plan the fix.\n%s\n```\n%s\n```\n" % (stamp(clock), mid, suspects(data, mid), tail))
             log("milestone %s check red" % mid)
             if same_failure(st, "check:" + mid, tail) >= SAME_FAILURE or mst["check_fails"] >= b["attempts_per_step"]:
                 cur["status"] = "blocked"
@@ -1323,10 +1486,9 @@ def next_session(m, data, st, b, clock, log):
         mst["check_fails"] = 0
         st["failures"].pop("check:" + mid, None)
         m.save_state(st)
-    if len(data["milestones"]) > 1 and not mst["closed"]:
-        lines = diff_lines(m, cur.get("start"))
-        if lines >= b["close_min_lines"] or cur.get("model") == "session":
-            return "close:" + mid
+    if review:
+        return "close:" + mid
+    if several:
         mst["closed"] = True
         cur["review"] = "final"
         m.save(data)
@@ -1334,9 +1496,15 @@ def next_session(m, data, st, b, clock, log):
         log("milestone %s review deferred to final (%d changed lines)" % (mid, lines))
     cur["status"] = "done"
     cur["end"] = head(m.project)
+    if cur.get("proved_in"):
+        append(m.p("progress.md"), "Not proved yet: milestone %s — %s; the check of %s proves it" % (
+            mid, cur["unproved"], cur["proved_in"]))
+    for x in data["milestones"]:
+        if x.get("proved_in") == mid:
+            append(m.p("progress.md"), "Proved now: milestone %s — %s (by the check of %s)" % (x["id"], x["unproved"], mid))
     m.save(data)
     commit_bookkeeping(m, "[%s] mission: %s done" % (m.slug, mid))
-    log("milestone %s done" % mid)
+    log("milestone %s done%s" % (mid, "; not fully proved until %s" % cur["proved_in"] if cur.get("proved_in") else ""))
     push(m, st, b, log)
     more = any(x.get("status", "todo") == "todo" for x in data["milestones"])
     if more and data.get("pause_between_milestones"):
@@ -1451,7 +1619,7 @@ def run(m, clock):
         log("mission.json invalid: " + "; ".join(errs))
         return 2
     if not strict and unchecked(data):
-        log("warning: %s: neither check nor manual; the runner cannot verify them" % ", ".join(unchecked(data)))
+        log("warning: %s: neither check, later nor manual; the runner cannot verify them" % ", ".join(unchecked(data)))
     b = budget(data)
     st.update({"pid": os.getpid(), "status": "running", "strict_checks": strict, "branch": data["branch"]})
     if os.environ.get("V1RUS_MISSION_UNIT"):
@@ -1497,7 +1665,7 @@ def run(m, clock):
             log("cannot switch to branch %s: %s" % (data["branch"], r.stderr.strip()))
             return 2
     if data.get("preflight") and data.get("final", {}).get("status") != "done":
-        ok, tail = run_check(m, None, b, log, cmd=data["preflight"], label="preflight")
+        ok, tail = run_check(m, b, log, data["preflight"], "preflight")
         if not ok:
             append(m.p("blocker.md"), "## %s — preflight\n\nThe preflight build is red before any step ran; the "
                    "environment needs fixing (see env.sh and the interview notes).\n\n```\n%s\n```\n" % (stamp(clock), tail))
@@ -1552,6 +1720,8 @@ def run(m, clock):
         session_step = next_session(m, data, st, b, clock, log)
         if isinstance(session_step, int):
             return session_step
+        if os.path.exists(m.r("stop.request")):   # asked for while a check ran
+            return finish(m, st, "stopped", log, None)
         try:
             data = m.load()
         except (OSError, ValueError) as e:
@@ -1732,11 +1902,9 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
         elif dirty:
             verdict, note, refused = "retry", dirty, True
         else:
-            ok, tail = run_check(m, step, b, log)
+            ok, tail = run_step_check(m, step, b, log)
             if not ok:
                 verdict, note, refused = "retry", "runner check failed:\n```\n%s\n```" % tail, True
-            elif step.get("manual"):
-                append(m.p("progress.md"), "Not verified: %s — only a person can check it: %s" % (sid, step["manual"]))
     step["attempts"] = step.get("attempts", 0) + 1
     queue = None
     if verdict == "replan":
@@ -1759,14 +1927,12 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
                 queue = "found work the rest of %s depends on" % mid
         parent = step.get("parent")
         if parent and is_done(data, parent):
-            ok, tail = run_check(m, step_by_id(data, parent), b, log)
+            ok, tail = run_step_check(m, step_by_id(data, parent), b, log)
             if not ok:
+                step_by_id(data, parent)["late_check"] = True    # its fix must turn it green: checked with the milestone
                 append(m.p("failed.md"), "## %s — %s (runner)\n\nAll sub-steps are done but the check of %s is red; "
                        "plan the fix.\n\n```\n%s\n```\n" % (stamp(clock), parent, parent, tail))
                 queue = "check of %s red after its sub-steps" % parent
-            elif step_by_id(data, parent).get("manual"):
-                append(m.p("progress.md"), "Not verified: %s — only a person can check it: %s" % (
-                    parent, step_by_id(data, parent)["manual"]))
     elif verdict == "blocked":
         step["status"] = "blocked"
         if (outcome or {}).get("halt"):
@@ -1845,13 +2011,22 @@ def compare_plans(before, after, mid):
             if started:
                 errs.append("milestone %s was removed" % i)
         elif started:
-            if {k: v for k, v in a.items() if k != "notes"} != {k: v for k, v in x.items() if k != "notes"}:
-                errs.append("milestone %s has started: only its notes may change" % i)
+            free = ("notes", "proved_in", "unproved") if i == mid else ("notes",)
+            if {k: v for k, v in a.items() if k not in free} != {k: v for k, v in x.items() if k not in free}:
+                errs.append("milestone %s has started: only its %s may change" % (i, ", ".join(free)))
         elif a.get("status", "todo") != "todo" or "start" in a or "end" in a:
             errs.append("milestone %s: status, start and end belong to the runner" % i)
     for i, a in am.items():
         if i not in bm and (a.get("status", "todo") != "todo" or "start" in a or "end" in a):
             errs.append("new milestone %s must be todo, without start or end" % i)
+    for i, x in bm.items():
+        if x.get("proved_in") and i in am and not am[i].get("proved_in"):
+            errs.append("milestone %s: what it left unproved was dropped; name the milestone that proves it" % i)
+    for i in {x.get("proved_in") for x in list(bm.values()) + list(am.values())} & set(bm) & set(am):
+        was, now = bm[i].get("check"), am[i].get("check")
+        more = str(now)[len(str(was)) + 4:] if str(now).startswith("%s && " % was) else None
+        if now != was and (not more or re.search(r"[|;&\n]", re.sub(r"&&|\d?>&\d", "", more))):
+            errs.append("milestone %s proves an earlier one: its check may only be extended (`<check> && <more>`, without | ; &)" % i)
     bs = {s["id"]: s for s in before["steps"]}
     as_ = {s["id"]: s for s in after["steps"]}
     for i, s in bs.items():
@@ -1998,7 +2173,8 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
         append(m.p("failed.md"), "## %s — close of %s (runner)\n\n%s\n" % (stamp(clock), mid, refusal))
         log("close session for %s did not complete: %s" % (mid, refusal))
     elif verdict == "done" and progressed:
-        ok, tail = run_check(m, None, b, log, cmd=milestone_by_id(m.load(), mid)["check"], label="milestone %s" % mid)
+        data = m.load()
+        ok, tail = check_milestone(m, data, mst, mid, b, log)
         if ok:
             mst["closed"] = True
             st["no_progress"].pop(key, None)
@@ -2008,7 +2184,7 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
             log("milestone %s closed" % mid)
             return None
         append(m.p("failed.md"), "## %s — close of %s (runner)\n\nThe milestone check is red after the review fixes."
-               "\n\n```\n%s\n```\n" % (stamp(clock), mid, tail))
+               "\n%s\n```\n%s\n```\n" % (stamp(clock), mid, suspects(data, mid), tail))
         repeated = same_failure(st, key, tail)
     else:
         log("close session for %s did not complete (%s)" % (mid, verdict or "no outcome"))
@@ -2027,12 +2203,14 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
 
 
 def final_checks(m, data, b, log):
-    """Every distinct milestone check once more, on the finished work. -> (ok, what is red with its output)"""
+    """Every distinct milestone check once more, on the finished work: a later milestone may have broken an
+    earlier one. -> (ok, what is red with its output)"""
     owners = {}
     for x in data["milestones"]:
-        owners.setdefault(x["check"], []).append(x["id"])
+        for cmd, _ in milestone_checks(data, x["id"]):
+            owners.setdefault(cmd, []).append(x["id"])
     for cmd, mids in owners.items():
-        ok, tail = run_check(m, None, b, log, cmd=cmd, label="final, milestone %s" % ", ".join(mids))
+        ok, tail = run_check(m, b, log, cmd, "final, milestone %s" % ", ".join(mids))
         if not ok:
             return False, "the check of %s is red:\n\n```\n%s\n```" % (", ".join(mids), tail)
     return True, ""
@@ -2326,6 +2504,10 @@ def show_status(m):
     for x in data.get("milestones", []):
         steps = milestone_steps(data, x["id"])
         print("  %s [%s] %s%s" % (x["id"], x.get("status", "todo"), x["title"], "" if steps else " (not planned yet)"))
+        if x.get("proved_in"):
+            shown = next((y.get("status") for y in data["milestones"] if y.get("id") == x["proved_in"]), None)
+            print("    %s: %s" % ("proved by %s" % x["proved_in"] if shown == "done" else
+                                  "not proved until %s" % x["proved_in"], x.get("unproved")))
         for s in steps:
             print("    %s[%s] %s %s" % ("  " if s.get("parent") else "", mark(s), s["id"], s["title"]))
     if "milestones" not in data:
@@ -2515,7 +2697,7 @@ def cmd_validate(args):
         strict = strict_checks(m, st)
         errs = validate(data, ac_ids(m), st.get("removed", []), strict)
         for sid in [] if strict or errs else unchecked(data):
-            print("mission.json: warning: %s has neither check nor manual; the runner cannot verify it" % sid)
+            print("mission.json: warning: %s has neither check, later nor manual; the runner cannot verify it" % sid)
     except (OSError, ValueError) as e:
         errs = [str(e)]
     for e in errs:
@@ -2576,6 +2758,9 @@ def cmd_run(args):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(prog="v1rus-mission", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("run", "resume"):

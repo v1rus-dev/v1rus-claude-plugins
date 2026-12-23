@@ -59,8 +59,9 @@ Confirm you are on the mission branch.
    `${CLAUDE_PLUGIN_ROOT}/skills/feature-pipeline/references/agent-resolution.md` → *Model per task*: `sonnet` unless a risk flag); tests the
    step calls for through `v1rus-core:test-writer`. Do not start the next step, do not refactor beyond it.
    Small missing work this step needs to be correct you do here (*Found work*, below).
-4. **Verify.** Run the step's `check` (through `v1rus-core:verifier` when it is a long build or test
-   run) and at least the build of the touched modules (`check` skill). Red → fix and re-run. Tests that
+4. **Verify, quickly.** Run the step's `check`; without one, build the touched modules (`check` skill) if the
+   step changed code. Red → fix and re-run. Not the full gate: the milestone's check proves the steps together. A step with `later` cannot be
+   proved yet: never write a test only to have one; say in `progress.md` what the milestone check has to show. Tests that
    contradict the requirements are a blocker, never something to bend.
 5. **Record.** Append to `progress.md` under the milestone's heading: step id, what changed, the
    verification you ran and its result. Append any choice you made with a defensible default to
@@ -79,8 +80,9 @@ Confirm you are on the mission branch.
      input or decision needed>"`; add `--halt` only when the blocker stops every other step too
      (*Blocked means*, below)
 
-The runner re-runs the step's `check` itself after `done`. A step with `manual` instead of a `check` is
-recorded as `Not verified:`; do everything about it that can be checked and say in `progress.md` what is
+The runner re-runs the step's `check` itself after `done`; one that takes over 3 minutes is stopped and runs at
+the end of the milestone. Such a step, or one with `later`, is recorded as `Not proved yet:` until the milestone check
+passes. A step with `manual` is recorded as `Not verified:`; do everything about it that can be checked and say in `progress.md` what is
 left for a person. Three sessions on one step without a new commit, or three in a row that leave files
 uncommitted, block the step.
 
@@ -176,7 +178,8 @@ preflight changes, or if a step outside `<M>` changes.
 
 1. **Why you are here.** `plan:<M>` — the milestone has no steps yet. `replan:<M>` — the last entries
    of `failed.md` (a step asked for a replan, or a check is red) and every `found` entry with
-   `status: open`.
+   `status: open`. For a red milestone check look for the cause in all its steps, first in those the entry
+   names as not proved until now, not only in the last one.
 2. **Read the code as it is now** for the milestone's area, not only the plan: earlier milestones may
    have changed what the plan assumed.
 3. **`plan:<M>` only — archive the finished milestone.** Write `history/<previous M>.md`, at most 20
@@ -191,13 +194,20 @@ preflight changes, or if a step outside `<M>` changes.
      `blocked` with the reason (a person decides).
 5. **Write the steps of `<M>`.** Each one verifiable unit that leaves the build green, small enough for
    one focused session, with `id` (`<M>.S<n>`; never reuse a removed id), `milestone`, `title`,
-   `after`, `covers`, `acceptance` (observable, checkable without judgement), `check` (a project
-   command that fails when the step is not done; `"manual": "<reason>"` instead only when nothing but a
-   person can check it), `notes` (files, plan section, tests to write), `status: todo`; `model: "session"` only
+   `after`, `covers`, `acceptance` (observable, checkable without judgement), `check` (a quick
+   project command, a minute or two: the touched modules build and their tests pass; the milestone's `check` is the proof, slow runs belong there),
+   or `"later": "<why>"` when nothing can be checked before the milestone ends, or `"manual": "<reason>"` when nothing but a
+   person can check it, `notes` (files, plan section, tests to write), `status: todo`; `model: "session"` only
    for a risk-flag step. In a replan, rewrite only `todo` steps of `<M>`; never touch `done` or `split`
    ones or steps of other milestones; a `blocked` step waits for a person: never re-plan its work under
    another id, never drop it from a step's `after`. You may add a later milestone (`status: todo`, no steps) when the
    work clearly forms a slice of its own, and edit the text and `notes` of `todo` milestones.
+   A milestone names `<M>` in `proved_in`: its `unproved` part is work of `<M>` too; plan the steps so that the check
+   of `<M>` exercises it, with a test step if that is missing. The result of `<M>` itself cannot be fully checked at
+   its end: set `proved_in` (a later milestone with a common AC) and `unproved` (what and why) on `<M>`, and add it to
+   that milestone's `notes`. The `check` of `<M>` never changes; that of a later milestone some `proved_in` names may
+   only be extended (`<check> && <more>`). The `check` of a finished step with `late_check` is wrong or obsolete: you cannot
+   change it, mark `blocked` and say what it should be.
 6. **Update `architecture-plan.md`**: the section of `<M>` (and the outline, if milestones changed).
 7. **Record** each change in `decisions.md`: `PLAN: <plan|replan> <M> — <what changed> — <why>`.
 8. Every criterion covered before must still be covered by some step or milestone: the runner rejects a
@@ -218,19 +228,21 @@ All steps of `<M>` are done and its check is green. Review the milestone diff wi
 1. The `finalize` skill with `--profile milestone --base <start>` (`start` of `<M>` in `mission.json`),
    `architecture-plan.md` as context and the ACs listed in the milestone's `covers` as acceptance
    input, plus the `ASSUMPTION: done in <step>` lines of `decisions.md` (work a step did beyond its
-   plan: check it is right and in scope); receipt `finalize-<M>.md`. Its fixes are new commits.
+   plan: check it is right and in scope). Judge also the proof: does the milestone's `check` really exercise the
+   steps marked `later` or `late_check`, what earlier milestones left to it (`proved_in: <M>`), and is its own `unproved` part
+   honest? A gap is a finding: add the missing test. Receipt `finalize-<M>.md`. Its fixes are new commits.
 2. Commit the receipt: `[<slug>] <M>: review`. It is written anew in every close session; the runner
    accepts `done` only when its last `Exit:` line says `PASS`.
 3. `"$V1RUS_MISSION_BIN" mark <slug> close:<M> done`. On ESCALATE: `retry --note "<the unresolved BLOCKs>"`
    (the next attempt runs on the session's model), or `blocked` when the BLOCK needs a person.
 
-The runner re-runs the milestone check after you; red means another close session. A milestone whose
+The runner re-runs the milestone check after you, unless nothing it can depend on changed (only the task's notes); red means another close session. A milestone whose
 diff is under 300 changed lines gets no close session: the runner marks it `"review": "final"` and the
 final session reviews it.
 
 ## Final session (`final`)
 
-All milestones are done; the runner has already run every step's and milestone's check, the last one
+All milestones are done; the runner has already run every milestone's check, the last one
 usually the full gate: do not open with another full build. Verify the whole mission as an
 independent reviewer would, each tool once:
 
@@ -248,7 +260,7 @@ independent reviewer would, each tool once:
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
 3. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
    `feature-pipeline` skill. Then write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
-   `decisions.md`), then every screen accepted without the developer (`ASSUMPTION: design of` lines) with its PNG, every `Not verified:` line from `progress.md` and `history/`, what was built
+   `decisions.md`), then every screen accepted without the developer (`ASSUMPTION: design of` lines) with its PNG, every `Not verified:` line from `progress.md` and `history/` (`Not proved yet:` lines are settled: the milestone checks they waited for are green), what was built
    per milestone, files and modules, verification run, how the plan changed (the `PLAN:` entries and
    the found work, with what became of each), deviations from the plan, `followups.md`, anything left
    for the developer. Commit it, with the storage settings if you changed them: `[<slug>] docs: mission report`.
