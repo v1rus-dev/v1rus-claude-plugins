@@ -64,8 +64,9 @@ cannot write (CI) does that. The documentation must say so.
 - [ ] **AC-2** — `validate` rejects a step with neither `check` nor `manual: "<reason>"`. A mission that already
   has `runtime/runner.json` gets a warning instead.
 - [ ] **AC-3** — A step, close or final `done` becomes `retry` while the tree has uncommitted product files that
-  are new or changed since the mission started. Files that were dirty at the start with the same content are
-  ignored. Three such refusals in a row block the step.
+  are new or changed since the mission started. Files that were dirty at the start with the same content, and
+  files the developer changed while the mission stood still, are ignored. Three such refusals in a row block the
+  step. What a blocked step leaves uncommitted goes to a named stash, so that independent steps start clean.
 - [ ] **AC-4** — A close session marked `done` is refused when its `finalize-<M>.md` is missing or does not say
   `Exit: PASS`.
 - [ ] **AC-5** — A planning session is rejected when a criterion covered by a step or milestone before it is
@@ -503,6 +504,9 @@ It needs no scheduler and no IDE.
   checkout and its worktrees. Links are not followed. A path tracked by git is never deleted.
 - "Finished" means `finish` or a mission with status `done`. A task that is open, blocked, paused or waiting for the developer
   is kept, whatever its size; above the limit the developer is told which task takes the space.
+- Everything is checked again right before it is deleted. When something cannot be determined (no git index, unreadable
+  settings), nothing is deleted. Repositories, worktrees and mounts inside a folder are never touched.
+- Phase 1 cleans `runtime/` and the recorded list; clean copies, reports and pictures are added by the phases that create them.
 - What was deleted goes to `.claude/reports/clean.log`. More than 100 MB freed is mentioned in one line at the session start.
 - `v1rus-clean --dry-run` prints the list. The numbers can be changed in `acceptance.config.json` under `"storage"`.
 - Step sessions are told to refer to build outputs by path and hash instead of copying them.
@@ -529,7 +533,8 @@ It needs no scheduler and no IDE.
 - The end notification carries the verdict: "finished, 3 items wait for you", never plain "done" for PARTIAL.
 
 **Failure signature (AC-6).** Session kind and id plus the last 40 output lines with paths, numbers, hex ids and timestamps
-normalised, hashed. Second occurrence: the next session runs on the session's model. Third: blocked.
+normalised, hashed. Counts of failed tests and errors stay in: fewer than last time is progress. Only the runner's own
+evidence counts (a red check, no outcome), never a session's free-form note. Second occurrence: the next session runs on the session's model. Third: blocked.
 
 ### Reports
 
