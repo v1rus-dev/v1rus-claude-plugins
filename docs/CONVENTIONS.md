@@ -15,6 +15,7 @@ plugins/v1rus-<name>/
   .lsp.json                    optional LSP servers (v1rus-rust: rust-analyzer)
   commands/<command>.md        v1rus-core only: /feature, /bugfix, /review, /mvp-init, /mission, mission-step
   scripts/v1rus-mission        v1rus-core only: the mission runner (stdlib Python)
+  scripts/v1rus-clean          v1rus-core only: removes old files of finished missions (stdlib Python; also a SessionStart hook)
   scripts/v1rus-opendesign     v1rus-core only: starts a local OpenDesign and orders screens (stdlib Python)
 ```
 

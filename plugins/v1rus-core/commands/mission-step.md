@@ -19,8 +19,16 @@ session at a time. Mission: **$ARGUMENTS**. The environment names your session:
 **No one is watching.** This session is non-interactive: never call `AskUserQuestion`, never wait for
 input. Everything the developer wanted to say was said in the opening interview and lives in
 `requirements.md`. When you would need them, the session is **blocked** (below). Language of
-artifacts and commits: English. Never push, never open a PR (the runner pushes at the end), never
-`--no-verify`.
+artifacts and commits: English. Never push, never open a PR (the runner pushes after each finished
+milestone and when the mission ends or blocks), never `--no-verify`.
+
+**Your `done` is a claim; the runner checks it.** It becomes a retry when the check is red, there is no new
+commit, or a file outside the task folders is left uncommitted (files the developer had unfinished before the
+mission or changed while it stood still do not count, unless you changed them). The same failure three times blocks the step even if every
+session made a commit: after the second one change the approach, not the wording.
+
+**Keep the task folder small.** Refer to a build output (a package, an archive, a binary) by its path and
+hash; never copy it into `runtime/`. No secrets in notes: one in the task folder holds every push.
 
 **The fixed and the mutable.** `requirements.md` and the mission `goal` never change; no session
 edits them. The plan (`mission.json`, `architecture-plan.md`) changes only in a planning session.
@@ -60,8 +68,8 @@ Confirm you are on the mission branch.
    contract or schema choice as `DECISION: <choice> — <alternatives> — <how to reverse it>`. A hook
    refuses Write/Edit on `mission.json`, `requirements.md` and `architecture-plan.md` here; do not
    route around it through the shell.
-6. **Commit** code, tests and the notes: `git add -u`, plus each new file of the step by path (never
-   `git add -A`: it sweeps up stray files), then `git commit -m "[<slug>] <step id>: <title>"`.
+6. **Commit** code, tests and the notes: `git add` each file of the step by path (never `git add -A` or
+   `-u`: they sweep up stray files and the developer's own unfinished edits, and the runner pushes them), then `git commit -m "[<slug>] <step id>: <title>"`.
 7. **Mark** the outcome and end the session with one line:
    - green and committed → `"$V1RUS_MISSION_BIN" mark <slug> <step> done`, adding found work (below) if any
    - not green after real attempts → `"$V1RUS_MISSION_BIN" mark <slug> <step> retry --note "<what you tried, the
@@ -71,8 +79,10 @@ Confirm you are on the mission branch.
      input or decision needed>"`; add `--halt` only when the blocker stops every other step too
      (*Blocked means*, below)
 
-The runner re-runs the step's `check` itself after `done`; a claimed done that is not green becomes a
-retry. Three sessions on one step without a new commit block the step.
+The runner re-runs the step's `check` itself after `done`. A step with `manual` instead of a `check` is
+recorded as `Not verified:`; do everything about it that can be checked and say in `progress.md` what is
+left for a person. Three sessions on one step without a new commit, or three in a row that leave files
+uncommitted, block the step.
 
 ### Missing design
 
@@ -182,14 +192,16 @@ preflight changes, or if a step outside `<M>` changes.
 5. **Write the steps of `<M>`.** Each one verifiable unit that leaves the build green, small enough for
    one focused session, with `id` (`<M>.S<n>`; never reuse a removed id), `milestone`, `title`,
    `after`, `covers`, `acceptance` (observable, checkable without judgement), `check` (a project
-   command), `notes` (files, plan section, tests to write), `status: todo`; `model: "session"` only
+   command that fails when the step is not done; `"manual": "<reason>"` instead only when nothing but a
+   person can check it), `notes` (files, plan section, tests to write), `status: todo`; `model: "session"` only
    for a risk-flag step. In a replan, rewrite only `todo` steps of `<M>`; never touch `done` or `split`
    ones or steps of other milestones; a `blocked` step waits for a person: never re-plan its work under
    another id, never drop it from a step's `after`. You may add a later milestone (`status: todo`, no steps) when the
    work clearly forms a slice of its own, and edit the text and `notes` of `todo` milestones.
 6. **Update `architecture-plan.md`**: the section of `<M>` (and the outline, if milestones changed).
 7. **Record** each change in `decisions.md`: `PLAN: <plan|replan> <M> — <what changed> — <why>`.
-8. `"$V1RUS_MISSION_BIN" validate <slug>` until OK, commit `[<slug>] mission: <plan|replan> <M>`, then
+8. Every criterion covered before must still be covered by some step or milestone: the runner rejects a
+   plan that drops one. `"$V1RUS_MISSION_BIN" validate <slug>` until OK, commit `[<slug>] mission: <plan|replan> <M>`, then
    `"$V1RUS_MISSION_BIN" mark <slug> "$V1RUS_MISSION_STEP" done`.
 
 The runner pauses the mission for a person when a milestone grows past twice its planned steps, the
@@ -207,7 +219,8 @@ All steps of `<M>` are done and its check is green. Review the milestone diff wi
    `architecture-plan.md` as context and the ACs listed in the milestone's `covers` as acceptance
    input, plus the `ASSUMPTION: done in <step>` lines of `decisions.md` (work a step did beyond its
    plan: check it is right and in scope); receipt `finalize-<M>.md`. Its fixes are new commits.
-2. Commit the receipt: `[<slug>] <M>: review`.
+2. Commit the receipt: `[<slug>] <M>: review`. It is written anew in every close session; the runner
+   accepts `done` only when its last `Exit:` line says `PASS`.
 3. `"$V1RUS_MISSION_BIN" mark <slug> close:<M> done`. On ESCALATE: `retry --note "<the unresolved BLOCKs>"`
    (the next attempt runs on the session's model), or `blocked` when the BLOCK needs a person.
 
@@ -233,9 +246,13 @@ independent reviewer would, each tool once:
    --note "<the unresolved BLOCKs>"` and stop.
 2. One full gate through `v1rus-core:verifier` (band from `STATE.md`) after finalize's last fix: the
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
-3. Write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
+3. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
+   `feature-pipeline` skill. Then write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
    `decisions.md`), then every screen accepted without the developer (`ASSUMPTION: design of` lines) with its PNG, every `Not verified:` line from `progress.md` and `history/`, what was built
    per milestone, files and modules, verification run, how the plan changed (the `PLAN:` entries and
    the found work, with what became of each), deviations from the plan, `followups.md`, anything left
-   for the developer. Commit `[<slug>] docs: mission report`.
+   for the developer. Commit it, with the storage settings if you changed them: `[<slug>] docs: mission report`.
 4. `"$V1RUS_MISSION_BIN" mark <slug> final done`, or `blocked` with a note when a criterion cannot be met.
+
+The runner then runs every distinct milestone check itself. A red one means another final session: its
+output is in `failed.md`; fix the cause, repeat only what the fix touches, update `REPORT.md`, commit.
