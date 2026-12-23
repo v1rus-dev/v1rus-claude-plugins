@@ -24,7 +24,7 @@ Re-detect every run:
    `settings.local.json` and `--plugin-dir` change the real set. Record them as `Enabled plugins:`.
 2. Find the project's **sources** by class from the available tools (`ToolSearch`) and CLIs: tracker
    (Atlassian `mcp__atlassian__*`, Linear, GitHub / GitLab issues), wiki (Confluence, Notion, repo
-   `docs/`), design (`mcp__*figma*`), code host (`gh`, `glab`), monitoring (Sentry, Crashlytics),
+   `docs/`), design (the `design/` package in the repo, `mcp__*figma*`), code host (`gh`, `glab`), monitoring (Sentry, Crashlytics),
    device (`mcp__mobile-mcp__*`). Record them as the `Sources:` line of `STATE.md`; recon (Phase 2) uses
    every one found.
 3. Build role → agent bindings per
@@ -56,8 +56,10 @@ area, the obvious next step) plus free input.
 
 **Setup:**
 1. Short kebab-case `<slug>`: from the description (`add-profile-avatar`) or the key (`abc-123`).
-2. `.claude/tasks/<slug>/STATE.md` exists → **resume**: report the current phase and tier and hand off
-   to the `feature-pipeline` skill. Stop here.
+2. `.claude/tasks/<slug>/STATE.md` exists → **resume**: report the current phase and tier. `requirements`
+   ticked → hand off to the `feature-pipeline` skill and stop here; not ticked → switch to
+   the branch in `STATE.md`, merge an unmerged `design/*` branch that `/design` made for this feature,
+   and continue at Phase 2, recon included.
 3. **Triage.** Ground yourself first (`ast-index`, the touched modules; `v1rus-core:explorer` for broad
    searches), then pick the tier from scope, risk and clarity:
    - **T0** — the change fits one sentence, is reversible and unambiguous (a copy fix, a constant, a
@@ -88,13 +90,19 @@ up front: follow *The opening interview* in the `feature-pipeline` skill (ground
 four questions, close with the assumption list). Run it after the gap-check below, so the reviewer's
 open questions are in it.
 
+**New UI without a design.** The task adds a screen or a visibly new element, and recon found neither
+Figma frames, approved screens nor a design spec from `/design` for it → one interview question: compose it from existing components
+(recommended when the product has comparable screens), or stop here and run `/v1rus-core:design` first
+(recommended for a new look; `/feature` with the same description continues from here). Record the answer as `Design: <source>` in `requirements.md`. Do not ask
+for a small change to an existing screen.
+
 **T1:** write `requirements.md` straight from the description and code (Jira mode still runs
 `jira-fetcher`) and skip the gap-check.
 
 ### Manual mode
 Act as the analyst: goal and acceptance criteria; which screens, features or modules it touches;
-inputs and outputs, endpoints, edge cases, error / empty / loading states; a Figma link if there is
-one.
+inputs and outputs, endpoints, edge cases, error / empty / loading states; the design source
+(Figma link, package screens or a design spec from `/design`) if there is one.
 
 ### Jira mode
 1. Spawn `v1rus-core:jira-fetcher` with the key or URL; it writes
@@ -111,7 +119,7 @@ one.
 3. Resolve its open questions in the opening interview; the rest become assumptions.
 4. Rewrite `requirements.md`: goal, acceptance criteria (one bullet each with a stable id,
    `- **AC-1** — <observable behaviour>`: plans, missions and reviews cite them), affected modules, API / data needs, UI
-   states, edge cases, Figma link, out of scope, assumptions. End with
+   states, edge cases, design source, out of scope, assumptions. End with
    `<!-- CHECKPOINT: requirements DONE @ <ISO-date> -->`.
 5. Tick `requirements` in `STATE.md`. No commit — it goes into the pipeline's `plan` milestone.
 

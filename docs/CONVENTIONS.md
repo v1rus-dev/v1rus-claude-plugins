@@ -13,7 +13,7 @@ plugins/v1rus-<name>/
   agents/<agent>.md
   hooks/hooks.json, hooks/path-rules.py   standard path-rule injector; every plugin ships an identical copy
   .lsp.json                    optional LSP servers (v1rus-rust: rust-analyzer)
-  commands/<command>.md        v1rus-core only: /feature, /bugfix, /review, /mvp-init, /mission, mission-step
+  commands/<command>.md        v1rus-core only: /feature, /bugfix, /design, /review, /mvp-init, /mission, mission-step
   scripts/v1rus-mission        v1rus-core only: the mission runner (stdlib Python)
 ```
 

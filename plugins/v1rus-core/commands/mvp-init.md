@@ -59,7 +59,7 @@ The brief records:
 | Offline requirement | none for an MVP |
 | Localisation | one locale, but string resources wired from the start |
 | Analytics / crash reporting | deferred |
-| Design source | Figma link if given; otherwise the stack's design-system defaults |
+| Design source | the `design/` package or a Figma link if there is one; otherwise the stack's design-system defaults, and `/v1rus-core:design` as the first backlog item |
 | App identifier + display name | derive from the product name, confirm in the gate |
 | Minimum platform versions | the stack layer's current baseline |
 | Repository | existing repo if one is here, otherwise `git init` in Phase 8 |
