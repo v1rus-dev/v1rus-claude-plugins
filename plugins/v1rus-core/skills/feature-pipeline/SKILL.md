@@ -258,10 +258,14 @@ Run it when `requirements.md` names a design source, else tick `design — skipp
   `design`, no agent needed;
 - a Figma link;
 - approved screens in the design package (`design/`, or the folder the project's `CLAUDE.md` names);
-- `Design: compose from existing components` — chosen in the opening interview.
+- `Design: compose from existing components` — chosen in the opening interview;
+- `Design: order in the approved style` — chosen in the interview: follow
+  `${CLAUDE_PLUGIN_ROOT}/references/design/autonomous.md` here, then `designer` with the accepted screen. At
+  T3 the step that builds the screen does it.
 
 The pipeline never creates a visual style and never runs `/design` itself: that is a dialogue with the
-developer, held before `/feature`. `designer` returns blocked because there is no style to work from →
+developer, held before `/feature`. A screen whose need shows up only during the work goes by the same
+reference. `designer` returns blocked because there is no style to work from →
 log it as an `ASSUMPTION:` and build with the stack's default components.
 
 Inputs: slug, task folder, the design source, stack + profile. Output: `design-spec.md`. If it lands
@@ -333,7 +337,7 @@ sessions, not here.
    moves the step to the session's model by itself; planning and final sessions always use it.
    `mcp` (optional, default `false`): step sessions start without MCP servers to keep every turn
    light; set `true` only when the step must read a source live (a design file) rather than from
-   `requirements.md` / `design-spec.md`.
+   `requirements.md` / `design-spec.md`. Ordering a screen in OpenDesign does not need it.
 
    Steps: each one verifiable unit that leaves the build green, ordered by `after`. Size: one coherent
    piece of work, typically one plan section — a few hundred changed lines in about 5–20 files, under

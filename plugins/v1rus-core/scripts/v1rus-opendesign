@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+"""Use a local OpenDesign without a person: find it, start it if it is down, commission a screen, collect the files.
+
+    v1rus-opendesign ensure [--web]                      find and start; prints JSON
+    v1rus-opendesign draw --name NAME | --project ID --brief FILE --expect screens/a.html [...] --out DIR
+                          [--style DIR] [--ref FILE ...] [--agent ID] [--model ID] [--timeout SEC]
+    v1rus-opendesign wait ORDER.json [--timeout SEC]     continue an order that `draw` left (it prints the path)
+    v1rus-opendesign shot FILE.html OUT.png [--width N]  render the whole page with a local browser
+
+OpenDesign's MCP server exits at once when its daemon is down, so a session that started earlier has no
+OpenDesign tools. This script runs that server itself, as a child, and speaks MCP to it: the daemon can be
+started at any moment, and the long run reports stay out of the model's context.
+
+Where OpenDesign is: OPEN_DESIGN_HOME (a source checkout), else the developer's own `open-design` MCP registration
+in ~/.claude.json. Only that one entry is read, and its env is never printed. A project's .mcp.json is ignored:
+it names a command, and a cloned repository must not get to run one without the approval Claude Code asks for.
+Nothing is installed. Exit codes: 0 ok, 1 failed, 2 usage, 4 not installed, 5 cannot start, 6 timeout.
+Standard library only."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import queue
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+
+NAME = "open-design"
+START_TIMEOUT = 240
+STYLE_FILES = ("DESIGN.md", "tokens.css")
+# What OpenDesign inherits. It outlives this session, so it must not keep the session's or the mission's
+# variables: env.sh may hold tokens, and an API key would silently pay for later runs.
+ENV_KEEP = re.compile(
+    r"^(HOME|PATH|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_\w+|TZ|TMPDIR|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|DISPLAY|"
+    r"WAYLAND_DISPLAY|https?_proxy|no_proxy|all_proxy|CLAUDE_CONFIG_DIR)$", re.I)
+SESSION_ENV = re.compile(r"^(CLAUDECODE|CLAUDE_CODE_\w+|CLAUDE_PLUGIN_\w+|CLAUDE_PROJECT_DIR|V1RUS_\w+|ANTHROPIC_\w+)$")
+STYLE_CONTRACT = """The approved visual style of this product is in this project: %s. Read these files in full first.
+They are fixed: use only those tokens (paste tokens.css verbatim into the first <style>), follow every rule in
+DESIGN.md, do not edit these files and do not propose another visual direction.%s
+"""
+COMMON_CONTRACT = """Do not ask questions: decide, and list your assumptions in the final message. Use invented sample content.
+Each file is self-contained HTML with no network requests. Show every state side by side, each labelled. Controls are
+keyboard accessible with visible focus.
+
+Write exactly these files: %s
+
+%s
+"""
+
+
+class Fail(Exception):
+    def __init__(self, code, text, **extra):
+        super().__init__(text)
+        self.code = code
+        self.extra = extra
+
+
+# ---------------------------------------------------------------- where OpenDesign is
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def registration(cwd):
+    """The developer's own open-design MCP entry: this project's (local scope) first, then the user's."""
+    user = read_json(os.path.join(os.path.expanduser("~"), ".claude.json"))
+    projects = user.get("projects") if isinstance(user.get("projects"), dict) else {}
+    found = []
+    d = os.path.abspath(cwd)
+    while True:
+        found.append((projects.get(d) or {}).get("mcpServers"))
+        if os.path.dirname(d) == d:
+            break
+        d = os.path.dirname(d)
+    found.append(user.get("mcpServers"))
+    for servers in found:
+        x = servers.get(NAME) if isinstance(servers, dict) else None
+        if isinstance(x, dict) and x.get("command"):
+            ex = os.path.expandvars
+            env = x.get("env") if isinstance(x.get("env"), dict) else {}
+            return {"cmd": [ex(str(x["command"]))] + [ex(str(a)) for a in x.get("args") or []],
+                    "env": {str(k): ex(str(v)) for k, v in env.items()}}
+    return None
+
+
+def clean_env(extra):
+    if os.name == "nt":
+        env = {k: v for k, v in os.environ.items() if not SESSION_ENV.match(k)}
+    else:
+        env = {k: v for k, v in os.environ.items() if ENV_KEEP.match(k)}
+    env.update(extra)
+    return env
+
+
+def checkout_of(path):
+    """The source checkout that holds this file, or None."""
+    d = os.path.dirname(os.path.realpath(path))
+    while os.path.dirname(d) != d:
+        if os.path.isfile(starter(d)):
+            return d
+        d = os.path.dirname(d)
+    return None
+
+
+def starter(root):
+    return os.path.join(root, "tools", "dev", "bin", "tools-dev.mjs")
+
+
+def locate(cwd):
+    """(server argv, server env, node, checkout or None)"""
+    reg = registration(cwd)
+    home = os.environ.get("OPEN_DESIGN_HOME")
+    if home:
+        home = os.path.abspath(os.path.expanduser(home))
+        if not os.path.isfile(starter(home)):
+            raise Fail(4, "OPEN_DESIGN_HOME is not an OpenDesign checkout: %s" % home)
+        node = shutil.which("node")
+        if reg and checkout_of(next((a for a in reg["cmd"][1:] if os.path.isfile(a)), home)) == home:
+            return reg["cmd"], reg["env"], reg["cmd"][0], home
+        if not node:
+            raise Fail(5, "node is not on PATH")
+        return [node, os.path.join(home, "apps", "daemon", "dist", "cli.js"), "mcp"], {}, node, home
+    if not reg:
+        raise Fail(4, "OpenDesign is not found: no `open-design` MCP registration and OPEN_DESIGN_HOME is not set")
+    entry = next((a for a in reg["cmd"][1:] if os.path.isfile(a)), None)
+    return reg["cmd"], reg["env"], reg["cmd"][0], checkout_of(entry) if entry else None
+
+
+# ---------------------------------------------------------------- MCP over stdio
+
+class Mcp:
+    def __init__(self, cmd, env, timeout):
+        self.err = tempfile.TemporaryFile()
+        try:
+            self.p = subprocess.Popen(cmd, env=clean_env(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err)
+        except OSError as e:
+            raise Fail(5, "cannot run the OpenDesign MCP server: %s" % e)
+        self.n = 0
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        try:
+            self.request("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                        "clientInfo": {"name": "v1rus-opendesign", "version": "1"}}, timeout)
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except Fail:
+            self.close()
+            raise
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def _send(self, msg):
+        try:
+            self.p.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
+            self.p.stdin.flush()
+        except OSError:
+            raise Fail(5, "the OpenDesign MCP server ended: %s" % self.last_error())
+
+    def last_error(self):
+        self.err.seek(0)
+        text = self.err.read().decode("utf-8", "replace")
+        lines = [x.strip() for x in text.splitlines() if x.strip()]
+        return next((x for x in lines if re.match(r"\w*Error:", x)), lines[-1] if lines else "no output")[:300]
+
+    def request(self, method, params, timeout=60):
+        self.n += 1
+        self._send({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                line = self.lines.get(timeout=max(0.01, end - time.monotonic()))
+            except queue.Empty:
+                raise Fail(1, "OpenDesign did not answer %s in %d s" % (method, timeout))
+            if line is None:
+                self.lines.put(None)
+                raise Fail(5, "the OpenDesign MCP server ended: %s" % self.last_error())
+            try:
+                msg = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and msg.get("id") == self.n and "method" not in msg:
+                if msg.get("error"):
+                    raise Fail(1, "%s: %s" % (method, msg["error"].get("message")))
+                return msg.get("result") or {}
+
+    def tool(self, tool_, timeout=60, **args):
+        res = self.request("tools/call", {"name": tool_, "arguments": args}, timeout)
+        text = "\n".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
+        if res.get("isError"):
+            raise Fail(1, "%s: %s" % (tool_, text[:600]))
+        try:
+            return json.loads(text)
+        except ValueError:
+            return {"text": text}
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            self.p.stdin.close()
+        try:
+            self.p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+        self.err.close()
+
+
+# ---------------------------------------------------------------- start
+
+def own_scope():
+    """Prefix that puts the daemon in its own systemd scope: in a mission's cgroup it would die with the mission."""
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run") or not shutil.which("systemctl"):
+        return []
+    try:
+        r = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if r.stdout.strip() not in ("running", "degraded"):
+        return []
+    return ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
+
+
+@contextlib.contextmanager
+def start_lock():
+    """One start at a time across sessions."""
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    path = os.path.join(tempfile.gettempdir(), "v1rus-opendesign-%d.lock" % os.getuid())
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def start(node, root, env, app):
+    """Start through OpenDesign's own lifecycle command; returns the daemon URL or None."""
+    full = clean_env({k: v for k, v in env.items() if not k.startswith("OD_SIDECAR_")})
+    if os.path.isabs(node):                         # a version manager's node may be missing from a service's PATH
+        full["PATH"] = os.path.dirname(node) + os.pathsep + full.get("PATH", "")
+    cmd = [node, starter(root), "start", app, "--json"]
+    with tempfile.TemporaryFile() as out:           # a file, not a pipe: the daemon may keep the descriptor open
+        try:
+            code = subprocess.run(own_scope() + cmd, cwd=root, env=full, stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=subprocess.STDOUT, timeout=START_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            raise Fail(5, "OpenDesign did not start in %d s" % START_TIMEOUT)
+        except OSError as e:
+            raise Fail(5, "cannot start OpenDesign: %s" % e)
+        out.seek(0)
+        text = out.read().decode("utf-8", "replace")
+    if code:
+        raise Fail(5, "OpenDesign failed to start (exit %d): %s" % (code, text.strip()[-600:]))
+    try:                                            # log lines may come before the JSON
+        d = json.loads(text[text.index("\n{") if "\n{" in text else text.index("{"):])
+        return ((d.get("daemon") or {}).get("status") or {}).get("url")
+    except (ValueError, AttributeError):
+        return None
+
+
+def connect(web=False):
+    """(Mcp, started) — a live connection, starting OpenDesign when needed."""
+    cmd, env, node, root = locate(os.getcwd())
+    try:
+        # a packaged app is started by its own MCP server, right here, and may take a minute
+        first = Mcp(cmd if root else own_scope() + cmd, env, 75)
+        if not web or not root:
+            return first, False
+        first.close()
+    except Fail as e:
+        if not root:
+            raise Fail(5, "%s; this installation has no start command here, open the app once" % e)
+        why = str(e)
+    else:
+        why = ""
+    with start_lock():
+        if why:
+            try:
+                return Mcp(cmd, env, 20), False     # another session has started it meanwhile
+            except Fail:
+                pass
+        url = start(node, root, env, "web" if web else "daemon")
+    try:
+        return Mcp(cmd, env, 30), bool(why)
+    except Fail:
+        if not url:
+            raise
+    entry = os.path.join(root, "apps", "daemon", "dist", "cli.js")
+    return Mcp([node, entry, "mcp", "--daemon-url", url], env, 30), bool(why)
+
+
+# ---------------------------------------------------------------- draw
+
+def rel_ok(p):
+    return p and not os.path.isabs(p) and "\\" not in p and ".." not in p.split("/")
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Fail(2, "cannot read %s: %s" % (path, e))
+
+
+def style_of(folder):
+    return {n: read_text(os.path.join(folder, n)) for n in STYLE_FILES} if folder else {}
+
+
+def pick_agent(od, wanted):
+    ids = [a.get("id") for a in od.tool("list_agents").get("agents") or []]
+    if wanted:
+        if wanted not in ids:
+            raise Fail(2, "OpenDesign has no runtime %r; available: %s" % (wanted, ", ".join(ids)))
+        return wanted
+    if "claude" in ids:
+        return "claude"
+    raise Fail(2, "choose a runtime with --agent (a cloud one may spend credits); available: %s" % ", ".join(ids))
+
+
+UNFINISHED = ("waiting", "incomplete", "failed", "canceled")   # ends of an OpenDesign task other than completed
+
+
+def wait_task(od, run, timeout, poll):
+    """Follow the task to its end: OpenDesign may split it into a planning run and a drawing run."""
+    end = time.monotonic() + timeout
+    errors = 0
+    while True:
+        try:
+            info = od.tool("get_run", runId=run)
+            errors = 0
+        except Fail as e:
+            errors += 1
+            if errors >= 5 or e.code == 5:
+                raise Fail(1, "lost the run: %s" % e, run=run)
+            info = {}
+        task = info.get("strategyTask") if isinstance(info.get("strategyTask"), dict) else None
+        ended = info.get("status") in ("succeeded", "failed", "canceled")
+        if task and info.get("status") == "succeeded":
+            current = (task.get("display") or {}).get("currentRunId") or task.get("activeRunId")
+            if current and current != run:
+                run = current
+                continue
+            state = (task.get("display") or {}).get("state")
+            ended = bool(task.get("terminal")) or state in UNFINISHED
+        if ended:
+            return run, info
+        if time.monotonic() > end:
+            raise Fail(6, "still running after %d s; continue with `wait`" % timeout, run=run)
+        time.sleep(poll)
+
+
+HEX = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
+FUNC = re.compile(r"\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch)\([^()]*\)", re.I)
+NAMED = re.compile(r"(?<![\w-])(?:%s)(?![\w(-])" % "|".join("""
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue
+chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgr[ae]y darkgreen
+darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategr[ae]y
+darkturquoise darkviolet deeppink deepskyblue dimgr[ae]y dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro
+ghostwhite gold goldenrod gr[ae]y green greenyellow honeydew hotpink indianred indigo ivory khaki lavender lavenderblush
+lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgr[ae]y lightgreen lightpink lightsalmon
+lightseagreen lightskyblue lightslategr[ae]y lightsteelblue lightyellow lime limegreen linen magenta maroon
+mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise
+mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red
+rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategr[ae]y snow
+springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen""".split()), re.I)
+DECL = re.compile(r"([\w-]+)\s*:\s*([^;{}]+)(?=[;}]|$)")
+COLOR_PROP = re.compile(r"^(--.*|.*color|background.*|border.*|outline.*|fill|stroke|.*shadow|column-rule.*|text-decoration)$", re.I)
+CSS_IN_HTML = re.compile(r"<style[^>]*>(.*?)</style>|\sstyle\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", re.I | re.S)
+PAINT = re.compile(r"\s(?:fill|stroke|stop-color|bgcolor|color)\s*=\s*[\"']([^\"']+)", re.I)
+REMOTE = re.compile(r"""\ssrc\s*=\s*["']?(?:https?:)?//[^"'\s>]+|<(?:link|image|use|feImage)\b[^>]*?href\s*=\s*["']?(?:https?:)?//[^"'\s>]+"""
+                    r"""|url\(\s*["']?(?:https?:)?//[^)"']+|@import[^;]+""", re.I)
+
+
+def css_colors(css):
+    """Raw colours in the values of a style sheet; selectors, strings, url() and var() names are not colours."""
+    css = re.sub(r"/\*.*?\*/", " ", css, flags=re.S)
+    css = re.sub(r"url\([^)]*\)|\"[^\"]*\"|'[^']*'|--[\w-]+(?=\s*[,)])", " ", css)
+    out = set()
+    for prop, value in DECL.findall(css):
+        if COLOR_PROP.match(prop):
+            for x in HEX.findall(value):
+                x = x.lower()
+                out.add("#" + "".join(c * 2 for c in x[1:]) if len(x) in (4, 5) else x)
+            out |= {re.sub(r"\s+", "", x.lower()) for x in FUNC.findall(value)}
+            out |= {x.lower() for x in NAMED.findall(value)}
+    return out
+
+
+def html_colors(text):
+    out = set()
+    for parts in CSS_IN_HTML.findall(text):
+        out |= css_colors("".join(parts))
+    for value in PAINT.findall(text):
+        out |= css_colors("color:" + value)
+    return out
+
+
+def digest(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def project_root(od, project):
+    root = od.tool("get_project", project=project).get("resolvedDir")
+    if not root or not os.path.isdir(root):
+        raise Fail(1, "the project folder is not on this machine", project=project)
+    return root
+
+
+def collect(od, project, run, info, expect, out, style, before):
+    root = project_root(od, project)
+    files, missing, unchanged, foreign, remote = [], [], [], {}, {}
+    for rel in expect:
+        src = os.path.join(root, *rel.split("/"))
+        if not os.path.isfile(src):
+            missing.append(rel)
+            continue
+        if before.get(rel) and before[rel] == digest(src):
+            unchanged.append(rel)                   # an earlier version: this order did not touch it
+        dst = os.path.join(out, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+        shutil.copyfile(src, dst)
+        files.append(dst)
+        with open(src, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        if style:
+            extra = sorted(html_colors(text) - css_colors(style["tokens.css"]))
+            if extra:
+                foreign[rel] = extra
+        links = sorted(set(REMOTE.findall(text)))
+        if links:
+            remote[rel] = links[:10]
+    changed = []
+    for name, text in style.items():
+        try:
+            same = read_text(os.path.join(root, "design", name)) == text
+        except Fail:
+            same = False
+        if not same:
+            changed.append(name)
+    task = info.get("strategyTask") if isinstance(info.get("strategyTask"), dict) else {}
+    state = (task.get("display") or {}).get("state")
+    ok = info.get("status") == "succeeded" and state not in UNFINISHED and not (missing or unchanged or foreign or remote or changed)
+    return {"ok": ok, "status": info.get("status"), "task_state": state, "project": project, "run": run, "files": files,
+            "missing": missing, "not_redrawn": unchanged, "colors_not_in_tokens": foreign, "remote_links": remote, "style_files_changed": changed,
+            "preview": info.get("previewUrl"), "studio": info.get("studioUrl"),
+            "error": info.get("error"), "message": (info.get("agentMessage") or "")[-1500:]}
+
+
+def draw(args):
+    for rel in args.expect:
+        if not rel_ok(rel):
+            raise Fail(2, "--expect needs a path relative to the project: %r" % rel)
+    style = style_of(args.style)
+    brief = read_text(args.brief)
+    refs = [("reference/" + os.path.basename(p), read_text(p)) for p in args.ref]
+    out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    od, _ = connect()
+    try:
+        agent = pick_agent(od, args.agent)
+        project = args.project or od.tool("create_project", name=args.name)["project"]["id"]
+        print("project %s" % project, file=sys.stderr, flush=True)
+        for name, text in style.items():
+            od.tool("write_file", project=project, path="design/" + name, content=text)
+        for path, text in refs:
+            od.tool("write_file", project=project, path=path, content=text)
+        root = project_root(od, project)
+        order = {"project": project, "expect": args.expect, "out": out, "style": style,
+                 "before": {rel: digest(os.path.join(root, *rel.split("/"))) for rel in args.expect}}
+        prompt = ""
+        if style:
+            prompt = STYLE_CONTRACT % (" and ".join("design/" + n for n in STYLE_FILES), (
+                " Approved screens of the same product, for proportions and component shapes: %s." % ", ".join(
+                    p for p, _ in refs)) if refs else "")
+        prompt += COMMON_CONTRACT % (", ".join(args.expect), brief)
+        call = {"project": project, "prompt": prompt, "requestId": str(uuid.uuid4()), "agent": agent}
+        if args.model:
+            call["model"] = args.model
+        try:
+            order["run"] = od.tool("start_run", 120, **call)["runId"]
+        except Fail as e:
+            raise Fail(e.code, str(e), project=project)
+        path = os.path.join(out, "order-%s.json" % re.sub(r"[^\w.-]", "_", order["run"]))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(order, f, indent=1)
+        print("run %s, order file %s" % (order["run"], path), file=sys.stderr, flush=True)
+        return finish(od, order, path, args)
+    finally:
+        od.close()
+
+
+def resume(args):
+    order = read_json(args.order)
+    if not {"project", "run", "expect", "out", "style", "before"} <= set(order):
+        raise Fail(2, "not an order file of `draw`: %s" % args.order)
+    od, _ = connect()
+    try:
+        return finish(od, order, args.order, args)
+    finally:
+        od.close()
+
+
+def finish(od, order, path, args):
+    try:
+        run, info = wait_task(od, order["run"], args.timeout, args.poll)
+    except Fail as e:
+        e.extra.update(project=order["project"], **{"continue": "%s wait %s" % (
+            shlex.quote(os.path.abspath(__file__)), shlex.quote(os.path.abspath(path)))})
+        raise
+    return collect(od, order["project"], run, info, order["expect"], order["out"], order["style"], order["before"])
+
+
+# ---------------------------------------------------------------- shot
+
+def shot(args):
+    names = ("chromium", "chromium-browser", "google-chrome-stable", "google-chrome", "chrome", "msedge", "brave")
+    mac = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+           "/Applications/Chromium.app/Contents/MacOS/Chromium")
+    browser = next(filter(None, map(shutil.which, names)), None) or next(filter(os.path.exists, mac), None)
+    if not browser:
+        raise Fail(4, "no Chromium-based browser found")
+    src, out = os.path.abspath(args.html), os.path.abspath(args.png)
+    if not os.path.isfile(src):
+        raise Fail(2, "no such file: %s" % src)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.remove(out)
+    profile = tempfile.mkdtemp(prefix="v1rus-shot-")
+    base = [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+            "--user-data-dir=" + profile]
+    quiet = {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 60}
+    try:
+        probe = os.path.join(profile, "probe.html")  # a copy that reports the height of the whole page
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write(read_text(src) + "<script>addEventListener('load',function(){var e=document.documentElement;"
+                    "e.setAttribute('data-v1rus-height',e.scrollHeight)})</script>")
+        dom = subprocess.run(base + ["--window-size=%d,600" % args.width, "--dump-dom", Path(probe).as_uri()],
+                             stdout=subprocess.PIPE, **quiet).stdout.decode("utf-8", "replace")
+        m = re.search(r'data-v1rus-height="(\d+)"', dom)
+        height = min(max(int(m.group(1)), 300), 12000) if m else 3000
+        subprocess.run(base + ["--window-size=%d,%d" % (args.width, height), "--screenshot=" + out,
+                               Path(src).as_uri()], stdout=subprocess.DEVNULL, **quiet)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Fail(1, "the browser failed: %s" % e)
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+    if not os.path.isfile(out):
+        raise Fail(1, "the browser wrote no screenshot")
+    return {"ok": True, "png": out, "width": args.width, "height": height}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="v1rus-opendesign", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("ensure")
+    sp.add_argument("--web", action="store_true", help="also start the web interface, for a person")
+    draw_p = sp = sub.add_parser("draw")
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--name", help="create a project with this name")
+    g.add_argument("--project", help="continue in this project")
+    sp.add_argument("--brief", required=True, help="file with the screens, content, sizes and states")
+    sp.add_argument("--style", help="folder with the approved DESIGN.md and tokens.css")
+    sp.add_argument("--ref", action="append", default=[], help="approved screen to show as an example")
+    sp.add_argument("--expect", nargs="+", required=True)
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--agent")
+    sp.add_argument("--model")
+    wait_p = sub.add_parser("wait")
+    wait_p.add_argument("order", help="the order file that draw wrote into --out")
+    for sp in (draw_p, wait_p):
+        sp.add_argument("--timeout", type=int, default=1800)
+        sp.add_argument("--poll", type=float, default=10)
+    sp = sub.add_parser("shot")
+    sp.add_argument("html")
+    sp.add_argument("png")
+    sp.add_argument("--width", type=int, default=1760)
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "ensure":
+            od, started = connect(args.web)
+            od.close()
+            res = {"ok": True, "started": started}
+        elif args.cmd == "shot":
+            res = shot(args)
+        else:
+            res = draw(args) if args.cmd == "draw" else resume(args)
+    except Fail as e:
+        res = dict({"ok": False, "error": str(e)}, **e.extra)
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+        return e.code
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+    return 0 if res["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

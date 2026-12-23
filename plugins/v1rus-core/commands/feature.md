@@ -90,11 +90,18 @@ up front: follow *The opening interview* in the `feature-pipeline` skill (ground
 four questions, close with the assumption list). Run it after the gap-check below, so the reviewer's
 open questions are in it.
 
-**New UI without a design.** The task adds a screen or a visibly new element, and recon found neither
-Figma frames, approved screens nor a design spec from `/design` for it → one interview question: compose it from existing components
-(recommended when the product has comparable screens), or stop here and run `/v1rus-core:design` first
-(recommended for a new look; `/feature` with the same description continues from here). Record the answer as `Design: <source>` in `requirements.md`. Do not ask
-for a small change to an existing screen.
+**New UI without a design.** List every screen and visibly new element the whole task needs, at T3 across
+all milestones: a gap found now is a question, a gap found by a mission at night may stop a step. For
+those with no Figma frames, approved screens or design spec from `/design`, ask one interview question for the
+whole list, not one per screen:
+- **compose** from existing components — recommended for ordinary screens when the product has comparable ones;
+- **order in the approved style** — the run has OpenDesign draw them and accepts them by checks; you see
+  them in the report. Offer it only when a style exists;
+- **stop and run `/v1rus-core:design` first** — recommended when there is no style yet, or for the key
+  screens; `/feature` with the same description continues from here.
+
+Record the answer per screen as `Design: <screen> — <source>` in `requirements.md`. Do not ask for a small
+change to an existing screen.
 
 **T1:** write `requirements.md` straight from the description and code (Jira mode still runs
 `jira-fetcher`) and skip the gap-check.

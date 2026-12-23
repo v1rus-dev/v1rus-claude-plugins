@@ -74,6 +74,16 @@ Confirm you are on the mission branch.
 The runner re-runs the step's `check` itself after `done`; a claimed done that is not green becomes a
 retry. Three sessions on one step without a new commit block the step.
 
+### Missing design
+
+The step builds a screen or a visibly new element, and it has no design yet: no part of `design-spec.md`, no
+screen in the design package, no
+`ASSUMPTION: design of <screen>` entry in `decisions.md`, no finished source in a `Design:` line of `requirements.md` (a line that says
+`compose` or `order in the approved style` is an instruction, not a design). Follow `${CLAUDE_PLUGIN_ROOT}/references/design/autonomous.md`
+before writing UI code. In short: inside the approved style you may order the screen and accept it by the
+checks there; no style, or a change to the style, is a blocker for this step only. A small change to an
+existing screen needs none of this.
+
 ### Found work
 
 While doing the step you learned something the plan missed: a case no step covers, a module that
@@ -224,7 +234,7 @@ independent reviewer would, each tool once:
 2. One full gate through `v1rus-core:verifier` (band from `STATE.md`) after finalize's last fix: the
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
 3. Write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
-   `decisions.md`), then every `Not verified:` line from `progress.md` and `history/`, what was built
+   `decisions.md`), then every screen accepted without the developer (`ASSUMPTION: design of` lines) with its PNG, every `Not verified:` line from `progress.md` and `history/`, what was built
    per milestone, files and modules, verification run, how the plan changed (the `PLAN:` entries and
    the found work, with what became of each), deviations from the plan, `followups.md`, anything left
    for the developer. Commit `[<slug>] docs: mission report`.

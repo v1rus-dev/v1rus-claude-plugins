@@ -23,6 +23,9 @@ It writes no production code.
 Look before asking, in this order:
 1. The project's `CLAUDE.md`: a named design tool, design folder, runtime or design system.
 2. The **design package** in the repo (layout in Phase 5): `design/`, or the folder `CLAUDE.md` names.
+   Screens a run accepted without the developer are marked `provisional` in its `SOURCE.md`, or, in a repo
+   without a package, named by `ASSUMPTION: design of` lines under `.claude/tasks/`: show them and offer to
+   approve or redo them.
 3. A Figma link in the input, `CLAUDE.md` or the ticket, and whether a Figma MCP is connected
    (`ToolSearch`: `figma`).
 4. The design system in code (theme, tokens, shared components): `ast-index`, or
@@ -45,8 +48,9 @@ and `tokens.css` from the theme files, and get the developer's approval once.
 
 Take the first that is available; the developer's or project's explicit choice wins over the order:
 
-1. **OpenDesign** (`ToolSearch`: `open-design`) → read
-   `${CLAUDE_PLUGIN_ROOT}/references/design/open-design.md` before the first call. Another
+1. **OpenDesign**: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-opendesign" ensure --web` (`timeout: 600000`) finds it and
+   starts it when it is down (exit 4: not installed), whether or not its MCP tools are in this session. Then read
+   `${CLAUDE_PLUGIN_ROOT}/references/design/open-design.md`. Another
    design-generation tool the developer connected ranks the same; follow its own instructions.
 2. **Claude Design**: a tool of this session that creates design artifacts or prototypes on claude.ai.
    Usable only if the source of the result can be saved to a local file; otherwise say so and go on.
@@ -57,7 +61,7 @@ Take the first that is available; the developer's or project's explicit choice w
 
 **Drafts folder** for tools 2 and 3: `mktemp -d` outside the repo. Nothing unapproved enters the repo.
 
-A tool that `CLAUDE.md` names but that does not answer is not a reason to fall through silently: tell
+A tool that `CLAUDE.md` names but that cannot be started is not a reason to fall through silently: tell
 the developer, and ask whether to start it or take the next one.
 
 **Outside services.** A brief may leave the machine. Keep secrets, customer data and internal
@@ -112,6 +116,7 @@ design/
   module), use `docs/design/` **and** add a line naming it to `CLAUDE.md` in the same commit: later
   sessions look only in `design/` and in the folder `CLAUDE.md` names.
 - Copy the files, do not retype them. Show the diff before overwriting an approved file.
+- An approved screen loses its `provisional` mark in `SOURCE.md`.
 - `SOURCE.md` holds no local URLs or absolute paths: they die with the tool's session.
 - Copy fonts and images only when their licence allows it; otherwise list them in `SOURCE.md`.
 - On the default branch → create `design/<slug>` first. Commit only the package:
