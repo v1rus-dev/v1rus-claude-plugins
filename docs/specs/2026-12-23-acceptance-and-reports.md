@@ -9,7 +9,7 @@ risk_areas: [agent-trust, secret-exposure]
 non_functional:
   sla: "T1 adds at most two acceptor calls per round; added time is measured (AC-34)"
   a11y:
-acceptance_criteria_ids: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9, AC-10, AC-11, AC-12, AC-13, AC-14, AC-15, AC-16, AC-17, AC-18, AC-19, AC-20, AC-21, AC-22, AC-23, AC-24, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-31, AC-32, AC-33, AC-34, AC-35, AC-36, AC-37, AC-38]
+acceptance_criteria_ids: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9, AC-10, AC-11, AC-12, AC-13, AC-14, AC-15, AC-16, AC-17, AC-18, AC-19, AC-20, AC-21, AC-22, AC-23, AC-24, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-31, AC-32, AC-33, AC-34, AC-35, AC-36, AC-37, AC-38, AC-39, AC-40, AC-41]
 ---
 
 # Spec: Independent acceptance and human-readable reports
@@ -61,8 +61,8 @@ cannot write (CI) does that. The documentation must say so.
 - [ ] **AC-1** — After a final mission session marks `done`, the runner itself runs every distinct milestone
   `check` before it records the mission as done. A red one goes to `failed.md` and starts another final
   session, limited by `attempts_per_step`; the mission does not count as done.
-- [ ] **AC-2** — `validate` rejects a step with neither `check` nor `manual: "<reason>"`. A mission that already
-  has `runtime/runner.json` gets a warning instead.
+- [ ] **AC-2** — `validate` rejects a step with none of `check`, `later: "<why nothing can check it yet>"` and
+  `manual: "<why only a person can>"`. A mission that already has `runtime/runner.json` gets a warning instead.
 - [ ] **AC-3** — A step, close or final `done` becomes `retry` while the tree has uncommitted product files that
   are new or changed since the mission started. Files that were dirty at the start with the same content, and
   files the developer changed while the mission stood still, are ignored. Three such refusals in a row block the
@@ -83,6 +83,15 @@ cannot write (CI) does that. The documentation must say so.
 - [ ] **AC-38** — v1rus removes its own old heavy files without being asked (see *Storage and cleanup*). It never touches
   committed files, open or blocked tasks, items waiting for the developer, or anything outside its own
   folders and the project's recorded list of rebuildable outputs.
+
+- [ ] **AC-39** — A step's check is quick and shows only that nothing is broken; the milestone's check proves its steps
+  together. A step check running over 3 minutes is stopped, is not a failure and runs in full with the milestone's
+  check; the milestone cannot finish while it is red.
+- [ ] **AC-40** — A milestone that cannot be fully checked yet names what is open (`unproved`) and the later milestone that
+  proves it (`proved_in`, with a common criterion). A plan without that milestone is rejected, so nothing is left deferred
+  when the mission is done.
+- [ ] **AC-41** — The milestone's check is not repeated after a review that changed nothing but the task's notes. After the
+  final session every milestone's check always runs again.
 
 ### Phase 2: acceptance
 
@@ -635,6 +644,7 @@ started by hand.
 | Low complexity | disposable checks | developer's decision |
 | Finished means reported | `finish` requires a report; blocked tasks get one | developer's decision |
 | Unfinished work and push | never blocked, only not finished | developer's decision; pushed work survives a crash |
+| Checks inside a mission | quick after a step, full at the end of a milestone, all again at the end | developer's decision; a step often shows its result only together with later ones, and a forced check invites a fake one. Six real missions: step checks took 9 % of the time, and about 26 of 455 did not end with an accepted step |
 | Mission pushes | after every milestone, not after steps | developer's decision; steps are too frequent, and their commits already survive a reboot on disk |
 | Screens in a mission | reviewed together at the end | developer's decision |
 | Cleanup | inside v1rus, automatic | developer's request; an IDE automation would tie it to one tool |
