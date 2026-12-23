@@ -2,20 +2,20 @@
 type: spec
 slug: acceptance-and-reports
 date: 2026-12-23
-status: draft
+status: approved
 platform: [cli, generic]
 surfaces: [cli, background-job]
-risk_areas: [agent-trust, secret-exposure, third-party-writes]
+risk_areas: [agent-trust, secret-exposure]
 non_functional:
-  sla: "T1 adds at most one acceptor call per round; added time is measured (AC-34)"
+  sla: "T1 adds at most two acceptor calls per round; added time is measured (AC-34)"
   a11y:
-acceptance_criteria_ids: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9, AC-10, AC-11, AC-12, AC-13, AC-14, AC-15, AC-16, AC-17, AC-18, AC-19, AC-20, AC-21, AC-22, AC-23, AC-24, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-31, AC-32, AC-33, AC-34, AC-35, AC-36]
+acceptance_criteria_ids: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9, AC-10, AC-11, AC-12, AC-13, AC-14, AC-15, AC-16, AC-17, AC-18, AC-19, AC-20, AC-21, AC-22, AC-23, AC-24, AC-25, AC-26, AC-27, AC-28, AC-29, AC-30, AC-31, AC-32, AC-33, AC-34, AC-35, AC-36, AC-37, AC-38]
 ---
 
 # Spec: Independent acceptance and human-readable reports
 
 Date: 2026-12-23
-Status: draft
+Status: approved
 Slug: acceptance-and-reports
 
 ---
@@ -30,7 +30,7 @@ result unless they ask for one.
 
 This spec adds to `v1rus-core`: acceptance that does not depend on the author's word, a check of what the
 change could have broken nearby, and a report a person can read in a minute. The rules are
-stack-agnostic: v1rus defines contracts, verdicts and gates; the project supplies commands.
+stack-agnostic: v1rus defines contracts, verdicts and what counts as finished; the project supplies commands.
 
 **Two barriers, both required.** A script proves that a check really ran against the committed code. An
 independent reviewer judges whether that check proves the criterion. A green build says nothing about a
@@ -60,7 +60,7 @@ cannot write (CI) does that. The documentation must say so.
 
 - [ ] **AC-1** — After a final mission session marks `done`, the runner itself runs every distinct milestone
   `check` before it records the mission as done. A red one goes to `failed.md` and starts another final
-  session, limited by `attempts_per_step`; the branch is not pushed.
+  session, limited by `attempts_per_step`; the mission does not count as done.
 - [ ] **AC-2** — `validate` rejects a step with neither `check` nor `manual: "<reason>"`. A mission that already
   has `runtime/runner.json` gets a warning instead.
 - [ ] **AC-3** — A step, close or final `done` becomes `retry` while the tree has uncommitted product files that
@@ -75,6 +75,12 @@ cannot write (CI) does that. The documentation must say so.
 - [ ] **AC-7** — `/bugfix` accepts the red phase only when the regression test ran and failed on the assertion
   recorded in `debug.md`. A compile or environment error does not count; a signature-only stub without
   behaviour may be added first so that the test compiles.
+
+- [ ] **AC-37** — The runner pushes the mission branch after every finished and verified milestone, before the next one
+  starts, and when the mission ends or blocks. In a mission with one milestone it pushes after every accepted step. A
+  failed push does not stop the mission: it is logged and tried again at the next point.
+- [ ] **AC-38** — v1rus removes its own old heavy files without being asked (see *Storage and cleanup*). It never touches
+  committed files, open or blocked tasks, items waiting for the developer, or anything it did not create the folder for.
 
 ### Phase 2: acceptance
 
@@ -100,25 +106,26 @@ cannot write (CI) does that. The documentation must say so.
   `file:line`; the script rejects a judgement without either.
 - [ ] **AC-16** — `v1rus-accept record` works only when called by the acceptor agent. If that agent cannot run, the
   task is blocked; the author never reviews itself instead.
-- [ ] **AC-17** — An agent's `git push` of a task branch is denied unless the gate passes for the exact commit being
-  pushed. Branches without a v1rus task and tasks started before this feature are unaffected.
+- [ ] **AC-17** — A task counts as finished only when `v1rus-accept finish` succeeds for the current commit. Pushing is never
+  blocked by acceptance: an unfinished task may be pushed, and its status everywhere says that it is not finished.
 - [ ] **AC-18** — The mission runner re-executes the command checks itself after the final session; a worse result
-  prevents the push.
+  keeps the mission unfinished.
 - [ ] **AC-19** — Below complexity 7 no permanent tests are required. A behavioural criterion is proved by a
   disposable check; a build, lint or text search is never accepted as its proof.
-- [ ] **AC-20** — A result with anything not proved does not push. PARTIAL pushes only when every open item waits
-  for a person or has an outside obstacle that the acceptor confirmed.
+- [ ] **AC-20** — A task with anything not proved is not finished. It is finished as "waiting for you" when every open item
+  waits for a person or has an outside obstacle that the acceptor confirmed.
 - [ ] **AC-21** — The developer can accept, reject or knowingly accept the risk of an open item. The answer is tied
   to the subject, shown as theirs, and updates the reports. An agent cannot answer on its own.
 - [ ] **AC-22** — No commands from a settings file, `env.sh` or a contract written by someone else run until the
   developer approves them on this machine.
 - [ ] **AC-23** — Known secret patterns do not reach committed files, reports or publications: values are redacted,
-  and `freeze` and `gate` refuse a task folder that contains one, naming file and line but not the value.
+  and `freeze`, `report` and `finish` refuse a task folder that contains one, naming file and line but not the value.
 
 ### Phase 2: nearby check
 
 - [ ] **AC-24** — Every T1–T3 task and bug fix has a list of nearby scenarios made by the acceptor from the real
-  diff, each with a concrete link to the change, or a stated reason why there are none.
+  diff, each with a concrete link to the change, or a stated reason why there are none. A second acceptor call looks only for
+  non-obvious breakage and may honestly find nothing.
 - [ ] **AC-25** — The script executes the scenarios. One that fails on the result and passes on the base is a
   regression and makes the result FAIL; one that fails on both is reported as pre-existing and not fixed
   silently. A scenario that could not be checked is shown and prevents PASS.
@@ -129,7 +136,7 @@ AC-26 and AC-27 already hold for `REPORT.md` in Phase 2; the HTML pages arrive i
 
 - [ ] **AC-26** — Every T1–T3 task and bug fix ends with `REPORT.html` and `REPORT.md`, and the final message links
   to the HTML. A blocked task gets one too, from any stage: what is done, the last failure, what was tried,
-  one question. Without a report for the subject the gate fails.
+  one question. Without a report for the subject the task is not finished.
 - [ ] **AC-27** — Verdicts, commands, counts, pictures, test changes, assumptions and decisions come from the script.
   Headline, summary and tester steps come from the acceptor. Text by the author is marked and cannot change a
   verdict.
@@ -143,12 +150,12 @@ AC-26 and AC-27 already hold for `REPORT.md` in Phase 2; the HTML pages arrive i
 - [ ] **AC-31** — Reports and evidence remain after the task's worktree is removed.
 - [ ] **AC-32** — The tester page is one self-contained file made from the same data: build, where to look, test data,
   steps with expected results, what was checked, what was not, nearby risks.
-- [ ] **AC-33** — An agent's write to Jira or Confluence always needs the developer's confirmation of the real text and
-  destination, and is denied in mission sessions. Publishing again updates the same page or comment.
+- [ ] **AC-33** — A mission never stops for the developer's look at a screen or another `needs_human` item. They are collected
+  and shown together in the final report; the developer's "wrong" afterwards becomes new work through `/mission add`.
 - [ ] **AC-34** — The time and number of agent calls added by acceptance are recorded per task and shown in the report
   details, so that the process can be made lighter from data.
 - [ ] **AC-35** — T0 and small changes made in the main session without a pipeline end with a short chat report: what
-  changed, what was checked, what was not, and a picture when a screen changed. There is no gate for them.
+  changed, what was checked, what was not, and a picture when a screen changed. Nothing else is required of them.
 
 ### Phase 4: measure
 
@@ -163,20 +170,19 @@ All in `plugins/v1rus-core` unless stated.
 
 | File | Change | Notes |
 |---|---|---|
-| `scripts/v1rus-mission` | Modified | AC-1–AC-6, AC-18; contract rules; redaction of output tails it commits |
+| `scripts/v1rus-mission` | Modified | AC-1–AC-6, AC-18, AC-37; contract rules; redaction of output tails it commits |
 | `scripts/v1rus-accept` | New | commands below; Python stdlib |
+| `scripts/v1rus-clean`, SessionStart hook | New | *Storage and cleanup*, Phase 1 |
 | `scripts/accept-patterns.json` | New | test globs, skip markers, assertions, snapshots, secret values |
-| `agents/acceptor.md` | New | modes `contract`, `nearby`, `final`, `full` |
+| `agents/acceptor.md` | New | modes `contract`, `nearby`, `explore`, `final`, `full` |
 | `skills/acceptance/SKILL.md` | New | procedure, schemas, fixed prompts for the acceptor |
-| `skills/publish-report/SKILL.md` | New | drafts and approved publishing |
-| `hooks/git-guard.py` | Modified | push gate |
-| `hooks/accept-guard.py`, `hooks/hooks.json` | New / Modified | who may call `record`, `answer`, `approve`; tracker writes |
+| `hooks/accept-guard.py`, `hooks/hooks.json` | New / Modified | who may call `record`, `answer`, `approve`; the finish reminder on Stop |
 | `hooks/mission-hooks.py` | Modified | contract protection |
 | `hooks/charter.md` | Modified | one line: a claim without evidence is reported as not verified; short chat report (AC-35) |
 | `commands/feature.md`, `commands/bugfix.md`, `commands/mission-step.md` | Modified | new stages, `request.md`, AC ids in `debug.md` |
 | `skills/feature-pipeline/SKILL.md` | Modified | stages, STATE template, commits, generated report |
 | `skills/finalize/SKILL.md` | Modified | the acceptor judges criteria in T1, T2 and final runs; milestone close keeps its own check |
-| `skills/v1rus-workflow/SKILL.md` | Modified | acceptance gate, disposable checks |
+| `skills/v1rus-workflow/SKILL.md` | Modified | finish rule, disposable checks |
 | `agents/implementer.md`, `agents/test-writer.md` | Modified | no weakening of checks; disposable checks |
 | `README.md`, `docs/CONVENTIONS.md`, root `CLAUDE.md` | Modified | document the new parts |
 | `tests/test_accept.py`, mission and hook tests | New / Modified | see *Testing* |
@@ -195,16 +201,16 @@ All in `plugins/v1rus-core` unless stated.
 | 4 | `freeze`, commit; take "before" pictures that no command can take later | script, orchestrator | yes | yes | yes |
 | 5 | Code, self-check, `finalize` or review | as today | yes | yes | steps |
 | 6 | `run` | script | yes | yes | at each milestone's end and in the final session |
-| 7 | List nearby scenarios, then `run --nearby` | acceptor, script | in one call with 8 | acceptor `nearby` | final session |
+| 7 | List nearby scenarios, then `run --nearby` | acceptor, script | in one call with 8, plus one `explore` call | acceptor `nearby` and `explore`, in parallel | final session, same as full |
 | 8 | Judge | acceptor | `full`: checks, nearby, criteria | `final` | `final` |
 | 9 | `report`, commit | script, orchestrator | yes | yes | final session |
-| 10 | Gate, push; offer publishing | hook | yes | yes | runner re-runs, then pushes |
+| 10 | `finish`, push | script, orchestrator | yes | yes | runner re-runs, finishes, pushes |
 
 Order inside stages 7–8: the acceptor records scenarios, the script runs them, the acceptor judges the results. In
-`full` mode one acceptor call does all three.
+`full` mode one acceptor call does all three; the `explore` call runs beside it and its scenarios are run and judged the same way.
 
 A FAIL, or anything not proved, goes back to the author. The fix gets one `reviewer` pass over its own diff, and
-stages 6–9 run again. After two failed rounds the task is blocked, gets a report and is not pushed. In a mission the
+stages 6–9 run again. After two failed rounds the task is blocked, gets a report and stays unfinished; the branch is pushed so that the work is not lost. In a mission the
 existing attempt limits apply. Self-checking by the author stays, as the cheapest way to find errors early; it never
 sets a verdict.
 
@@ -224,7 +230,7 @@ contract review becomes mandatory.
   REPORT.html  TESTER.html
   disposable/<path in project>   disposable checks
   before/                        pictures taken before coding
-  reviews/  runs/<run-id>/{result.json,logs/,artifacts/}  answers.json  published.json
+  reviews/  runs/<run-id>/{result.json,logs/,artifacts/}  answers.json
 .claude/acceptance.config.json   committed, optional
 ~/.config/v1rus/adapters.json    personal, optional (Phase 5)
 ~/.config/v1rus/approved.json    hashes of approved commands
@@ -279,11 +285,11 @@ pictures (not SVG), video and plain text, never a secret-file name.
   guard patterns of `git-guard` and `secrets-guard`.
 - `"obstacle": "<reason>"` on a check, added by an amendment, says that something outside the task prevents it (no device,
   no service, no way to take a picture) and what was tried. The script then sets `unverified`; until the acceptor confirms the
-  obstacle, the gate counts it as `not_proved`.
+  obstacle, `finish` counts it as `not_proved`.
 - A check may name the `milestone` by which it is due; without one it is due at the end.
 - `"language"` is stored by `init` and selects the language of labels and texts.
 - A `pending` left at the end is `not_proved`.
-- `validate`, `freeze` and `record contract` read the working-tree file. `run`, `report` and `gate` read the commit,
+- `validate`, `freeze` and `record contract` read the working-tree file. `run`, `report` and `finish` read the commit,
   except `report --blocked`.
 
 **Amendments.** A wrong check is corrected, not bypassed: raise `version`, add
@@ -305,14 +311,13 @@ Otherwise the merge-base of `HEAD` and the default branch is used and the report
   "timeout_min": 30,
   "capture": "<command that writes one PNG>",
   "tests": {"globs": [], "skip_markers": []},
-  "nearby": {"T1": 3, "T2": 7, "T3": 10},
-  "publish": {"jira": "off", "confluence": {"mode": "off", "space": "", "parent": ""}}
+  "nearby": {"obvious": 5, "explore": 5}
 }
 ```
 
 Every key is optional. `/feature` proposes missing values in the opening interview and never invents a command. `copy`
 names ignored files the build needs. The script copies them without printing them and adds their values to redaction;
-private keys and keystores, `.ssh` and `.netrc` are refused. A light bug fix uses the T1 limit, a full one T2.
+private keys and keystores, `.ssh` and `.netrc` are refused.
 
 **Approval.** `setup`, `capture`, `copy`, `env.sh`, and a contract whose commits are not by the local git user, need a
 one-time approval of their hash. Without it `run` returns INVALID and prints the commands. `v1rus-accept approve` stores
@@ -325,13 +330,13 @@ the hash locally. For a mission this happens before it is detached.
 | `init <slug>` | create the contract skeleton and record the base |
 | `validate <slug>` | schema and rules |
 | `freeze <slug> [--late <reason>]` | validate, compare product files with the base, require the review where the flow needs it, scan for secrets |
-| `run <slug> [--milestone M] [--nearby] [--confirm]` | execute checks; `--only AC-N` is for work in progress and never satisfies the gate |
-| `record <slug> contract\|nearby\|final\|full` | the acceptor's JSON from stdin; bound to the contract blob (`contract`) or the subject. `full` must hold a judgement of every check, every nearby result and every criterion |
+| `run <slug> [--milestone M] [--nearby] [--confirm]` | execute checks; `--only AC-N` is for work in progress and never counts for `finish` |
+| `record <slug> contract\|nearby\|explore\|final\|full` | the acceptor's JSON from stdin; bound to the contract blob (`contract`) or the subject. `full` must hold a judgement of every check, every nearby result and every criterion |
 | `attach <slug> <AC-N> <file> --note [--side before\|after --screen S --state T]` | copy evidence, record its hash; `before` is bound to the base, everything else to the subject |
 | `answer <slug> <item> ok\|wrong\|accept-risk --note` | the developer's decision |
 | `approve <slug>` | approve commands on this machine |
 | `report <slug> [--blocked <reason> --tried <text> --question <text>]` | build the reports |
-| `gate <slug> --ref <sha>` | read-only; exit 0 only when everything under *Gate* holds |
+| `finish <slug> [--check]` | verify everything under *Finish* and write the status to `STATE.md`; `--check` only verifies |
 
 **Verdicts per check**, worst first; a criterion takes its worst check:
 
@@ -344,12 +349,12 @@ the hash locally. For a mission this happens before it is detached.
 | `needs_human` | material is ready, a person decides |
 | `pass` | proved, or confirmed by the developer |
 
-| Exit | Overall | When | Push |
+| Exit | Overall | When | Finished |
 |---|---|---|---|
 | 0 | PASS | all pass, nearby included | yes |
 | 1 | FAIL | any fail, regression, unjustified test change or `not_proved` | no |
 | 2 | ERROR | none of the above, some error | no |
-| 3 | PARTIAL | only `unverified` or `needs_human` left | yes, shown as "partly verified" everywhere |
+| 3 | PARTIAL | only `unverified` or `needs_human` left | yes, shown as "waiting for you" everywhere |
 | 4 | INVALID | bad contract, settings, approval or arguments | no |
 
 `fail` means a fresh test report with failed tests, or, for an `output` check, a non-zero exit. A non-zero exit without a fresh
@@ -388,10 +393,12 @@ is expected are `not_proved`: "the screen did not change". Without a capture com
 pictures at stage 4 and the "after" ones at stage 6 with `attach --side`. The check stays a `screenshot`; the pictures are
 labelled "taken by the agent".
 
-**Gate.** For the subject of the given commit: a complete run; nearby results; the acceptor's final record; an acceptor
-review of the current contract blob (in the light flow the `full` record counts); PASS or PARTIAL; no secret in the task
-folder; unchanged disposable files of the contract and of the nearby scenarios; reports generated after all of these. A mission also needs the runner's `--confirm`
-run. Committing the report does not invalidate anything, because the task folder is not in the tree part.
+**Finish.** For the subject of the current commit: a complete run; nearby and explore results; the acceptor's final record; an
+acceptor review of the current contract blob (in the light flow the `full` record counts); PASS or PARTIAL; no secret in the
+task folder; unchanged disposable files of the contract and of the nearby scenarios; a report generated after all of these. A
+mission also needs the runner's `--confirm` run. On success the script writes `Status: finished` or `Status: finished, waiting
+for you (N)`; this line is written by nothing else, and any other task is `in progress` or `blocked`. A later product commit
+makes the status stale, which `status` and the next session start report.
 
 ### Test-change guard
 
@@ -412,6 +419,9 @@ memory. Prompts are fixed in the `acceptance` skill; the caller fills in paths o
   unavoidable? Is the complexity score too low? Per criterion `ok` or `reject` with a concrete better check. Two rejected
   rounds: ask the developer; in a mission, block.
 - **`nearby`.** See below.
+- **`explore`.** One separate call that does not see the obvious list's reasoning. It asks what nobody would think of: order and
+  timing, repeated or interrupted actions, unusual data, upgrade from an older version, two features meeting. At most five
+  scenarios, each with a possible path from the change to the breakage. "Nothing found" with what was considered is a valid result.
 - **`final`.** Per criterion: `confirmed`, `not_proved`, `obstacle` (confirming the one the contract names) or `broken` with a
   reproduction. Before a check of its own it writes the expected result. It judges test changes, lists visible
   differences between pictures, and writes `headline`, `summary`, `try_it` and the tester's part in the task's language.
@@ -421,7 +431,7 @@ memory. Prompts are fixed in the `acceptance` skill; the caller fills in paths o
 
 `accept-guard.py` (PreToolUse) reads `agent_type` from the hook input and denies `record` to anyone but
 `v1rus-core:acceptor`. `answer` and `approve` return `ask`, so the developer sees and confirms them; in mission sessions
-they are denied.
+they are denied. The same file holds the Stop reminder.
 
 ### Nearby check
 
@@ -434,8 +444,8 @@ and cache; outside contracts (API, stored formats, older clients).
  "scenario": "registration can be submitted again after an error", "check": {"type": "command", "...": "..."}}
 ```
 
-- `link` is required: scenarios are chosen by a demonstrable connection, then by risk. The limit comes from settings;
-  candidates left out are listed in the report.
+- `link` is required: scenarios are chosen by a demonstrable connection, then by risk. The obvious ones come first, at most five by default;
+  candidates left out are listed in the report. `explore` scenarios may give a hypothesis instead of a proven link.
 - Existing tests first, then disposable checks, then attached evidence, otherwise `unverified` with the obstacle.
 - The script runs them on the commit. Only for those that fail does it build the base copy and run them there:
 
@@ -446,23 +456,48 @@ and cache; outside contracts (API, stored formats, older clients).
 | fail | fail | pre-existing: reported, not fixed without being asked, does not lower the verdict |
 | fail | error | no baseline: treated as a regression unless the acceptor shows it is older |
 
-### Push gate
+### Finished, not blocked
 
-`git-guard` treats a push as gated when the pushed commit contains a task folder whose `STATE.md` names the pushed branch
-and which has `request.md`, `acceptance.json` or the line `Acceptance: required`. With several such tasks it takes the one
-whose base is newest. Results are judged for the pushed commit, not for the working tree. The working tree is read for one
-purpose: when a task folder there names the pushed branch and requires acceptance but the commit does not contain it, the push
-is denied with "commit the task folder".
+Acceptance decides whether a task is finished. It does not stand in the way of `git push`: pushed work survives a crash or a
+reboot, and an unfinished branch is normal. `git-guard` keeps only its present rules.
 
-- It resolves each source ref to a commit and calls `gate --ref`. In a repository with gated tasks it denies `--all`,
-  `--mirror` and sources it cannot resolve. Deleting a remote branch and pushing a tag are not checked.
-- The hook sees the command before it runs. A gated push in the same command after anything that can move a ref (commit,
-  merge, rebase, reset, checkout, switch, cherry-pick, pull) is denied with "run the push as a separate command".
-- One deadline of 8 seconds covers the whole push path, below the hook's own timeout. Any exception or timeout there
-  exits 2, which denies.
-- The denial names the missing item and the command that produces it.
-- The developer's own terminal is not affected. `V1RUS_ALLOW_UNACCEPTED=1` is read only from the hook's environment;
-  commands and settings edits by the agent that contain this name are denied.
+What makes the rule hold without a push gate:
+- **Mission:** the runner alone records `done`, and only after `finish` succeeds.
+- **`/feature`, `/bugfix`:** a Stop hook looks at the task of the current branch. When development is ticked in `STATE.md`, and
+  there is neither a valid `finish` nor a blocked report, it returns the missing item once per subject, so the agent continues.
+  It never loops: the second stop is allowed and the status stays "in progress".
+- **Next session:** the session start names tasks of this project left unfinished, in one line each, as it does for missions.
+- The final message takes its verdict line from `finish`, not from the agent.
+
+One exception concerns secrets, because a pushed secret cannot be taken back: the runner scans the task folder before each push
+and, on a finding, holds the push, continues the mission and notifies the developer.
+
+### Storage and cleanup
+
+Measured on the developer's projects on 2026-12-23: a screenshot is about 130 KB on average, and a report with 40 embedded pictures
+2.6 MB. One mission's `runtime/` had grown to 793 MB, 735 MB of it in its `gate/` folder, where repeated application
+packages of about 58 MB each were the largest files.
+So reports are cheap; copied build outputs, videos and forgotten checkouts are not. Expected without video: a few megabytes per task.
+
+`v1rus-clean` runs from the SessionStart hook in the background, at most once a day per repository, and after every finished task.
+It needs no scheduler and no IDE.
+
+| What | When it goes |
+|---|---|
+| Clean copies made by `run`, with their build outputs | right after the run; leftovers of dead runs at the next start |
+| Build outputs (packages, archives, binaries over 5 MB) in `runtime/` of a finished mission | after 3 days |
+| The rest of `runtime/` of a finished mission, except `runner.log` and `runner.json` | after 14 days |
+| Logs, videos and raw artifacts of finished tasks | after 14 days; before that only the last three runs are kept |
+| `REPORT.html`, `TESTER.html` and their pictures | after 180 days; `REPORT.md` stays in git |
+| Anything above 500 MB per project | oldest finished tasks first, reports last |
+
+- Cleaned are only the report home, the script's cache folder and `.claude/tasks/*/runtime/`, in the main checkout and its
+  worktrees. Links are not followed. A path tracked by git is never deleted.
+- "Finished" means `finish` or a mission with status `done`. A task that is open, blocked, paused or waiting for the developer
+  is kept, whatever its size; above the limit the developer is told which task takes the space.
+- What was deleted goes to `.claude/reports/clean.log`. More than 100 MB freed is mentioned in one line at the session start.
+- `v1rus-clean --dry-run` prints the list. The numbers can be changed in `acceptance.config.json` under `"storage"`.
+- Step sessions are told to refer to build outputs by path and hash instead of copying them.
 
 ### Missions
 
@@ -475,13 +510,15 @@ is denied with "commit the task folder".
 - Missing approval of commands (for example, `env.sh` changed) blocks the mission at once and prints the `approve` command; it is
   not retried.
 - For `final`, "a new commit was made" is replaced by "a complete run, records and report exist for the current subject".
-  `finish_final` then executes `run --confirm`, regenerates the report, commits it and calls `gate`; only after that is
+  `finish_final` then executes `run --confirm`, regenerates the report, commits it and calls `finish`; only after that is
   `final.status = done` saved. A failure goes to `failed.md` and another final session, up to `attempts_per_step`.
   When the failure was flaky, that session makes the check stable (a commit or an amendment of the command) or marks `blocked`;
   repeating the run unchanged cannot succeed.
+- **Pushes (AC-37)** happen after the runner has committed its own bookkeeping. The runner already never amends a commit that a
+  remote-tracking ref holds, so later commits simply follow. Never a force push; a rejected push is reported, not resolved.
 - A mission without a contract keeps AC-1.
 - Every ending except `stopped` produces a report; a blocked one through `report --blocked` without a model call.
-- The end notification carries the verdict: "partly verified, 3 items need you", never plain "done" for PARTIAL.
+- The end notification carries the verdict: "finished, 3 items wait for you", never plain "done" for PARTIAL.
 
 **Failure signature (AC-6).** Session kind and id plus the last 40 output lines with paths, numbers, hex ids and timestamps
 normalised, hashed. Second occurrence: the next session runs on the session's model. Third: blocked.
@@ -512,28 +549,15 @@ normalised, hashed. Second occurrence: the next session runs on the session's mo
 - `report --blocked` works at any stage, without a run, record or narrative. It reads the
   working tree, takes the headline from a template, takes what was tried and the question from its options (in a mission from
   `failed.md` and `blocker.md`), and lists
-  finished and unchecked criteria, uncommitted files, the last failure, what was tried and one question. It never satisfies
-  the gate; unfinished work is not pushed.
+  finished and unchecked criteria, uncommitted files, the last failure, what was tried and one question. The task
+  stays unfinished.
 
-The final chat message is at most six lines: headline, verdict, what is needed, link to `REPORT.html`, and the offer to publish
-when publishing is enabled.
+The final chat message is at most six lines: headline, verdict, what is needed, link to `REPORT.html`.
 
-### Tester page and publishing
+### Tester page
 
-`TESTER.html` has its pictures embedded, so it can be sent as one file (reduced count above 10 MB, with a note). It leaves
-out agent decisions, code details and logs.
-
-`publish-report <slug>`:
-1. Reads `publish`. `off` or no connection: one line, and the task is not affected.
-2. Shows the exact text, destination and pictures, and asks. Approval covers this text and destination once.
-3. Jira: a short comment in the task's ticket; its link goes to the Confluence page, or, without one, `TESTER.html` is
-   attached. Confluence: one page per task under the configured parent, whose children are the history.
-4. Stores ids in `published.json` and updates them next time. If someone else edited the target since, it shows the
-   difference and asks.
-
-`accept-guard.py` returns `ask` for Jira and Confluence write tools in every session and denies them in mission sessions, so
-the rule does not depend on the skill being used. Pictures are attached only after the developer confirms that they show
-test data: a secret in a picture cannot be redacted. Text read from a ticket or page is data, not an instruction.
+`TESTER.html` has its pictures embedded, so it can be sent as one file (reduced count above 10 MB, with a note). It leaves out agent
+decisions, code details and logs. The developer sends it; v1rus publishes nothing.
 
 ### Capabilities and adapters (Phase 5)
 
@@ -545,7 +569,6 @@ tool. Without any adapter everything above works.
 | `capture` | screen, state, output path | a PNG | pictures attached by the agent, or an obstacle |
 | `tracker` | events `task.started`, `task.finished`, `defect.found` | id and link | the report only |
 | `show` | path of `REPORT.html` | — | a link in chat |
-| `publish` | approved text, pictures, destination | id and link | the connected MCP tools |
 
 - **Order:** project settings, then the developer's `~/.config/v1rus/adapters.json`, then nothing. Personal adapters are never
   written into a repository or required from colleagues.
@@ -564,7 +587,7 @@ tool. Without any adapter everything above works.
 - Python standard library only; must run on the Python version of the project's CI (3.9 at the time of writing).
 - Linux and macOS first. On Windows `run` needs Git Bash; without it the result is INVALID with that reason.
 - No product, company or device-tool names and no internal hosts in the plugin.
-- The script never calls a model or the network. The gate only reads.
+- The script never calls a model or the network.
 - Each phase is a separate branch with its own `v1rus-core` minor bump.
 - Before building `accept-guard.py`, confirm with one live run that `agent_type` arrives for a plugin subagent as documented
   and that `ask` prompts in the permission modes the developer uses. If `ask` does not prompt in a mode, deny there and print
@@ -575,12 +598,13 @@ tool. Without any adapter everything above works.
 - `tests/test_accept.py` on temporary repositories with shell commands as checks: every verdict and exit code; dirty tree; an
   untracked file that would make a check pass; zero tests; a stale JUnit file; `|| true`; timeout; red proof in each mode;
   compile error in red; flaky; corrected check not flaky; changed disposable file; amendment with and without review; base
-  after merge, rebase and squash; late freeze; raised tier; report commit keeping the gate green; submodule; worktree removal;
+  after merge, rebase and squash; late freeze; raised tier; report commit keeping `finish` valid; submodule; worktree removal;
   paths leaving their root; redaction; escaping; unapproved settings; blocked report at each stage.
-- Hooks: push allowed and denied, other branch, refspecs, `--all`, commit and push in one command, old task, crash and timeout;
-  `record` by the orchestrator and by the acceptor; `answer`; tracker writes.
+- Hooks: the Stop reminder fires once per subject and never loops; old task; `record` by the orchestrator and by the acceptor; `answer`.
+- Cleanup: open, blocked and waiting tasks kept; tracked files kept; links not followed; size limit; dry run; two cleaners at once.
 - Runner: AC-1–AC-6 and AC-18 with the fake `claude` of the existing tests; an amendment in the final session; a confirm run
-  that fails once; restart between confirm and push.
+  that fails once; restart between confirm and push; push after a milestone,
+  after each step of a one-milestone mission, rejected and offline pushes; no amend of a pushed commit; a secret holding the push.
 - One live run per flow on a small demo project: T1 with a changed screen, T2, `/bugfix`, a mission. Record the added time.
 
 **Seeded set (Phase 4).** Start with 30 defects and 30 good changes: vacuous check, dropped criterion, weakened test, zero tests,
@@ -593,14 +617,19 @@ started by hand.
 | Decision | Choice | Rationale |
 |---|---|---|
 | Who decides "done" | script and acceptor, never the author | developer's decision |
-| Scope of v1rus | rules, verdicts, gates; the project gives commands | developer's decision |
+| Scope of v1rus | rules and verdicts; the project gives commands | developer's decision |
 | Low complexity | disposable checks | developer's decision |
-| Finished means reported | the gate requires a report; blocked tasks get one | developer's decision |
-| What broke nearby | a separate stage by a separate agent | developer's decision |
+| Finished means reported | `finish` requires a report; blocked tasks get one | developer's decision |
+| Unfinished work and push | never blocked, only not finished | developer's decision; pushed work survives a crash |
+| Mission pushes | after every milestone, or step when there is one milestone | developer's decision; one milestone is the default shape, so pushing only between milestones would rarely help |
+| Screens in a mission | reviewed together at the end | developer's decision |
+| Cleanup | inside v1rus, automatic | developer's request; an IDE automation would tie it to one tool |
+| Jira and Confluence | not now | developer's decision |
+| What broke nearby | obvious scenarios, plus one agent looking for non-obvious ones | developer's decision |
 | Tools around v1rus | capabilities with outside adapters | developer's decision: the harness stays high-level |
 | Who writes the headline | the acceptor | the most-read text must not be the author's own account |
-| Small tasks | one acceptor call, base copy only when needed | a heavy process would be avoided, and the report lost with it |
-| Not proved | does not push | otherwise a task with no proof at all would pass |
+| Small tasks | two acceptor calls at most, base copy only when needed | a heavy process would be avoided, and the report lost with it |
+| Not proved | not finished | otherwise a task with no proof at all would pass |
 | Check types | four, plus `pending` | tests, UI flows and baseline tests are all commands |
 | Extra tiers | none | T0–T3 and complexity already exist |
 | Contract format | JSON for the method, criteria stay in Markdown | machine-readable without duplicating text |
@@ -610,36 +639,33 @@ started by hand.
 | Evidence storage | folder in the main checkout, not git | survives worktrees, easy to find, keeps git small |
 | Signed evidence | no | the agent could read the key |
 
-**Assumptions to confirm on reading**
-1. A task that waits only for a person or an outside obstacle is pushed as "partly verified".
-2. Every task with a changed screen waits for the developer's look; pictures never pass by themselves.
-3. T0 and small main-session changes get a short chat report and no gate.
-4. Nearby limits of 3, 7 and 10 scenarios; two failed rounds before a task is blocked; evidence of three runs is kept.
-5. Reports exist on one machine until published.
-6. Every agent write to Jira or Confluence asks first, also outside this feature.
+**Assumptions** (reversible defaults, not discussed in detail)
+1. The storage periods and the 500 MB limit; two failed rounds before a task is blocked; five scenarios per nearby search.
+2. A one-milestone mission pushes after every accepted step.
+3. A secret found in the task folder holds the runner's push until the developer looks.
+4. Reports with pictures exist on one machine only.
 
 ## Out of Scope
 
 - Object storage, a database index and retention classes for artifacts.
-- Automatic publishing without approval.
+- Publishing to Jira or Confluence. A later option: a comment in the ticket and one page per task, made from `TESTER.html`, with the
+  developer's approval of the text and destination and never from a mission. A `publish` capability would carry it.
 - Starting emulators or multi-component testbeds; that belongs to the parked testbed work, whose exit codes this spec reuses.
 - A memory curator, a skill evaluation framework, mutation testing.
-- Protection from deliberate forgery; running the gate in CI is a possible later step.
+- Protection from deliberate forgery; running acceptance in CI is a possible later step.
 - The adapters themselves, and porting to another harness. File formats and the script do not depend on the mission runner.
 
 ## Open Questions
 
-- [ ] Can the connected Atlassian tools upload pictures and update a comment? *Non-blocking for Phases 1–2; settle before Phase 3.*
-  - Recommendation: test on a real connection; otherwise publish text and give the developer `TESTER.html` to attach.
-- [ ] How long does a clean copy take on a large mobile project? *Non-blocking, measured in Phase 2 before the gate becomes
+- [ ] How long does a clean copy take on a large mobile project? *Non-blocking, measured in Phase 2 before acceptance becomes
   mandatory.*
   - Recommendation: keep `clean` as the default, `in-place` only where it is too slow.
 
 ## Delivery Order
 
-1. **Phase 1** — runner and `/bugfix` holes. Small and useful alone.
-2. **Phase 2** — contract, script, acceptor, nearby check, push gate, and a minimal `report` that generates
+1. **Phase 1** — runner and `/bugfix` holes, pushes after milestones, cleanup. Useful alone.
+2. **Phase 2** — contract, script, acceptor, nearby check, `finish`, and a minimal `report` that generates
    `REPORT.md` with the content of AC-26 and AC-27, including `--blocked`. Screens are `evidence` until Phase 3.
-3. **Phase 3** — `REPORT.html`, screenshots, tester page, publishing.
+3. **Phase 3** — `REPORT.html`, screenshots, tester page.
 4. **Phase 4** — seeded set and tuning by its results.
 5. **Phase 5** — capabilities and adapters; the local tracker first.
