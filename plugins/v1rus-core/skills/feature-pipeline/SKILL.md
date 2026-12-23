@@ -76,8 +76,8 @@ what you ask, not how much.
 
 1. **Recon first** (below). Nothing the code, the project's sources or an earlier interview file can
    answer is asked.
-2. **Ask in rounds** of up to four questions per `AskUserQuestion` call, each with the recommended
-   option first and what a wrong pick costs. Ask everything that changes the result: goal and scope
+2. **Ask in rounds** of up to four questions, each with the strongest of at least five candidates (the
+   charter's rule on choices), the recommended option first, and what a wrong pick costs. Ask everything that changes the result: goal and scope
    readings, acceptance criteria, edge-case behaviour you would otherwise guess, and every access gap the
    preflight and recon found (*Access and environment* below) — the interview is the last time the
    developer is sure to be there. Fold each round's answers in before the
