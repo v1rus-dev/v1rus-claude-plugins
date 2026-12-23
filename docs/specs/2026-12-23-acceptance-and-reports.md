@@ -80,7 +80,8 @@ cannot write (CI) does that. The documentation must say so.
   starts, and when the mission ends or blocks. It does not push after single steps. A
   failed push does not stop the mission: it is logged and tried again at the next point.
 - [ ] **AC-38** — v1rus removes its own old heavy files without being asked (see *Storage and cleanup*). It never touches
-  committed files, open or blocked tasks, items waiting for the developer, or anything it did not create the folder for.
+  committed files, open or blocked tasks, items waiting for the developer, or anything outside its own
+  folders and the project's recorded list of rebuildable outputs.
 
 ### Phase 2: acceptance
 
@@ -491,8 +492,15 @@ It needs no scheduler and no IDE.
 | `REPORT.html`, `TESTER.html` and their pictures | after 180 days; `REPORT.md` stays in git |
 | Anything above 500 MB per project | oldest finished tasks first, reports last |
 
-- Cleaned are only the report home, the script's cache folder and `.claude/tasks/*/runtime/`, in the main checkout and its
-  worktrees. Links are not followed. A path tracked by git is never deleted.
+- **Works in any project without setup.** The table covers v1rus's own folders and is the same everywhere. What else grows in a
+  particular project the agent finds itself: at the end of a task, when the project's ignored files exceed the limit, it looks for
+  outputs that the project's own tools can rebuild (from the build files and ignore rules), and records them in
+  `acceptance.config.json` under `"storage": {"rebuildable": []}`. The report names every new entry. From then on `v1rus-clean`
+  handles them like build outputs, when no task or build is running.
+- An entry must be ignored by git, inside the project and rebuildable by a known project command. Settings, keys, local
+  databases, downloaded data and anything doubtful are never recorded; they are only mentioned with their size.
+- Apart from that list, cleaned are only the report home, the script's cache folder and `.claude/tasks/*/runtime/`, in the main
+  checkout and its worktrees. Links are not followed. A path tracked by git is never deleted.
 - "Finished" means `finish` or a mission with status `done`. A task that is open, blocked, paused or waiting for the developer
   is kept, whatever its size; above the limit the developer is told which task takes the space.
 - What was deleted goes to `.claude/reports/clean.log`. More than 100 MB freed is mentioned in one line at the session start.
@@ -601,7 +609,8 @@ tool. Without any adapter everything above works.
   after merge, rebase and squash; late freeze; raised tier; report commit keeping `finish` valid; submodule; worktree removal;
   paths leaving their root; redaction; escaping; unapproved settings; blocked report at each stage.
 - Hooks: the Stop reminder fires once per subject and never loops; old task; `record` by the orchestrator and by the acceptor; `answer`.
-- Cleanup: open, blocked and waiting tasks kept; tracked files kept; links not followed; size limit; dry run; two cleaners at once.
+- Cleanup: open, blocked and waiting tasks kept; tracked files kept; links not followed; size limit; dry run; two cleaners at once; a rebuildable
+  entry that is tracked, outside the project or in use is skipped.
 - Runner: AC-1–AC-6 and AC-18 with the fake `claude` of the existing tests; an amendment in the final session; a confirm run
   that fails once; restart between confirm and push; push after a milestone
   and none after a step, rejected and offline pushes; no amend of a pushed commit; a secret holding the push.
