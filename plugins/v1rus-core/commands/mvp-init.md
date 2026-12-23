@@ -25,7 +25,7 @@ All task paths below are under `.claude/tasks/mvp-init/`.
 1. **Where are we.** `pwd`, list the directory including dotfiles, and check for an existing project
    (`pubspec.yaml`, `settings.gradle*`, `package.json`, `*.xcodeproj`, `Package.swift`, `Cargo.toml`)
    and for a git repo.
-   - Empty, or only `README` / `LICENSE` / `.git` / `.claude` → proceed.
+   - Empty, or only `README` / `LICENSE` / `.git` / `.claude` / the design package `design/` → proceed.
    - **A real project is already here** → stop. This command creates a new one; it does not
      retrofit an existing codebase. Ask (`AskUserQuestion`): create the project in a named
      subdirectory, or abort and use `/feature` to add to what exists.
@@ -59,7 +59,7 @@ The brief records:
 | Offline requirement | none for an MVP |
 | Localisation | one locale, but string resources wired from the start |
 | Analytics / crash reporting | deferred |
-| Design source | Figma link if given; otherwise the stack's design-system defaults |
+| Design source | the `design/` package or a Figma link if there is one; otherwise the stack's design-system defaults |
 | App identifier + display name | derive from the product name, confirm in the gate |
 | Minimum platform versions | the stack layer's current baseline |
 | Repository | existing repo if one is here, otherwise `git init` in Phase 8 |

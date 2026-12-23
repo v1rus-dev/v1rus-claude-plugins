@@ -57,7 +57,7 @@ with a one-line reason in `STATE.md`; the tier sets how much process runs:
 |---|---|---|---|
 | Requirements | from the description and code, no gap-check | + `expert-reviewer` (lens: product) gap-check | as T2 |
 | 1. Plan | about one page: touched layers + complexity | full plan across every layer | milestone outline + full plan of the first milestone (rolling wave), `challenger` (`mode: red-team`) on it |
-| 2. Design | only with a Figma link in `requirements.md` | Figma link, or UI-heavy and asked for | as T2 |
+| 2. Design | when `requirements.md` names a design source (phase 2 below) | same | same |
 | 7. Quality | one `reviewer` pass + one fix round | `finalize` | `finalize` |
 | 4–8. Development to report | in this session | in this session | **mission**: milestone by milestone, one fresh session per step, run by `v1rus-mission`; it plans later milestones and revises its plan itself (Phase 3a) |
 | 8. Report | short: what changed, files, verification, assumptions | full | written by the mission's final session |
@@ -100,7 +100,7 @@ Before the first question, gather what already exists, from every source class P
 | Code | the touched modules and their patterns, similar features, related TODOs (`ast-index`; `explorer` for broad sweeps) |
 | Tracker | the ticket, its epic, linked and duplicate issues, comments, earlier issues on the same area |
 | Wiki / docs | specs, ADRs, API contracts, agreed behaviour for this feature or module (repo `docs/` included) |
-| Design | the Figma frames for the screens involved, the design-system components they use |
+| Design | the design package in the repo (`design/`), the Figma frames for the screens involved, the design-system components they use |
 | Code host | recent PRs and review threads on the touched modules, open PRs that overlap |
 | Monitoring | for a bug: stack traces, frequency, affected versions and devices |
 
@@ -253,13 +253,19 @@ writes the milestone outline and details the first milestone only). Outputs:
 verification steps). The plan's complexity section carries the 1–10 score. Checkpoint `plan`.
 
 ### 2. Design (optional) — `designer`
-Run it when any holds, else tick `design — skipped (<reason>)`:
-- a Figma link is in `requirements.md`;
-- Figma MCP is present, no link was given, and the developer supplied one in the opening interview;
-- the task is UI-heavy and the user asked for a design (designer works from the existing design
-  system without Figma).
+Run it when `requirements.md` names a design source, else tick `design — skipped (<reason>)`:
+- a Figma link;
+- approved screens in the design package (`design/`, or the folder the project's `CLAUDE.md` names);
+- `Design: compose from existing components` — chosen in the opening interview;
+- `Design: order in the approved style` — chosen in the interview: follow
+  the `v1rus-core:design` skill here, then `designer` with the accepted screen. At
+  T3 the step that builds the screen does it.
 
-Inputs: slug, task folder, Figma link if any, stack + profile. Output: `design-spec.md`. If it lands
+The pipeline never creates a visual style. A screen whose need shows up only during the work goes by the
+`v1rus-core:design` skill. `designer` returns blocked because there is no style to work from → stop and
+ask the developer: the style is theirs to make (a mission step is parked instead).
+
+Inputs: slug, task folder, the design source, stack + profile. Output: `design-spec.md`. If it lands
 after the plan, the implementer gets both.
 
 ### 3. Confirmation gate
@@ -274,7 +280,7 @@ Record `Complexity: N`. At ≤6 tick `tests-written` as `skipped — complexity 
 `confirmation-gate`.
 
 **→ Milestone `plan`:** commit `requirements.md`, `requirements-raw.md`?, `architecture-plan.md`,
-`test-plan.md`, `design-spec.md`?, `STATE.md` as `[<slug>] plan: <feature>`.
+`test-plan.md`, `design-spec.md`?, `design-draft/`?, the changed design package files?, `STATE.md` as `[<slug>] plan: <feature>`.
 
 ### 3a. T3 — hand off to a mission
 
@@ -328,7 +334,7 @@ sessions, not here.
    moves the step to the session's model by itself; planning and final sessions always use it.
    `mcp` (optional, default `false`): step sessions start without MCP servers to keep every turn
    light; set `true` only when the step must read a source live (a design file) rather than from
-   `requirements.md` / `design-spec.md`.
+   `requirements.md` / `design-spec.md`. Ordering a screen in OpenDesign does not need it.
 
    Steps: each one verifiable unit that leaves the build green, ordered by `after`. Size: one coherent
    piece of work, typically one plan section — a few hundred changed lines in about 5–20 files, under
