@@ -42,7 +42,7 @@ Create `.claude/tasks/mvp-init/` and write `project-brief.md`. Derive everything
 scaffold and cannot be defaulted.
 
 **Question discipline:** ask everything that changes the scaffold now, in rounds of up to four
-questions (`AskUserQuestion`, recommended option first), and close with the assumption list. Priority order for what is worth a question: the stack (only if the platforms do not settle it),
+questions (the strongest of at least five candidates each, recommended first), and close with the assumption list. Priority order for what is worth a question: the stack (only if the platforms do not settle it),
 the backend reality, the auth method. Everything you decide without asking goes into an
 `## Assumptions` section of the brief — one line each, in the form
 `ASSUMPTION: <choice> — <why> — <how to reverse it>` — and is repeated in the final report.

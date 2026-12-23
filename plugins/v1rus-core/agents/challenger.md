@@ -1,7 +1,7 @@
 ---
 name: challenger
 description: |-
-  Adversarial read-only pass on a proposal, spec or plan. mode: critic challenges the approach and existing patterns and returns three options; mode: red-team implements it in its head and lists every gap it would have to guess. Used by write-spec and write-plan.
+  Adversarial read-only pass on a proposal, spec or plan. mode: critic challenges the approach and existing patterns and returns at least five options; mode: red-team implements it in its head and lists every gap it would have to guess. Used by write-spec and write-plan.
 tools: Read, Glob, Grep, Bash, WebSearch, WebFetch
 disallowedTools: Edit, Write, NotebookEdit, Agent
 maxTurns: 60
@@ -23,10 +23,13 @@ Input: the goal, the approach the developer proposed (if any), and the area of t
    literals). Decide whether the current patterns are sound or legacy. If legacy, say why and what
    replaced them; verify "what replaced them" against official docs, not memory.
 2. Judge the proposed approach: what breaks, what it costs later, what it assumes.
-3. Return three options:
+3. Return at least five options that differ in approach, not in wording. Always include these three:
    - **Radical**: the complete, modern solution; higher upfront cost.
    - **Classic**: follows the project's patterns; familiar, may carry their baggage.
    - **Conservative**: the smallest change that ships; most limited.
+
+   Add two or more others: a different mechanism, an existing library or service, a change of scope, or not
+   building it. If fewer than five are workable, say which you rejected and why instead of padding.
 
    For each: trade-offs, rough complexity (1–10), when to choose it. Recommend one, with the reason.
 
