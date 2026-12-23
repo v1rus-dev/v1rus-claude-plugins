@@ -77,7 +77,7 @@ cannot write (CI) does that. The documentation must say so.
   behaviour may be added first so that the test compiles.
 
 - [ ] **AC-37** — The runner pushes the mission branch after every finished and verified milestone, before the next one
-  starts, and when the mission ends or blocks. In a mission with one milestone it pushes after every accepted step. A
+  starts, and when the mission ends or blocks. It does not push after single steps. A
   failed push does not stop the mission: it is logged and tried again at the next point.
 - [ ] **AC-38** — v1rus removes its own old heavy files without being asked (see *Storage and cleanup*). It never touches
   committed files, open or blocked tasks, items waiting for the developer, or anything it did not create the folder for.
@@ -603,8 +603,8 @@ tool. Without any adapter everything above works.
 - Hooks: the Stop reminder fires once per subject and never loops; old task; `record` by the orchestrator and by the acceptor; `answer`.
 - Cleanup: open, blocked and waiting tasks kept; tracked files kept; links not followed; size limit; dry run; two cleaners at once.
 - Runner: AC-1–AC-6 and AC-18 with the fake `claude` of the existing tests; an amendment in the final session; a confirm run
-  that fails once; restart between confirm and push; push after a milestone,
-  after each step of a one-milestone mission, rejected and offline pushes; no amend of a pushed commit; a secret holding the push.
+  that fails once; restart between confirm and push; push after a milestone
+  and none after a step, rejected and offline pushes; no amend of a pushed commit; a secret holding the push.
 - One live run per flow on a small demo project: T1 with a changed screen, T2, `/bugfix`, a mission. Record the added time.
 
 **Seeded set (Phase 4).** Start with 30 defects and 30 good changes: vacuous check, dropped criterion, weakened test, zero tests,
@@ -621,7 +621,7 @@ started by hand.
 | Low complexity | disposable checks | developer's decision |
 | Finished means reported | `finish` requires a report; blocked tasks get one | developer's decision |
 | Unfinished work and push | never blocked, only not finished | developer's decision; pushed work survives a crash |
-| Mission pushes | after every milestone, or step when there is one milestone | developer's decision; one milestone is the default shape, so pushing only between milestones would rarely help |
+| Mission pushes | after every milestone, not after steps | developer's decision; steps are too frequent, and their commits already survive a reboot on disk |
 | Screens in a mission | reviewed together at the end | developer's decision |
 | Cleanup | inside v1rus, automatic | developer's request; an IDE automation would tie it to one tool |
 | Jira and Confluence | not now | developer's decision |
@@ -641,9 +641,8 @@ started by hand.
 
 **Assumptions** (reversible defaults, not discussed in detail)
 1. The storage periods and the 500 MB limit; two failed rounds before a task is blocked; five scenarios per nearby search.
-2. A one-milestone mission pushes after every accepted step.
-3. A secret found in the task folder holds the runner's push until the developer looks.
-4. Reports with pictures exist on one machine only.
+2. A secret found in the task folder holds the runner's push until the developer looks.
+3. Reports with pictures exist on one machine only.
 
 ## Out of Scope
 
