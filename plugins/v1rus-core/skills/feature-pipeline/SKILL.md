@@ -287,7 +287,7 @@ Record `Complexity: N`. At ≤6 tick `tests-written` as `skipped — complexity 
 At T3 the rest of the work runs as a **mission**: the runner `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`)
 starts one fresh `claude -p` session per step, each running
 `/v1rus-core:mission-step`, verifies every step itself, waits out usage limits and network outages,
-and pushes the branch when the final session passes. Phases 4–8 below are then done by those
+and pushes the branch after every finished milestone and at the end. Phases 4–8 below are then done by those
 sessions, not here.
 
 1. Write `.claude/tasks/<slug>/mission.json` from `architecture-plan.md` and `test-plan.md`:
@@ -308,7 +308,7 @@ sessions, not here.
      "steps": [
        {"id": "M1.S1", "milestone": "M1", "title": "<imperative>", "after": [], "covers": ["AC-1"],
         "acceptance": "<observable result, checkable without judgement>",
-        "check": "<project command that proves it, from CLAUDE.md / the stack profile>",
+        "check": "<quick project command: the touched modules build, their tests pass>",
         "notes": "<files, plan section, tests to write>", "status": "todo",
         "model": "<only \"session\" for a risk-flag step>", "mcp": false}
      ]
@@ -328,6 +328,20 @@ sessions, not here.
    `covers`: every step and milestone names the `AC-N` ids of `requirements.md` it serves; the runner
    rejects unknown ids. Work that serves no AC is not planned.
 
+   **What is checked when.** The milestone's `check` is the proof: the whole scenario of the slice, every
+   test it needs, and it must fail while the slice is not done. It proves all steps of the milestone at once, so
+   put everything slow there: the full suite, device or end-to-end runs, screenshots.
+   A step's `check` only shows that nothing is broken: the touched modules build and their tests pass, in a
+   minute or two. It may be green before the step is done; never invent a test or a text search to make a step
+   look proved. The runner stops a step check after 3 minutes (`step_check_min`) and runs it in full at the end of
+   the milestone instead. When nothing can be checked before the milestone ends (only documents changed, or the
+   result shows only together with later steps), write `"later": "<why>"` instead of a `check`, or next to one that
+   covers only a part. When nothing but a person can check the result, `"manual": "<why>"`; the step
+   is then reported as not verified. The runner rejects a step with none of the three.
+   A milestone whose own result cannot be fully checked yet carries `"proved_in": "<later milestone>"` and
+   `"unproved": "<what is open and why>"`; that later milestone covers the same AC and its `check` must exercise
+   the open part. First try to cut the milestones so that each is provable on its own.
+
    `model`: step sessions execute a plan that already made the decisions, so the mission runs them on
    `"sonnet"`. The only per-step override is `"model": "session"` for a step with a risk flag (auth,
    tokens, payments, migrations, public API) or complexity ≥ 9 work. An attempt without progress
@@ -346,7 +360,7 @@ sessions, not here.
    runner runs a close session per milestone and the final one.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
-   `budget` keys only to override the defaults (3 sessions per step without progress, sessions per
+   `budget` keys only to override the defaults (a step check of at most 3 minutes (`step_check_min`), 3 sessions per step without progress, sessions per
    milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps (sub-steps
    of a split and work the developer added do not count), the milestone count doubles or a milestone
    needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the
@@ -411,11 +425,34 @@ Write `REPORT.md` yourself — you have the whole run in context and on disk:
 4. **Verification:** complexity band, what ran (build, tests, iterations), finalize result and any
    accepted risks.
 5. **Agent bindings** and any degradation (missing profile, inline closures).
+6. **Storage:** entries added per *Storage* below, and large files left for the developer to judge.
 
 Tick `report`, then commit `REPORT.md`, `STATE.md`, the `finalize` receipts it wrote and
 `test-results-*` (stage these task files by name; agent memory stays local) as
 `[<slug>] docs: feature report`. Then push the branch: `git push -u origin <branch>` (never force; no
 PR unless asked). Announce completion with the path to `REPORT.md`.
+
+## Storage
+
+v1rus removes its own old files without being asked: `scripts/v1rus-clean` runs in the background at session
+start, at most once a day per repository, and after a finished mission. From `runtime/` of finished missions go
+build outputs over 5 MB after 3 days and the rest after 14; above 500 MB per project the oldest finished ones
+go first. Files tracked by git, repositories and worktrees inside `runtime/`, and tasks that are open, blocked,
+paused or stopped are never touched.
+
+What else grows in this project you find yourself. Before the report commit run
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`. When it says `over`, look at the largest entries
+and record in `.claude/acceptance.config.json` those that a known project command rebuilds (seen in the build
+files and ignore rules):
+
+```json
+{"storage": {"rebuildable": ["build", "app/build"]}}
+```
+
+An entry is a folder ignored by git, inside the project; one that holds a repository, keys or a database is refused. Never record settings, keys, local databases, downloaded data
+or anything you are unsure about: name them in the report with their size. Every new entry is named in the report
+and committed with it. From then on the script removes it once it has been untouched for 3 days and no mission
+runs. `limit_mb`, `build_days` and `runtime_days` in the same object change the numbers.
 
 ## Resume
 
