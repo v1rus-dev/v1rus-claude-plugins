@@ -58,8 +58,7 @@ area, the obvious next step) plus free input.
 1. Short kebab-case `<slug>`: from the description (`add-profile-avatar`) or the key (`abc-123`).
 2. `.claude/tasks/<slug>/STATE.md` exists → **resume**: report the current phase and tier. `requirements`
    ticked → hand off to the `feature-pipeline` skill and stop here; not ticked → switch to
-   the branch in `STATE.md`, merge an unmerged `design/*` branch that `/design` made for this feature,
-   and continue at Phase 2, recon included.
+   the branch in `STATE.md` and continue at Phase 2, recon included.
 3. **Triage.** Ground yourself first (`ast-index`, the touched modules; `v1rus-core:explorer` for broad
    searches), then pick the tier from scope, risk and clarity:
    - **T0** — the change fits one sentence, is reversible and unambiguous (a copy fix, a constant, a
@@ -92,13 +91,14 @@ open questions are in it.
 
 **New UI without a design.** List every screen and visibly new element the whole task needs, at T3 across
 all milestones: a gap found now is a question, a gap found by a mission at night may stop a step. For
-those with no Figma frames, approved screens or design spec from `/design`, ask one interview question for the
+those with neither Figma frames nor a screen in the design package, ask one interview question for the
 whole list, not one per screen:
 - **compose** from existing components — recommended for ordinary screens when the product has comparable ones;
 - **order in the approved style** — the run has OpenDesign draw them and accepts them by checks; you see
-  them in the report. Offer it only when a style exists;
-- **stop and run `/v1rus-core:design` first** — recommended when there is no style yet, or for the key
-  screens; `/feature` with the same description continues from here.
+  them in the report. Offer it only when a style exists. Chosen → check now, while the developer is here, that
+  OpenDesign is found (the `v1rus-core:design` skill says how and what to ask if not);
+- **the developer designs them first** — recommended when there is no style yet; `/feature` with the same
+  description continues from here.
 
 Record the answer per screen as `Design: <screen> — <source>` in `requirements.md`. Do not ask for a small
 change to an existing screen.
@@ -109,7 +109,7 @@ change to an existing screen.
 ### Manual mode
 Act as the analyst: goal and acceptance criteria; which screens, features or modules it touches;
 inputs and outputs, endpoints, edge cases, error / empty / loading states; the design source
-(Figma link, package screens or a design spec from `/design`) if there is one.
+(Figma link or package screens) if there is one.
 
 ### Jira mode
 1. Spawn `v1rus-core:jira-fetcher` with the key or URL; it writes

@@ -77,9 +77,9 @@ retry. Three sessions on one step without a new commit block the step.
 ### Missing design
 
 The step builds a screen or a visibly new element, and it has no design yet: no part of `design-spec.md`, no
-screen in the design package, no
-`ASSUMPTION: design of <screen>` entry in `decisions.md`, no finished source in a `Design:` line of `requirements.md` (a line that says
-`compose` or `order in the approved style` is an instruction, not a design). Follow `${CLAUDE_PLUGIN_ROOT}/references/design/autonomous.md`
+screen in the design package, no `ASSUMPTION: design of <screen>` entry in `decisions.md`, no finished source
+in a `Design:` line of `requirements.md` (`compose` and `order in the approved style` are instructions, not a
+design). Follow the `v1rus-core:design` skill
 before writing UI code. In short: inside the approved style you may order the screen and accept it by the
 checks there; no style, or a change to the style, is a blocker for this step only. A small change to an
 existing screen needs none of this.

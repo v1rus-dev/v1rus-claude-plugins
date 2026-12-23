@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Use a local OpenDesign without a person: find it, start it if it is down, commission a screen, collect the files.
 
-    v1rus-opendesign ensure [--web]                      find and start; prints JSON
+    v1rus-opendesign ensure                              find and start; prints JSON
+    v1rus-opendesign use FOLDER | none | auto            remember where OpenDesign is, or that it is not wanted;
+                                                         auto forgets the answer
+    v1rus-opendesign list [PROJECT]                      projects, or the folder and files of one
     v1rus-opendesign draw --name NAME | --project ID --brief FILE --expect screens/a.html [...] --out DIR
                           [--style DIR] [--ref FILE ...] [--agent ID] [--model ID] [--timeout SEC]
     v1rus-opendesign wait ORDER.json [--timeout SEC]     continue an order that `draw` left (it prints the path)
@@ -11,9 +14,10 @@ OpenDesign's MCP server exits at once when its daemon is down, so a session that
 OpenDesign tools. This script runs that server itself, as a child, and speaks MCP to it: the daemon can be
 started at any moment, and the long run reports stay out of the model's context.
 
-Where OpenDesign is: OPEN_DESIGN_HOME (a source checkout), else the developer's own `open-design` MCP registration
-in ~/.claude.json. Only that one entry is read, and its env is never printed. A project's .mcp.json is ignored:
-it names a command, and a cloned repository must not get to run one without the approval Claude Code asks for.
+Where OpenDesign is: OPEN_DESIGN_HOME, else the folder remembered by `use` (source checkouts), else the
+developer's own `open-design` MCP registration in ~/.claude.json. Only that one entry is read, and its env is
+never printed. A project's .mcp.json is ignored: it names a command, and a cloned repository must not get to run
+one without the approval Claude Code asks for.
 Nothing is installed. Exit codes: 0 ok, 1 failed, 2 usage, 4 not installed, 5 cannot start, 6 timeout.
 Standard library only."""
 import argparse
@@ -47,7 +51,7 @@ They are fixed: use only those tokens (paste tokens.css verbatim into the first 
 DESIGN.md, do not edit these files and do not propose another visual direction.%s
 """
 COMMON_CONTRACT = """Do not ask questions: decide, and list your assumptions in the final message. Use invented sample content.
-Each file is self-contained HTML with no network requests. Show every state side by side, each labelled. Controls are
+Each HTML file is self-contained, with no network requests. In a screen, show every state side by side, each labelled. Controls are
 keyboard accessible with visible focus.
 
 Write exactly these files: %s
@@ -119,23 +123,61 @@ def starter(root):
     return os.path.join(root, "tools", "dev", "bin", "tools-dev.mjs")
 
 
+def settings_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "v1rus", "opendesign.json")
+
+
+def remember(folder):
+    """One answer of the developer for this machine."""
+    if folder == "auto":
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(settings_path())
+        return {"ok": True, "home": None}
+    home = None
+    if folder != "none":
+        home = os.path.realpath(os.path.expanduser(folder))
+        if not os.path.isfile(starter(home)):
+            home = checkout_of(os.path.join(home, "x"))   # a folder inside the checkout is fine too
+        if not home:
+            raise Fail(2, "no OpenDesign checkout in %s. An installed app is found through its own MCP registration: "
+                          "open the app, connect it to Claude Code there, then `use auto`" % folder)
+    path = settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"home": home}, f)
+    return {"ok": True, "home": home}
+
+
+def entry_of(reg):
+    """The file a registration runs. Absolute paths only: a relative one would be looked up in the project."""
+    return next((a for a in reg["cmd"][1:] if os.path.isabs(a) and os.path.isfile(a)), None)
+
+
 def locate(cwd):
     """(server argv, server env, node, checkout or None)"""
     reg = registration(cwd)
     home = os.environ.get("OPEN_DESIGN_HOME")
+    if not home:
+        saved = read_json(settings_path())          # a damaged file counts as no answer, not as a refusal
+        home = saved.get("home")
+        if "home" in saved and not home:
+            raise Fail(4, "the developer does not use OpenDesign on this machine (`use FOLDER` or `use auto` changes that)", declined=True)
+        if home and reg and not os.path.isfile(starter(home)):
+            home = None                             # moved or removed since; the registration is newer
     if home:
         home = os.path.abspath(os.path.expanduser(home))
         if not os.path.isfile(starter(home)):
-            raise Fail(4, "OPEN_DESIGN_HOME is not an OpenDesign checkout: %s" % home)
+            raise Fail(4, "OpenDesign is no longer in %s" % home)
         node = shutil.which("node")
-        if reg and checkout_of(next((a for a in reg["cmd"][1:] if os.path.isfile(a)), home)) == home:
+        if reg and checkout_of(entry_of(reg) or home) == home:
             return reg["cmd"], reg["env"], reg["cmd"][0], home
         if not node:
             raise Fail(5, "node is not on PATH")
         return [node, os.path.join(home, "apps", "daemon", "dist", "cli.js"), "mcp"], {}, node, home
     if not reg:
-        raise Fail(4, "OpenDesign is not found: no `open-design` MCP registration and OPEN_DESIGN_HOME is not set")
-    entry = next((a for a in reg["cmd"][1:] if os.path.isfile(a)), None)
+        raise Fail(4, "OpenDesign is not found: no `open-design` MCP registration and no remembered folder")
+    entry = entry_of(reg)
     return reg["cmd"], reg["env"], reg["cmd"][0], checkout_of(entry) if entry else None
 
 
@@ -251,12 +293,12 @@ def start_lock():
         os.close(fd)
 
 
-def start(node, root, env, app):
+def start(node, root, env):
     """Start through OpenDesign's own lifecycle command; returns the daemon URL or None."""
     full = clean_env({k: v for k, v in env.items() if not k.startswith("OD_SIDECAR_")})
     if os.path.isabs(node):                         # a version manager's node may be missing from a service's PATH
         full["PATH"] = os.path.dirname(node) + os.pathsep + full.get("PATH", "")
-    cmd = [node, starter(root), "start", app, "--json"]
+    cmd = [node, starter(root), "start", "daemon", "--json"]
     with tempfile.TemporaryFile() as out:           # a file, not a pipe: the daemon may keep the descriptor open
         try:
             code = subprocess.run(own_scope() + cmd, cwd=root, env=full, stdin=subprocess.DEVNULL, stdout=out,
@@ -276,35 +318,27 @@ def start(node, root, env, app):
         return None
 
 
-def connect(web=False):
+def connect():
     """(Mcp, started) — a live connection, starting OpenDesign when needed."""
     cmd, env, node, root = locate(os.getcwd())
     try:
         # a packaged app is started by its own MCP server, right here, and may take a minute
-        first = Mcp(cmd if root else own_scope() + cmd, env, 75)
-        if not web or not root:
-            return first, False
-        first.close()
+        return Mcp(cmd if root else own_scope() + cmd, env, 75), False
     except Fail as e:
         if not root:
             raise Fail(5, "%s; this installation has no start command here, open the app once" % e)
-        why = str(e)
-    else:
-        why = ""
     with start_lock():
-        if why:
-            try:
-                return Mcp(cmd, env, 20), False     # another session has started it meanwhile
-            except Fail:
-                pass
-        url = start(node, root, env, "web" if web else "daemon")
+        try:
+            return Mcp(cmd, env, 20), False         # another session has started it meanwhile
+        except Fail:
+            url = start(node, root, env)
     try:
-        return Mcp(cmd, env, 30), bool(why)
+        return Mcp(cmd, env, 30), True
     except Fail:
         if not url:
             raise
     entry = os.path.join(root, "apps", "daemon", "dist", "cli.js")
-    return Mcp([node, entry, "mcp", "--daemon-url", url], env, 30), bool(why)
+    return Mcp([node, entry, "mcp", "--daemon-url", url], env, 30), True
 
 
 # ---------------------------------------------------------------- draw
@@ -513,6 +547,23 @@ def draw(args):
         od.close()
 
 
+def listing(args):
+    od, _ = connect()
+    try:
+        if not args.project:
+            found = od.tool("list_projects").get("projects") or []
+            return {"ok": True, "projects": [{"id": p.get("id"), "name": p.get("name")} for p in found]}
+        root = project_root(od, args.project)
+    finally:
+        od.close()
+    files = []
+    for d, dirs, names in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x != "node_modules")
+        files += [os.path.relpath(os.path.join(d, n), root) for n in sorted(names)
+                  if not n.startswith(".") and not n.endswith(".artifact.json")]
+    return {"ok": True, "folder": root, "files": files[:300], "more": max(0, len(files) - 300)}
+
+
 def resume(args):
     order = read_json(args.order)
     if not {"project", "run", "expect", "out", "style", "before"} <= set(order):
@@ -555,8 +606,10 @@ def shot(args):
     quiet = {"stdin": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 60}
     try:
         probe = os.path.join(profile, "probe.html")  # a copy that reports the height of the whole page
+        base_tag = '<base href="%s/">' % Path(src).parent.as_uri()     # linked styles still load; after the doctype
+        page = re.sub(r"(?i)^(\ufeff?\s*(?:<!doctype[^>]*>)?)", lambda x: x.group(1) + base_tag, read_text(src), count=1)
         with open(probe, "w", encoding="utf-8") as f:
-            f.write(read_text(src) + "<script>addEventListener('load',function(){var e=document.documentElement;"
+            f.write(page + "<script>addEventListener('load',function(){var e=document.documentElement;"
                     "e.setAttribute('data-v1rus-height',e.scrollHeight)})</script>")
         dom = subprocess.run(base + ["--window-size=%d,600" % args.width, "--dump-dom", Path(probe).as_uri()],
                              stdout=subprocess.PIPE, **quiet).stdout.decode("utf-8", "replace")
@@ -576,8 +629,11 @@ def shot(args):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="v1rus-opendesign", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sp = sub.add_parser("ensure")
-    sp.add_argument("--web", action="store_true", help="also start the web interface, for a person")
+    sub.add_parser("ensure")
+    sp = sub.add_parser("use")
+    sp.add_argument("folder")
+    sp = sub.add_parser("list")
+    sp.add_argument("project", nargs="?")
     draw_p = sp = sub.add_parser("draw")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--name", help="create a project with this name")
@@ -601,9 +657,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.cmd == "ensure":
-            od, started = connect(args.web)
+            od, started = connect()
             od.close()
             res = {"ok": True, "started": started}
+        elif args.cmd == "use":
+            res = remember(args.folder)
+        elif args.cmd == "list":
+            res = listing(args)
         elif args.cmd == "shot":
             res = shot(args)
         else:

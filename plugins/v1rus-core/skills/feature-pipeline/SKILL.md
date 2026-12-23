@@ -254,19 +254,16 @@ verification steps). The plan's complexity section carries the 1–10 score. Che
 
 ### 2. Design (optional) — `designer`
 Run it when `requirements.md` names a design source, else tick `design — skipped (<reason>)`:
-- a finished design spec (from `/design`): copy it to the task folder as `design-spec.md` and tick
-  `design`, no agent needed;
 - a Figma link;
 - approved screens in the design package (`design/`, or the folder the project's `CLAUDE.md` names);
 - `Design: compose from existing components` — chosen in the opening interview;
 - `Design: order in the approved style` — chosen in the interview: follow
-  `${CLAUDE_PLUGIN_ROOT}/references/design/autonomous.md` here, then `designer` with the accepted screen. At
+  the `v1rus-core:design` skill here, then `designer` with the accepted screen. At
   T3 the step that builds the screen does it.
 
-The pipeline never creates a visual style and never runs `/design` itself: that is a dialogue with the
-developer, held before `/feature`. A screen whose need shows up only during the work goes by the same
-reference. `designer` returns blocked because there is no style to work from →
-log it as an `ASSUMPTION:` and build with the stack's default components.
+The pipeline never creates a visual style. A screen whose need shows up only during the work goes by the
+`v1rus-core:design` skill. `designer` returns blocked because there is no style to work from → stop and
+ask the developer: the style is theirs to make (a mission step is parked instead).
 
 Inputs: slug, task folder, the design source, stack + profile. Output: `design-spec.md`. If it lands
 after the plan, the implementer gets both.
@@ -283,7 +280,7 @@ Record `Complexity: N`. At ≤6 tick `tests-written` as `skipped — complexity 
 `confirmation-gate`.
 
 **→ Milestone `plan`:** commit `requirements.md`, `requirements-raw.md`?, `architecture-plan.md`,
-`test-plan.md`, `design-spec.md`?, `STATE.md` as `[<slug>] plan: <feature>`.
+`test-plan.md`, `design-spec.md`?, `design-draft/`?, the changed design package files?, `STATE.md` as `[<slug>] plan: <feature>`.
 
 ### 3a. T3 — hand off to a mission
 

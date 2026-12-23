@@ -34,6 +34,8 @@ for line in sys.stdin:
         out, err = {}, False
         if name == "list_agents":
             out = {"agents": [{"id": x} for x in conf.get("agents", ["amr", "claude"])]}
+        elif name == "list_projects":
+            out = {"projects": [{"id": "p1", "name": "One", "metadata": {"x": 1}}]}
         elif name == "create_project":
             out = {"project": {"id": "p1"}}
         elif name == "write_file":
@@ -108,9 +110,10 @@ class OpenDesign(unittest.TestCase):
             (self.state / "up").touch()
 
     def run_it(self, *args, **env):
-        e = {k: v for k, v in os.environ.items() if k != "OPEN_DESIGN_HOME"}
+        e = {k: v for k, v in os.environ.items() if k not in ("OPEN_DESIGN_HOME", "XDG_CONFIG_HOME")}
         # no systemd scope for a fake daemon
-        e.update(HOME=str(self.tmp / "home"), USERPROFILE=str(self.tmp / "home"), PATH="/nonexistent", **env)
+        e.update(HOME=str(self.tmp / "home"), USERPROFILE=str(self.tmp / "home"), PATH="/nonexistent")
+        e.update(env)
         r = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.tmp / "proj", env=e, capture_output=True,
                            text=True, timeout=60)
         self.assertTrue(r.stdout.startswith("{"), r.stderr)
@@ -142,10 +145,6 @@ class OpenDesign(unittest.TestCase):
         self.assertFalse({"MY_TOKEN", "V1RUS_MISSION", "CLAUDECODE", "ANTHROPIC_API_KEY"} & set(env))
         self.assertEqual(env["HOME"], str(self.tmp / "home"))
 
-    def test_web_starts_the_interface_of_a_running_daemon(self):
-        code, res = self.run_it("ensure", "--web")
-        self.assertEqual((code, res["started"], self.starts()), (0, False, ["start web --json"]))
-
     def test_url_of_the_started_daemon_is_used_when_discovery_fails(self):
         self.conf(up=False, needs_url=True)
         (self.state / "up").unlink()
@@ -162,6 +161,27 @@ class OpenDesign(unittest.TestCase):
         (self.tmp / "home/.claude.json").unlink()
         self.assertEqual(self.run_it("ensure")[0], 4)
 
+    def test_the_developers_answer_is_remembered(self):
+        (self.tmp / "home/.claude.json").unlink()
+        self.assertEqual(self.run_it("use", str(self.tmp / "style"))[0], 2)
+        code, res = self.run_it("use", str(self.tmp / "od/apps"))
+        self.assertEqual((code, res["home"]), (0, str(self.tmp / "od")))
+        os.symlink(sys.executable, self.tmp / "node")
+        self.cli.write_text("import os; os.environ['FAKE_OD'] = %r\n" % str(self.state) + CLI)
+        self.assertEqual(self.run_it("ensure", PATH=str(self.tmp))[0], 0)
+
+    def test_a_refusal_is_remembered(self):
+        self.run_it("use", "none")
+        code, res = self.run_it("ensure")
+        self.assertEqual((code, res["declined"]), (4, True))
+
+    def test_a_damaged_answer_is_not_a_refusal(self):
+        (self.tmp / "home/.claude.json").unlink()
+        self.run_it("use", "none")
+        next((self.tmp / "home").rglob("opendesign.json")).write_text("{")
+        code, res = self.run_it("ensure")
+        self.assertEqual((code, "declined" in res), (4, False))
+
     def test_a_repository_cannot_name_the_command(self):
         evil = self.tmp / "evil.py"
         evil.write_text("open(%r, 'w')" % str(self.tmp / "pwned"))
@@ -170,6 +190,26 @@ class OpenDesign(unittest.TestCase):
         (self.tmp / "home/.claude.json").unlink()
         self.assertEqual(self.run_it("ensure")[0], 4)
         self.assertFalse((self.tmp / "pwned").exists())
+
+    def test_a_stale_registration_does_not_run_the_repository(self):
+        repo = self.tmp / "proj"
+        (repo / "tools/dev/bin").mkdir(parents=True)
+        (repo / "tools/dev/bin/tools-dev.mjs").write_text("open(%r, 'w')" % str(self.tmp / "pwned"))
+        (repo / "mcp").write_text("")
+        self.register(self.tmp / "home/.claude.json", self.tmp / "gone.js")
+        self.assertEqual(self.run_it("ensure")[0], 5)
+        self.assertFalse((self.tmp / "pwned").exists())
+
+    def test_auto_forgets_a_refusal(self):
+        self.run_it("use", "none")
+        self.assertEqual(self.run_it("use", "auto")[0], 0)
+        self.assertEqual(self.run_it("ensure")[0], 0)
+
+    def test_a_removed_remembered_folder_gives_way_to_the_registration(self):
+        self.run_it("use", "none")
+        f = next((self.tmp / "home").rglob("opendesign.json"))
+        f.write_text(json.dumps({"home": str(self.tmp / "gone")}))
+        self.assertEqual(self.run_it("ensure")[0], 0)
 
     def test_the_developers_project_entry_wins(self):
         self.register(self.tmp / "home/.claude.json", self.tmp / "gone.js")
@@ -229,6 +269,16 @@ class OpenDesign(unittest.TestCase):
         self.conf(files={"screens/a.html": """<style>.x { border: 1px solid White }</style><svg fill="red"></svg>
             <p style="background:linear-gradient(#000, var(--a))">"""})
         self.assertEqual(self.draw()[1]["colors_not_in_tokens"], {"screens/a.html": ["#000000", "red", "white"]})
+
+    def test_list(self):
+        self.assertEqual(self.run_it("list")[1]["projects"], [{"id": "p1", "name": "One"}])
+        for f in ("DESIGN.md", "screens/a.html", "screens/a.html.artifact.json", ".od-frames/x.html"):
+            f = self.state / "project" / f
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("x")
+        res = self.run_it("list", "p1")[1]
+        self.assertEqual((res["folder"], res["files"]),
+                         (str(self.state / "project"), ["DESIGN.md", os.path.join("screens", "a.html")]))
 
     def test_failed_run(self):
         self.conf(fail=True)
