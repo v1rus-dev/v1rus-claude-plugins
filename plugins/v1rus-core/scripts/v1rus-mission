@@ -82,6 +82,7 @@ DEFAULT_BUDGET = {
     "max_replans": 3,             # replan sessions of a milestone in a row (no step done between) before a pause
     "growth_factor": 2,           # a milestone's scope (and the milestone count) past this x planned -> pause;
                                   # sub-steps of a split and work the developer added are not growth
+    "growth_accepts": 1,          # so often per mission the runner accepts a grown plan itself and goes on; then it pauses
     "cost_usd": 0,                # 0: no cap; else pause once the sessions cost this much
     "close_min_lines": 300,       # a milestone diff smaller than this is reviewed at final, not by close:<M>
 }
@@ -1491,16 +1492,21 @@ def pause(m, st, reason, mid, log, message):
     return finish(m, st, "paused", log, message)
 
 
+def accept_growth(data, st, reason, mst, mid):
+    """The plan as it is now becomes the size the next growth is measured against."""
+    if reason == "growth" and mst:
+        mst["planned"] = len(scope(data, mid))
+    elif reason == "milestones":
+        st["initial_milestones"] = len(data["milestones"])
+
+
 def rebaseline(data, st, log):
     """Resuming a paused mission: the person accepted what tripped the pause."""
     p = st.pop("pause", None) or {}
     reason, mid = p.get("reason"), p.get("milestone")
     mst = st["ms"].get(mid) if mid else None
-    if reason == "growth" and mst:
-        mst["planned"] = len(scope(data, mid))
-    elif reason == "milestones":
-        st["initial_milestones"] = len(data["milestones"])
-    elif reason == "replans" and mst:
+    accept_growth(data, st, reason, mst, mid)
+    if reason == "replans" and mst:
         mst["replans"] = 0
     if reason:
         log("resumed after a pause (%s)" % reason)
@@ -1520,14 +1526,25 @@ def queue_replan(m, st, b, mid, log, why):
 
 
 def growth_pause(m, data, st, b, mid, log):
+    """The plan grew past its limit: nobody may be there to look, so the first time the mission goes on and says so."""
     mst = st["ms"].setdefault(mid, new_ms())
-    now = len(scope(data, mid))
+    now, count = len(scope(data, mid)), len(data["milestones"])
     if mst["planned"] and now > b["growth_factor"] * mst["planned"]:
-        return pause(m, st, "growth", mid, log, "the plan of %s grew from %d to %d steps (splits and the developer's "
-                     "work not counted); review mission.json and resume to accept it" % (mid, mst["planned"], now))
-    if len(data["milestones"]) > b["growth_factor"] * st["initial_milestones"]:
-        return pause(m, st, "milestones", None, log, "the mission grew from %d to %d milestones; review mission.json "
-                     "and resume to accept it" % (st["initial_milestones"], len(data["milestones"])))
+        reason, grew = "growth", "the plan of %s grew from %d to %d steps (splits and the developer's work not counted)" % (
+            mid, mst["planned"], now)
+    elif count > b["growth_factor"] * st["initial_milestones"]:
+        reason, grew = "milestones", "the mission grew from %d to %d milestones" % (st["initial_milestones"], count)
+    else:
+        return None
+    if st.get("growth_accepted", 0) >= b["growth_accepts"]:
+        return pause(m, st, reason, mid if reason == "growth" else None, log, grew + "; review mission.json and resume to accept it")
+    st["growth_accepted"] = st.get("growth_accepted", 0) + 1
+    accept_growth(data, st, reason, mst, mid)
+    append(m.p("decisions.md"), "DECISION: %s, and the mission went on without asking — nobody may be there to answer; growing again pauses it — "
+           "stop it and trim mission.json" % grew)
+    log("%s; the mission goes on, the next growth pauses it" % grew)
+    m.save_state(st)
+    commit_bookkeeping(m, "[%s] mission: grown plan accepted" % m.slug)
     return None
 
 

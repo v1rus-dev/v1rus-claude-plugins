@@ -376,8 +376,8 @@ sessions, not here.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
    `budget` keys only to override the defaults (a step check of at most 3 minutes (`step_check_min`), 3 sessions per step without progress, sessions per
-   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps (sub-steps
-   of a split and work the developer added do not count), the milestone count doubles or a milestone
+   milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when for the second time (`growth_accepts`: 1) a milestone grows past 2 × its planned steps (sub-steps
+   of a split and work the developer added do not count) or the milestone count doubles, or when a milestone
    needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the
    steps need from the environment is in `env.sh` (the runner loads it for every session and check); an
    access gap the interview left open is not something a mission can resolve.
@@ -389,7 +389,8 @@ sessions, not here.
    all of them after the final session. What cannot be written yet is `pending` with its milestone; the planning session of that milestone fills it.
 2. `RUNNER validate <slug>`; fix until OK. When `freeze` asked for an approval, get it from the developer now: at night nobody can give it.
 3. Commit `mission.json` with the `plan` milestone (amend it if the milestone is already committed).
-4. `RUNNER run <slug> --detach`, then tell the developer in a few lines: the mission started, how
+4. `RUNNER run <slug> --detach`, wait until `runtime/runner.log` shows `session 1` or a stop (preflight, approvals and a clean copy are tried first; a
+   stop here is solved with the developer now), then tell the developer in a few lines: the mission started and they can go, how
    many milestones and steps planned so far, that this session reports each step, milestone and the end (closing the terminal only stops the
    reports; the mission goes on and notifies on done, blocked or paused; `/v1rus-core:mission watch <slug>`
    re-attaches), and not to commit on the mission branch meanwhile. Tick `development` … `report` as

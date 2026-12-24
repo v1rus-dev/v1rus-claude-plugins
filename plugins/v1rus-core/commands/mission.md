@@ -8,6 +8,12 @@ through the `v1rus-mission` runner, milestone by milestone; the mission revises 
 reveals what it missed (planning sessions), inside the fixed requirements. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
 **$ARGUMENTS** (empty means `status`). Speak to the developer in their language (default Russian).
 
+**Nobody is there.** Every mission works as if the developer were away until it ends: all questions, access and approvals come before the
+start, nothing waits for an answer afterwards. Reversible doubt → decide and log an `ASSUMPTION:`; a step that needs a person is parked and
+the independent ones go on; what only a person can judge stands in the report. A "night mission" («ночная миссия», «я спать», «меня не будет») is the same mission, said aloud: the
+task runs at T3 whatever its size, `pause_between_milestones` is `false`, a cost cap is set only when the developer names one. Without those words nothing works differently.
+Whoever starts a mission says "you can go" only after the runner logged `session 1`: until then the preflight, the approvals and the clean copy may still need the developer.
+
 Where it runs: on Linux with a running user systemd manager `RUNNER run <slug> --detach` starts the
 runner as a user service (`v1rus-mission-<slug>-<id>`, shown by `RUNNER status`), so closing or evicting
 the session that launched it does not end the mission; systemd restarts it after an abnormal death (killed
@@ -54,7 +60,7 @@ into a named stash (see `blocker.md`), so that the independent steps start clean
   watching it; the runner itself continues the session that was cut off. **Paused** (nothing is broken;
   the mission waits for a look): say what tripped it and what resuming means, then run it on the
   developer's go:
-  - `growth` / `milestones` — the plan grew past twice its planned size on its own (sub-steps of a
+  - `growth` / `milestones` — the plan grew past twice its size for the second time (the first time the mission goes on and logs a `DECISION:`; sub-steps of a
     split and work the developer added are not counted): show the steps it added
     (`git log -p` of `mission.json` since the pause's milestone started, the `PLAN:` entries in
     `decisions.md`); resuming accepts the plan as it is now;

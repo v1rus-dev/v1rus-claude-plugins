@@ -755,8 +755,24 @@ class TestRunner(MissionCase):
                               capture_output=True, text=True).stdout
         self.assertIn("rejected-2", refs)
 
-    def test_plan_growth_pauses_and_resume_accepts_it(self):
+    def test_a_plan_that_grew_once_goes_on_without_a_person(self):
         self.mission([step("S1")])
+        r = self.run_mission(["replan", "plan_big"] + ["done"] * 7)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr + self.log())
+        self.assertIn("grew from 1 to 6 steps", self.log())
+        self.assertIn("grew from 1 to 6 steps", self.task_file("decisions.md"))
+        self.assertNotIn("paused", self.log())
+        self.assertEqual(self.state()["growth_accepted"], 1)
+
+    def test_a_plan_that_grows_again_pauses(self):
+        self.mission([step("S1")], budget={"growth_factor": 1}, found=[self.found_entry(step="S1")])
+        r = self.run_mission(["done", "triage", "replan", "plan_big"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr + self.log())
+        self.assertIn("the next growth pauses it", self.log())
+        self.assertEqual(self.state()["pause"]["reason"], "growth")
+
+    def test_plan_growth_pauses_and_resume_accepts_it(self):
+        self.mission([step("S1")], budget={"growth_accepts": 0})
         r = self.run_mission(["replan", "plan_big"])
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertEqual(self.state()["pause"]["reason"], "growth")
@@ -786,7 +802,7 @@ class TestRunner(MissionCase):
         self.assertNotIn("paused", self.log())
 
     def test_found_work_from_a_step_is_still_growth(self):
-        self.mission([step("S1")], budget={"growth_factor": 1}, found=[self.found_entry(step="S1")])
+        self.mission([step("S1")], budget={"growth_factor": 1, "growth_accepts": 0}, found=[self.found_entry(step="S1")])
         r = self.run_mission(["done", "triage"])
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertEqual(self.state()["pause"]["reason"], "growth")
@@ -880,7 +896,7 @@ class TestRunner(MissionCase):
         self.assertEqual(self.data()["budget"]["cost_usd"], 100)
 
     def test_stop_during_a_pause_keeps_the_rebaseline(self):
-        self.mission([step("S1")])
+        self.mission([step("S1")], budget={"growth_accepts": 0})
         self.assertEqual(self.run_mission(["replan", "plan_big"]).returncode, 6)
         subprocess.run([sys.executable, str(RUNNER), "stop", "demo", "--project", str(self.proj)], check=True,
                        capture_output=True)

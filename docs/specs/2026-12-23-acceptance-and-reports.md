@@ -746,6 +746,10 @@ Acceptance had added stops a mission did not have before. None of them may need 
 | one stubborn check of the contract blocked its milestone and all later ones | after the limit the mission goes on; the final session has to settle it, `finish` still refuses a red check |
 | steps that repair a red milestone check counted as plan growth and paused | up to two steps per repair do not count |
 | a contract refused twice blocked the mission | it goes on; the open wish stands in the report and `final` judges the result |
+| a plan grown past twice its size paused at once | the first time the mission goes on and logs a decision; the second time it pauses |
+
+**Night mission** (owner's decision): the developer is not reachable at all. It is a name, not a mode: every mission works that way, and the words
+only settle T3, no pause between milestones and no questions after the start.
 
 Nothing here turns a red check into a pass: the verdict at the end is as strict as before.
 
