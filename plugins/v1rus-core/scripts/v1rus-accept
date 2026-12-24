@@ -487,6 +487,16 @@ def picture_errors(owner, x):
     return errs
 
 
+CHECK_KEYS = {"command": "run proves fails_if expect disposable red", "evidence": "proves fails_if gate", "manual": "ask why", "pending": "",
+              "screenshot": "screen states labels compare reference proves fails_if gate"}
+
+
+def unknown_keys(owner, x):
+    """A misspelt or misplaced field would be ignored in silence, and the check would mean something else."""
+    known = set(CHECK_KEYS[x["type"]].split()) | {"type", "milestone", "obstacle", "note"}
+    return ["%s: unknown field %s; a %s check has %s" % (owner, k, x["type"], ", ".join(sorted(known))) for k in sorted(set(x) - known)]
+
+
 def text_errors(owner, x, *keys):
     return ["%s: %s is missing" % (owner, k) for k in keys if not isinstance(x.get(k), str) or not x[k].strip()]
 
@@ -526,6 +536,7 @@ def validate(contract, criteria, cwd, milestones=None):
         if kind not in TYPES:
             errs.append("%s: type is one of %s" % (label, ", ".join(TYPES)))
             continue
+        errs += unknown_keys(label, x)
         if kind == "command":
             errs += text_errors(label, x, "proves", "fails_if") + command_errors(label, x, cwd)
             if "red" in x:
@@ -1488,7 +1499,8 @@ def record_nearby(task, contract, data, kind):
              "%s: link names the path from the change (file:line -> file:line)%s" % (sid, ", or hypothesis" if kind == "explore" else ""))
         x = s.get("check")
         need(isinstance(x, dict) and x.get("type") in ("command", "manual"), "%s: check is a command or manual" % sid)
-        errs = command_errors(sid, x, task.project) if x["type"] == "command" else text_errors(sid, x, "ask", "why")
+        errs = ["%s: `%s` belongs inside `check`" % (sid, k) for k in sorted(set(s) & (set(CHECK_KEYS["command"].split()) | {"obstacle"}))]
+        errs += unknown_keys(sid, x) + (command_errors(sid, x, task.project) if x["type"] == "command" else text_errors(sid, x, "ask", "why"))
         need(not errs, "; ".join(errs))
         missing = [f for f, h in task.disposables(x.get("disposable", [])).items() if h is None]
         need(not missing, "%s: disposable file not found in %s: %s" % (sid, task.h("disposable"), ", ".join(missing)))

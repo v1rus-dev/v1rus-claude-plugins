@@ -12,7 +12,8 @@ criterion. This catches overconfidence, shortcuts and forgetting, not deliberate
 
 `ACCEPT` = `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-accept" --project "<absolute path of the project>"`. Exit codes: 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL (finished,
 waits for the developer), 4 INVALID (contract, settings, approval or arguments). Schema and examples:
-[`references/contract.md`](references/contract.md) — read it before writing a contract. Connecting a tracker, a viewer or a
+[`references/contract.md`](references/contract.md) — read it before writing a contract; with the script's own messages it is complete, so do not
+read the script. Connecting a tracker, a viewer or a
 device tool: [`references/adapters.md`](references/adapters.md); without them everything works.
 
 ## Flows
@@ -42,7 +43,7 @@ device tool: [`references/adapters.md`](references/adapters.md); without them ev
 - Files the developer had unfinished before `init` are remembered and do not count. Files not added to git stop nothing, but the report names them.
 - The work had to begin before the contract (a T0 that grew): `freeze --late "<reason>"`; the acceptor's `contract` review is then
   needed in the light flow too.
-- `run` says `approve` is needed → the commands come from settings, or from someone else's files. Show them to the developer
+- `freeze` names what the developer still has to allow; when it names nothing, everything is allowed. `run` says `approve` is needed → the commands come from settings, or from someone else's files. Show them to the developer
   and let them allow it. Never work around it.
 
 ## Starting the acceptor

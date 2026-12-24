@@ -52,12 +52,13 @@ formats, older clients). Choose by a demonstrable connection, then by risk; at m
 ```json
 {"scenarios": [{"id": "N-1", "direction": "other users", "link": "src/Button:41 -> src/register/Form:88",
   "scenario": "Registration can be submitted again after an error",
-  "check": {"type": "command", "run": "...", "proves": "...", "fails_if": "...", "expect": {"output": "..."}}}],
+  "check": {"type": "command", "run": "...", "proves": "...", "fails_if": "...", "expect": {"output": "..."},
+            "disposable": ["tests/test_near.py"]}}],
  "left_out": [], "none_because": ""}
 ```
 
 A check is a command: an existing test first, else a disposable one (write it into `disposable_files_go_to` at its path in
-the project and list it in `"disposable"`). `expect` is `{"output": "<regex>"}` or `{"tests": {"report": "<JUnit XML glob>", "min": 1}}`.
+the project and list it in `"disposable"` inside `check`; leave the field out otherwise). `expect` is `{"output": "<regex>"}` or `{"tests": {"report": "<JUnit XML glob>", "min": 1}}`.
 What no command can show is `{"type": "manual", "ask": "...", "why": "..."}`; something missing on this machine is `"obstacle"` on a command.
 No scenario is a valid answer: `none_because` says what you considered.
 

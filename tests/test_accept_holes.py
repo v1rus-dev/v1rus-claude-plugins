@@ -109,6 +109,16 @@ class TestHoles(AcceptCase):
         self.ready({"type": "pending", "milestone": "M1"}, command(milestone="M2"), flow="mission")
         self.assertNotEqual(self.accept("run", "--milestone", "M1").returncode, 0)
 
+    def test_a_misplaced_field_is_refused_and_not_ignored(self):
+        self.start(command(disposible=["a.sh"]), freeze=False)
+        self.assertIn("unknown field disposible", self.accept("freeze", code=4).stderr)
+        self.save(dict(self.contract(), criteria=[{"id": "AC-1", "checks": [command()]}]))
+        self.accept("freeze", code=0)
+        self.commit("plan")
+        self.work()
+        self.accept("run", code=0)
+        self.assertIn("belongs inside `check`", self.search(scenario("N-1", disposable=["a.sh"]), code=4).stderr)
+
     # what must not be stopped
 
     def test_cleaning_rules_do_not_touch_the_acceptance(self):

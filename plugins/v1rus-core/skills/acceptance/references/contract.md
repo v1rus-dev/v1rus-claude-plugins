@@ -35,6 +35,8 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 
 - **A check must fail when the behaviour is missing.** A build, a linter or a text search proves none. Name the narrowest
   command that shows the behaviour; the full suite belongs to the quality gate.
+- `output`: a Python `re.search` over stdout and stderr together, case-sensitive, `.` stops at a line end; the exit code must be 0 as well.
+  `match` of `red`: the same, or the literal text. A text that also appears when nothing ran ("OK" of an empty suite) proves nothing: match the count or the value.
 - `|| true`, a trailing `; true` or `exit 0`, background commands and commands the guards refuse are rejected.
 - `tests`: reports matching the glob are deleted before the run, so an old one cannot pass. Zero tests is an error.
 - **Below complexity 7 no permanent test is needed.** Put a disposable check into
@@ -50,6 +52,7 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 - **Pictures.** With a `capture` command in the settings the script takes them itself, on the base and on the commit: the command gets
   `V1RUS_SCREEN`, `V1RUS_STATE` and `V1RUS_OUT` (the PNG to write) and must give the same picture every time (size, theme, locale, data, no animation).
   Without one you take them: "before" at stage 4, "after" once the code is committed: `attach <slug> AC-2 shot.png --side before|after --state loading --note "…"`.
+  With `["before"]` both pictures are required, so a state the base does not have goes into a check of its own with `"compare": []`.
   List only states that change: an equal pair counts as "the screen did not change". "This screen must not change" is a `command` (the project's screenshot tests).
 - `"gate": false` on `screenshot` or `evidence` makes it an illustration next to another check.
 - `"milestone": "M2"`: due by that milestone; the runner executes it there. Without one it is due at the end.
