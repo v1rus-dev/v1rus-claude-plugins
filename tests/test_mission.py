@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["V1RUS_GATE_DIR"] = ""             # never the real queue of this computer
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "plugins" / "v1rus-core" / "scripts" / "v1rus-mission"
 HOOKS = ROOT / "plugins" / "v1rus-core" / "hooks" / "mission-hooks.py"

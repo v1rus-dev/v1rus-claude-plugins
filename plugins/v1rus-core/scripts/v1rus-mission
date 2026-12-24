@@ -29,7 +29,8 @@ otherwise it is a commit of its own. A step may split itself
 into sub-steps or report found work the plan missed; found work and failing checks queue a
 `replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
 a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
-outages, resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
+outages, takes turns with the other missions on this computer (see Gate: a cap on how many work at once, enough
+memory and disk before each session; Linux, macOS, Windows), resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
 or by work the developer added) or the cost cap is reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
 a person when nothing else in the milestone can run (or at once for `blocked --halt`). Standard library
 only; Linux and macOS, Windows best effort (no desktop notification).
@@ -44,9 +45,11 @@ new session (setsid) and ends with the launching session's cgroup or process tre
 
 import argparse
 import datetime as dt
+import errno
 import hashlib
 import glob
 import json
+import locale
 import os
 import re
 import shlex
@@ -94,6 +97,13 @@ NET_POLL = 60                     # seconds between network checks while it is d
 NET_LOG_EVERY = 1800              # a "still down" log line this often while the outage lasts
 LIMIT_POLL = 900                  # retry interval when a limit's reset time cannot be parsed
 RESET_MARGIN = 120
+GATE_POLL = 5                     # seconds between looks at the machine while a mission waits for its turn
+GATE_SETTLE = 60                  # a mission joins the working ones this long after another did: its memory shows first
+GATE_NOTIFY = 1800                # tell the person once when a mission waits for the machine this long
+GATE_PATIENCE = 3600              # with no other mission at work, low memory is not waited out longer than this
+GATE_ERRORS = 5                   # so many failures in a row to use the queue file turn the gate off
+STARVED_RERUNS = 2                # so often a check the machine stopped (memory, disk) runs again by itself
+DEATHS = 3                        # the runner or its session killed this often on one step without a commit: pause
 
 RATE_RX = re.compile(r"usage limit|session limit|weekly limit|rate.?limit|limit reached|hit your .{0,20}limit", re.I)
 NET_RX = re.compile(
@@ -786,7 +796,8 @@ def unit_argv(m, unit):
             "--working-directory=" + m.project, "--description=v1rus mission " + m.slug,
             "--setenv=V1RUS_MISSION_UNIT=" + unit,
             "-p", "KillMode=mixed", "-p", "Restart=on-abnormal", "-p", "RestartSec=30",
-            "-p", "StartLimitIntervalSec=600", "-p", "StartLimitBurst=3",
+            "-p", "OOMPolicy=continue",             # the kernel killed one build: the session and the runner go on
+            "-p", "StartLimitIntervalSec=600", "-p", "StartLimitBurst=%d" % (DEATHS + 2),
             "-p", "StandardOutput=append:" + out, "-p", "StandardError=append:" + out,
             "--", sys.executable, os.path.abspath(__file__), "run", m.slug, "--project", m.project,
             "--env-file", m.r("runner.env")]
@@ -851,6 +862,297 @@ def wait_for_network(m, clock, log, tick=None):
         if os.path.exists(m.r("stop.request")):
             return False
     return True
+
+
+def tool_output(*cmd):
+    """Output of a system tool, the same whatever the language and time zone of the caller."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+                              env=dict(os.environ, LC_ALL="C", TZ="UTC")).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def memory_linux():
+    info = {}
+    with open(os.environ.get("V1RUS_MEMINFO") or "/proc/meminfo", encoding="utf-8") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            info[k] = int(v.split()[0]) / 1024
+    return {"total": info["MemTotal"], "free": info["MemAvailable"], "swap": info.get("SwapTotal", 0),
+            "swap_free": info.get("SwapFree", 0)}
+
+
+def memory_mac():
+    """macOS grows its swap itself, so free swap says nothing; the system's own pressure level (1 normal, 2 warning,
+    4 critical) does."""
+    total, level = tool_output("sysctl", "-n", "hw.memsize", "kern.memorystatus_vm_pressure_level").split()
+    pages = tool_output("vm_stat")
+    size = int(re.search(r"page size of (\d+)", pages).group(1))
+    free = sum(int(n) for n in re.findall(r"^Pages (?:free|inactive|speculative|purgeable):\s+(\d+)", pages, re.M))
+    return {"total": int(total) / 2**20, "free": free * size / 2**20, "pressure": int(level) > 1}
+
+
+def memory_windows():
+    """The page file part is the commit limit: past it allocations fail, whatever is physically free."""
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+            (k, ctypes.c_uint64) for k in ("total", "free", "commit", "commit_free", "virtual", "virtual_free", "extended")]
+
+    st = Status(length=ctypes.sizeof(Status))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return {"total": st.total / 2**20, "free": min(st.free, st.commit_free) / 2**20}
+
+
+def memory():
+    """{total, free (MB), maybe swap, swap_free, pressure} of this computer, or None where it cannot be read."""
+    try:
+        if os.environ.get("V1RUS_MEMINFO") or sys.platform.startswith("linux"):
+            return memory_linux()
+        return memory_windows() if WINDOWS else memory_mac() if sys.platform == "darwin" else None
+    except (OSError, ValueError, KeyError, IndexError, AttributeError):
+        return None
+
+
+def machine_limits():
+    """How much of this computer missions may use: defaults from its size, changed by ~/.config/v1rus/limits.json
+    {"missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024}."""
+    total = (memory() or {}).get("total") or 16384
+    out = {"missions": max(1, round(total / 16384)), "min_memory_mb": min(4096, total * 0.15), "min_disk_mb": 1024}
+    path = os.environ.get("V1RUS_LIMITS") or os.path.join(os.path.expanduser("~"), ".config", "v1rus", "limits.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            mine = json.load(f)
+        for k in out:
+            v = mine.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= (1 if k == "missions" else 0):
+                out[k] = v
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def memory_short(limits):
+    """Why there is too little memory for another build, or None (also where it cannot be read)."""
+    mem = memory()
+    if not mem:
+        return None
+    if mem["free"] < limits["min_memory_mb"]:
+        return "%.1f GB of memory free" % (mem["free"] / 1024)
+    if mem.get("pressure"):
+        return "the system reports memory pressure"
+    if mem.get("swap") and mem["swap_free"] < mem["swap"] * 0.12 and mem["free"] < mem["total"] * 0.2:
+        return "%.1f GB of memory and %.1f GB of swap free" % (      # systemd-oomd kills below 10 % of both
+            mem["free"] / 1024, mem["swap_free"] / 1024)
+    return None
+
+
+def process_id(pid):
+    """What tells a process from a later one with the same pid; None where it cannot be read."""
+    if sys.platform.startswith("linux"):
+        return proc_start(pid)
+    if not WINDOWS:
+        return " ".join(tool_output("ps", "-o", "lstart=", "-p", str(pid)).split()) or None
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000, False, pid)                # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    t = [wintypes.FILETIME() for _ in range(4)]
+    ok = k.GetProcessTimes(h, *(ctypes.byref(x) for x in t))
+    k.CloseHandle(h)
+    return (t[0].dwHighDateTime << 32 | t[0].dwLowDateTime) if ok else None
+
+
+def lock_file(f):
+    """Wait for the exclusive lock on an open file; closing the file frees it."""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return
+    import msvcrt
+    f.seek(0)
+    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)        # tries for 10 s, then OSError
+
+
+def stay_behind():
+    """What the runner starts gives way to the person's programs when the processor is busy (children inherit it)."""
+    try:
+        if WINDOWS:
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.windll.kernel32
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)      # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(max(0, 10 - os.nice(0)))
+    except (OSError, AttributeError):
+        pass
+
+
+def disk_short(m, limits):
+    """Which folder a check writes to is nearly full, or None."""
+    for folder in (tempfile.gettempdir(), m.project):
+        try:
+            use = shutil.disk_usage(folder)
+        except OSError:
+            continue
+        if use.free < min(limits["min_disk_mb"] * 2**20, use.total * 0.1):
+            return "%d MB free in %s" % (use.free // 2**20, folder)
+    return None
+
+
+def oom_kills():
+    """Processes the kernel has killed for memory in this runner's own unit so far; None outside a unit."""
+    if not os.environ.get("V1RUS_MISSION_UNIT"):
+        return None
+    try:
+        with open("/proc/self/cgroup", encoding="utf-8") as f:
+            group = next(l.strip()[3:] for l in f if l.startswith("0::"))
+        with open("/sys/fs/cgroup%s/memory.events" % group, encoding="utf-8") as f:
+            return int(dict(l.split() for l in f)["oom_kill"])
+    except (OSError, ValueError, KeyError, StopIteration):
+        return None
+
+
+class Gate:
+    """Missions of one user take turns on the computer: at most `missions` work at once, each turn starts with enough
+    memory and disk. A turn is one session with its checks. gate.json, under a file lock, holds who works and who
+    waits (first come, first served); a dead runner drops out by itself. Waiting costs no tokens."""
+
+    def __init__(self, m, clock, log):
+        self.m, self.clock, self.log = m, clock, log
+        self.limits = machine_limits()
+        self.used_to_it, self.no_disk, self.errors = False, False, 0
+        self.dir = os.environ.get("V1RUS_GATE_DIR")               # set but empty: no gate (tests)
+        if self.dir is None and not clock.fake:
+            self.dir = os.path.join(os.path.expanduser("~"), ".cache", "v1rus", "gate")
+
+    def update(self, change):
+        """Run change(state) on gate.json under the lock. The gate is a courtesy: when it cannot work, nobody waits."""
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            with open(os.path.join(self.dir, "gate.lock"), "a") as lock:
+                lock_file(lock)
+                path = os.path.join(self.dir, "gate.json")
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        old = json.load(f)
+                    st = {k: [x for x in old[k] if pid_alive(x["pid"]) and process_id(x["pid"]) == x["start"]]
+                          for k in ("working", "waiting")}
+                    st["joined"] = float(old["joined"])
+                except (OSError, ValueError, KeyError, TypeError):
+                    st = {"working": [], "waiting": [], "joined": 0.0}
+                out = change(st)
+                write_json(path, st)
+                self.errors = 0
+                return out
+        except OSError as e:                      # another program may hold the file for a moment
+            self.errors += 1
+            if self.errors < GATE_ERRORS:
+                return "the queue file cannot be used: %s" % e
+            self.log("the machine gate is off: %s" % e)
+            self.dir = None
+            return None
+
+    def step(self, st, waited):
+        """-> why this mission has to wait, or None when its turn starts."""
+        pid = os.getpid()
+        me = {"pid": pid, "start": process_id(pid), "slug": self.m.slug}
+        mine = [x for x in st["working"] if x["pid"] == pid]
+        st["working"] = [x for x in st["working"] if x["pid"] != pid]
+        keeps = bool(mine) and not st["waiting"]                 # nobody else wants the turn
+        if not any(x["pid"] == pid for x in st["waiting"]):
+            st["waiting"].append(me)
+        now = self.clock.now()
+        why = disk_short(self.m, self.limits)
+        entry = next(x for x in st["waiting"] if x["pid"] == pid)
+        self.no_disk = entry["disk"] = bool(why)                                # may be this project's disk alone: others pass by
+        place = [x["pid"] for x in st["waiting"] if x is entry or not x.get("disk")].index(pid)
+        if not why and place:                                    # else who works on takes the memory the first waits for
+            why = "%s is next" % next(x["slug"] for x in st["waiting"] if not x.get("disk"))
+        if not why and len(st["working"]) >= self.limits["missions"]:
+            why = "%d missions at work (%s), the limit is %d" % (
+                len(st["working"]), ", ".join(x["slug"] for x in st["working"]), self.limits["missions"])
+        if not why and not keeps and st["working"] and 0 <= now - st["joined"] < GATE_SETTLE:
+            why = "another mission has just started"
+        if not why:
+            why = memory_short(self.limits)
+            self.used_to_it = bool(why) and (self.used_to_it or waited >= GATE_PATIENCE)
+            if self.used_to_it and not st["working"]:            # it is always like this here: wait once, not every turn
+                why = None
+        if why:
+            return why
+        st["waiting"] = [x for x in st["waiting"] if x["pid"] != pid]
+        st["working"].append(me)
+        if not keeps:
+            st["joined"] = now
+        return None
+
+    def take(self):
+        """Start a turn, waiting for it when needed. A turn already held goes on, unless others wait: then they are
+        first. False when a stop was requested meanwhile; Cut when the disk stays full."""
+        started, logged, told, waited = self.clock.now(), None, False, False
+        while self.dir:
+            if STOPPING or os.path.exists(self.m.r("stop.request")):
+                self.release()
+                return False
+            why = self.update(lambda st: self.step(st, self.clock.now() - started))
+            if not why:
+                break
+            now = self.clock.now()
+            if logged is None or now - logged >= NET_LOG_EVERY:
+                self.log("waiting for the computer: %s" % why)
+                logged, waited = now, True
+            if not told and now - started >= GATE_NOTIFY:
+                notify(self.m, "Mission %s waiting" % self.m.slug, "Waiting for the computer: %s" % why, self.log)
+                told = True
+            if self.no_disk and now - started >= GATE_PATIENCE:   # unlike memory, nobody gives it back by finishing
+                self.release()
+                raise Cut("%s: free some space, then resume" % why)
+            self.clock.sleep(GATE_POLL)
+        if waited:
+            self.log("the computer is free after %d min; going on" % ((self.clock.now() - started) // 60))
+        return True
+
+    def release(self):
+        """End the turn, or leave the queue."""
+        def leave(st):
+            for k in ("working", "waiting"):
+                st[k] = [x for x in st[k] if x["pid"] != os.getpid()]
+        if self.dir:
+            self.update(leave)
+
+
+GATE = None                       # this runner's Gate, set by run()
+
+
+def starved(m, kills):
+    """What the computer ran out of while a command ran (`kills`: oom_kills() before it), or None."""
+    now = oom_kills()
+    if kills is not None and now is not None and now > kills:
+        return "memory"
+    return "disk space" if GATE and disk_short(m, GATE.limits) else None
+
+
+def count_death(st, step, sha):
+    """How often in a row work on this step was killed from outside with no new commit between."""
+    d = st.get("died") or {}
+    st["died"] = {"step": step, "sha": sha, "n": d.get("n", 0) + 1 if (d.get("step"), d.get("sha")) == (step, sha) else 1}
+    return st["died"]["n"]
+
+
+def pause_killed(m, st, log):
+    d = st["died"]
+    return pause(m, st, "killed", None, log, "killed %d times in a row on %s without a new commit, probably for memory; "
+                 "free some memory, then resume" % (d["n"], step_label(d["step"]) if d["step"] else "the start"))
 
 
 def interrupt_group(pid):
@@ -1095,6 +1397,7 @@ def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
             except subprocess.TimeoutExpired:
                 kill_group(proc.pid)
                 code = proc.wait()
+            code = 124 if code < 0 else code      # the runner's own signal, not the system's
     m.ensure_runtime()                            # a session that cleans the tree may take the runner's folder along
     raw = read_file(out_path) or ""
     return code, parse_result(raw), raw
@@ -1139,6 +1442,45 @@ def read_failure(m, n):
 
 def execute(m, cmd, minutes):
     """Run a check command. -> (exit code, or None when it was stopped after `minutes`; tail of its output)"""
+    return with_room(m, lambda: execute_once(m, cmd, minutes))
+
+
+def with_room(m, check, verdicts=()):
+    """check() -> (exit code, output). One that failed because the computer ran out of memory or disk says nothing
+    about the code: it runs again. Cut when it keeps failing so, or on a stop: nothing is held against the work.
+    `verdicts`: exit codes besides 0 that are an answer, not a failure."""
+    for left in range(STARVED_RERUNS, -1, -1):
+        kills = oom_kills()
+        code, tail = check()
+        if code == 0 or code in verdicts:
+            return code, tail
+        why = starved(m, kills)
+        if code is None and why != "memory":      # out of time
+            return code, tail
+        said = not why and says_disk_full(tail)   # what filled the disk may be gone again; the text may also be a test's
+        if not why and not (said and left):
+            return code, tail
+        if left and GATE:
+            GATE.log("the check failed because the computer ran out of %s; it runs again" % (why or "disk space"))
+            if not GATE.take():
+                raise Cut("stop")
+    raise Cut("a check failed %d times because the computer ran out of %s; free some, then resume" % (STARVED_RERUNS + 1, why))
+
+
+def says_disk_full(text):
+    """The system's own words for a full disk are in the output, in English or in the person's language."""
+    words = ["No space left on device", "ENOSPC", "not enough space on the disk"]
+    try:
+        old = locale.setlocale(locale.LC_MESSAGES)
+        locale.setlocale(locale.LC_MESSAGES, "")
+        words.append(os.strerror(errno.ENOSPC))
+        locale.setlocale(locale.LC_MESSAGES, old)
+    except (AttributeError, locale.Error):        # Windows has no LC_MESSAGES
+        pass
+    return any(w in (text or "") for w in words)
+
+
+def execute_once(m, cmd, minutes):
     env = dict(os.environ)
     env.update(load_env(m))
     def hangup(signum, frame):
@@ -1273,6 +1615,10 @@ class Halt(Exception):
     """Nothing a session could fix: the mission waits for a person."""
 
 
+class Cut(Halt):
+    """The computer, not the work, ended a check: "stop" for a stop meanwhile, else what the person can free."""
+
+
 def contracted(m):
     return os.path.exists(m.p(CONTRACT))
 
@@ -1290,7 +1636,7 @@ def rehearse(m, data, st, log):
     """Before the first session, while the developer may still be there: are all commands allowed, and does a clean copy build?
     One that does not would turn every acceptance check red at night; the checks then run in the project folder."""
     log("rehearsal: a build in a clean copy")
-    code, out = accept(m, st, "rehearse", "--command", data.get("preflight") or "true")
+    code, out = with_room(m, lambda: accept(m, st, "rehearse", "--command", data.get("preflight") or "true"), (4,))
     if code == 4 and "approve" in out:
         raise Halt(out)
     st["rehearsed"], st["in_place"] = True, code != 0
@@ -1318,7 +1664,7 @@ def accept(m, st, *args, data=None):
 def accept_run(m, st, log, *args):
     """Run acceptance checks. -> (ok, output)"""
     log("acceptance run %s" % " ".join(args))
-    code, out = accept(m, st, "run", *args)
+    code, out = with_room(m, lambda: accept(m, st, "run", *args), (3, 4))
     if code == 4 and "approve" in out:            # no session may allow commands: ask at once, do not retry
         raise Halt(out)
     lines = out.splitlines()
@@ -1703,6 +2049,10 @@ def restore_protected(m, st, snap, session_step, n, clock, log):
 
 
 def halted(m, st, why, clock, log):
+    if isinstance(why, Cut):
+        if str(why) == "stop":
+            return finish(m, st, "stopped", log, None)
+        return pause(m, st, "starved", None, log, str(why))
     append(m.p("blocker.md"), "## %s — needs you\n\n%s\n" % (stamp(clock), why))
     commit_bookkeeping(m, "[%s] mission: needs the developer" % m.slug)
     return finish(m, st, "blocked", log, "commands need your approval: v1rus-accept approve %s; then resume" % m.slug)
@@ -1821,6 +2171,8 @@ def run(m, clock):
         return 2
     st["contract"] = contracted(m)
     b = budget(data)
+    # systemd started this runner again after a kill; a person's resume comes as another unit
+    restarted = prev == "running" and st.get("unit") and st["unit"] == os.environ.get("V1RUS_MISSION_UNIT")
     st.update({"pid": os.getpid(), "status": "running", "strict_checks": strict, "branch": data["branch"]})
     if os.environ.get("V1RUS_MISSION_UNIT"):
         st["unit"] = os.environ["V1RUS_MISSION_UNIT"]
@@ -1864,8 +2216,23 @@ def run(m, clock):
         if r.returncode:
             log("cannot switch to branch %s: %s" % (data["branch"], r.stderr.strip()))
             return 2
+    global GATE
+    GATE = gate = Gate(m, clock, log)
+    if not restarted:
+        st.pop("died", None)
+    elif count_death(st, st.get("current"), head(m.project)) >= DEATHS:
+        return pause_killed(m, st, log)
+    m.save_state(st)
+    try:
+        if not gate.take():
+            return finish(m, st, "stopped", log, None)
+    except Cut as e:
+        return halted(m, st, e, clock, log)
     if data.get("preflight") and data.get("final", {}).get("status") != "done":
-        ok, tail = run_check(m, b, log, data["preflight"], "preflight")
+        try:
+            ok, tail = run_check(m, b, log, data["preflight"], "preflight")
+        except Cut as e:
+            return halted(m, st, e, clock, log)
         if not ok:
             append(m.p("blocker.md"), "## %s — preflight\n\nThe preflight build is red before any step ran; the "
                    "environment needs fixing (see env.sh and the interview notes).\n\n```\n%s\n```\n" % (stamp(clock), tail))
@@ -1875,7 +2242,7 @@ def run(m, clock):
         try:
             rehearse(m, data, st, log)
         except Halt as e:
-            return halted(m, st, str(e), clock, log)
+            return halted(m, st, e, clock, log)
         m.save_state(st)
     resume_id = resume_step = None
     replay = None
@@ -1905,15 +2272,25 @@ def run(m, clock):
             live = target is not None and target.get("status", "todo") == "todo"
         if live:
             resume_id, resume_step = stale["id"], sid
+            st["child_session"] = stale           # until the resumed run replaces it: a stop before that must not lose it
+            mid = target["milestone"] if kind == "step" else ref
+            if not stale.get("refunded") and st["ms"].get(mid, {}).get("sessions"):       # going on with it is not another session of the budget
+                st["ms"][mid]["sessions"] -= 1
+                stale["refunded"] = True
             log("previous runner stopped during session %s (%s); resuming that session" % (stale.get("n"), sid))
     m.save_state(st)
     wait_started = None
     notified_long_wait = False
     log("mission %s: %d milestones, %d steps planned" % (m.slug, len(data["milestones"]), len(data["steps"])))
+    turn = True                                   # taken before the preflight
 
     while True:
-        if os.path.exists(m.r("stop.request")):
-            return finish(m, st, "stopped", log, None)
+        try:
+            if os.path.exists(m.r("stop.request")) or not (turn or gate.take()):
+                return finish(m, st, "stopped", log, None)
+        except Cut as e:
+            return halted(m, st, e, clock, log)
+        turn = False
         try:
             data = m.load()
         except (OSError, ValueError) as e:
@@ -1974,6 +2351,7 @@ def run(m, clock):
         # Only what this launch commits is the session's to amend: a person may have committed during a stop
         # or a wait, and a replayed outcome cannot tell its session's commits from theirs (no fold then).
         launch = head(m.project)
+        kills = oom_kills()
         if replaying:
             code, res, raw = 0, None, ""
         else:
@@ -2005,6 +2383,19 @@ def run(m, clock):
                                       raw[-2000:] if res is None else ""]))
         is_error = code != 0 or bool((res or {}).get("is_error")) or failure is not None
 
+        if outcome is None and code < 0 and starved(m, kills) == "memory":
+            if snap is not None:
+                restore_protected(m, st, snap, session_step, n, clock, log)
+            log("session %d was killed: the computer ran out of memory; it goes on when there is room" % n)
+            st["sessions"] -= 1
+            if mid:
+                st["ms"][mid]["sessions"] -= 1
+            (st.get("child_session") or {})["refunded"] = True
+            if count_death(st, session_step, head(m.project)) >= DEATHS:
+                return pause_killed(m, st, log)
+            m.save_state(st)
+            resume_id, resume_step = (st.get("child_session") or {}).get("id"), session_step
+            continue
         if outcome is None and is_error:
             kind_err = classify(text, (failure or {}).get("error"))
             log("session %d ended with %s (exit %s)" % (n, kind_err, code))
@@ -2025,6 +2416,7 @@ def run(m, clock):
                     log("session %d: %d endings that only read like a usage limit; counting it as a failed attempt" % (n, st["transient"]))
                     kind_err = "other"
             if kind_err in ("rate_limit", "network"):
+                gate.release()                    # hours may pass: others work meanwhile
                 if snap is not None:
                     restore_protected(m, st, snap, session_step, n, clock, log)
                 if wait_started is None:
@@ -2051,6 +2443,7 @@ def run(m, clock):
                 st["sessions"] -= 1          # an interrupted session does not use the budget
                 if mid:
                     st["ms"][mid]["sessions"] -= 1
+                (st.get("child_session") or {})["refunded"] = True
                 m.save_state(st)
                 resume_id, resume_step = session_id, session_step   # continue the interrupted session when we know it
                 continue
@@ -3038,7 +3431,12 @@ def cmd_run(args):
         except (OSError, ValueError) as e:
             print("cannot read %s: %s" % (args.env_file, e), file=sys.stderr)
             return 2
-    code = run(m, Clock())                        # its lock is free again: the cleaner needs it
+    stay_behind()
+    try:
+        code = run(m, Clock())                    # its lock is free again: the cleaner needs it
+    finally:
+        if GATE:
+            GATE.release()
     if m.state().get("status") == "done":
         clean_up(m)
     return code
