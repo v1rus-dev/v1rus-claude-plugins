@@ -221,7 +221,7 @@ Path-scoped правила для `.go`, `go.mod`, тестов, SQL и build-к
 каждый свои правила (ключи `manifest:` / `manifest-any` / `manifest-none` в frontmatter правил,
 разбираются общим `path-rules.py`). Ядро `v1rus-rust`: правила для любого крейта (владение вместо
 `clone`, `unwrap`, `unsafe` с `SAFETY`, clippy-гейт), для std-крейтов (`thiserror`/`anyhow`, `tracing`,
-tokio), для CLI на clap и публикуемых библиотек; хуки `cargo check` после правки `.rs` и гейт
+tokio), для CLI на clap и публикуемых библиотек; гейт
 clippy + nextest/test перед завершением; отчёт на старте сессии, какие профили есть и какие слои
 нужны; rust-analyzer через `.lsp.json`. Скиллы: `rust-fix`, `rust-deps`, `rust-new`, `rust-lib-api`,
 профиль `rust-pipeline-profile`, блюпринт `rust-mvp-blueprint`. Слои: `v1rus-rust-backend` (axum, sqlx,

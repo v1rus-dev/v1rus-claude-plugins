@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Cargo feedback for a Rust session: profile report, check after an edit, gate before stopping.
+"""Cargo feedback for a Rust session: profile report, gate before stopping.
 
 One script, dispatched by `hook_event_name`:
 
 - SessionStart: finds the project's Cargo packages, classifies each by its manifest (backend, cli,
   lib, android, embedded, desktop, wasm) and reports which v1rus Rust layer each profile needs, so
   the model can tell the developer which layer to install. It never installs anything.
-- PostToolUse (Write/Edit/MultiEdit of a `.rs` file or `Cargo.toml`): runs
-  `cargo check --message-format=short` for the package that owns the file and returns its errors
-  as context. Silent when the check passes, when cargo is missing or when it times out; says so
-  once when a package that failed is clean again. Marks the package as changed in this session.
+- PostToolUse (Write/Edit/MultiEdit of a `.rs` file or `Cargo.toml`): marks the owning package as
+  changed in this session and runs nothing. A `cargo check` here made every edit wait (3.5 s on
+  average in real sessions, a tenth of them over 10 s), mostly to report code that was mid-change.
 - Stop: for every package changed in this session runs `cargo clippy -- -D warnings`, then
   `cargo nextest run` (fallback `cargo test`; no tests for embedded packages). A failure blocks the
   stop once with the trimmed output; the gate re-runs only after a further change to those packages
   (any tool: a file fingerprint is compared), at most MAX_BLOCKS times, and releases silently when the
   model stops again without changing them. A package only written by shell commands is not marked
-  changed (PostToolUse sees Write/Edit only). No clippy component: the lint step is skipped.
+  changed (PostToolUse sees Write/Edit only). No clippy component: the lint step is skipped. Off in
+  the sessions of a mission: its runner checks every step and milestone itself.
 
-Env: V1RUS_RUST_HOOKS=0 turns the check and the gate off; V1RUS_RUST_CHECK_TIMEOUT and
-V1RUS_RUST_GATE_TIMEOUT (seconds) bound them. Every failure is silent: a hook must never break a
+Env: V1RUS_RUST_HOOKS=0 turns the gate off; V1RUS_RUST_GATE_TIMEOUT (seconds) bounds it. Every failure is silent: a hook must never break a
 session. The profile markers are the single source for the `manifest-any` / `manifest-none`
 regexes in the Rust layers' rules (tests/test_cargo_hooks.py keeps them in sync).
 """
@@ -166,10 +165,10 @@ def session_start(data):
     emit({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(text)}})
 
 
-# ---------------------------------------------------------------- check and gate
+# ---------------------------------------------------------------- the gate
 
 def enabled():
-    return os.environ.get("V1RUS_RUST_HOOKS", "1").strip().lower() not in ("0", "off", "false", "no")
+    return not os.environ.get("V1RUS_MISSION") and os.environ.get("V1RUS_RUST_HOOKS", "1").strip().lower() not in ("0", "off", "false", "no")
 
 
 def timeout_of(name, default):
@@ -320,23 +319,7 @@ def post_tool(data):
     if manifest not in dirty:
         dirty.append(manifest)
     state["edited"] = True
-    cmd = ["cargo", "check", "--message-format=short", "--manifest-path", manifest]
-    if not is_embedded(manifest):
-        cmd.append("--all-targets")
-    code, output = run(cmd, os.path.dirname(manifest), timeout_of("V1RUS_RUST_CHECK_TIMEOUT", 60))
-    failing = state.setdefault("failing", [])
-    message = ""
-    if code is not None and code != 0:
-        if manifest not in failing:
-            failing.append(manifest)
-        message = ("cargo check for %s after this edit fails (may be mid-change; fix before finishing):\n%s"
-                   % (rel(manifest, data), diagnostics(output)))
-    elif code == 0 and manifest in failing:
-        failing.remove(manifest)
-        message = "cargo check for %s is clean again." % rel(manifest, data)
     save_state(session, state)
-    if message:
-        emit({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}})
     sys.exit(0)
 
 

@@ -203,7 +203,7 @@ class SessionStartTest(Workspace):
 
 @unittest.skipUnless(shutil.which("cargo"), "cargo not installed")
 class CargoFeedbackTest(unittest.TestCase):
-    """Real cargo on a dependency-free crate: check after an edit, the stop gate."""
+    """Real cargo on a dependency-free crate: the stop gate."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -214,6 +214,7 @@ class CargoFeedbackTest(unittest.TestCase):
         self.env = dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root), CLAUDE_PLUGIN_DATA=str(Path(self.tmp) / "data"),
                         CARGO_TARGET_DIR=str(Path(self.tmp) / "target"))
         self.env.pop("V1RUS_RUST_HOOKS", None)
+        self.env.pop("V1RUS_MISSION", None)
         self.script = PLUGINS / "v1rus-rust" / "hooks" / "cargo-hooks.py"
 
     def tearDown(self):
@@ -233,14 +234,18 @@ class CargoFeedbackTest(unittest.TestCase):
     def stop(self):
         return self.call({"hook_event_name": "Stop", "session_id": "s", "cwd": str(self.root), "stop_hook_active": False})
 
-    def test_check_reports_errors_then_clean(self):
-        out = self.edit("pub fn f() -> u32 { missing }\n")
-        ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("error[E0425]", ctx)
-        self.assertIn("src/lib.rs", ctx)
-        out = self.edit("pub fn f() -> u32 { 1 }\n")
-        self.assertIn("clean again", out["hookSpecificOutput"]["additionalContext"])
-        self.assertEqual(self.edit("pub fn f() -> u32 { 2 }\n"), {})
+    def test_an_edit_waits_for_nothing_and_the_gate_reports(self):
+        self.assertEqual(self.edit("pub fn f() -> u32 { missing }\n"), {})
+        self.assertFalse((Path(self.tmp) / "target").exists(), "cargo ran after an edit")
+        out = self.stop()
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("error[E0425]", out["reason"])
+        self.assertIn("src/lib.rs", out["reason"])
+
+    def test_a_mission_session_leaves_it_to_the_runner(self):
+        self.env["V1RUS_MISSION"] = "demo"
+        self.edit("pub fn f() -> u32 { missing }\n")
+        self.assertEqual(self.stop(), {})
 
     def test_non_rust_file_is_ignored(self):
         out = self.call({"hook_event_name": "PostToolUse", "session_id": "s", "cwd": str(self.root),
