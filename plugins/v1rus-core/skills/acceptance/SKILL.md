@@ -55,13 +55,16 @@ Only the acceptor may call `record`; a hook refuses it from anyone else.
 
 ## What waits for a person
 
-`manual` and `evidence` checks never stop the work. They are listed in the report as "waiting for you", a mission included. The
+`manual`, `screenshot` and `evidence` checks never stop the work. They are listed in the report as "waiting for you", a mission included. The
 developer answers in chat in plain words; you record it: `ACCEPT answer <slug> AC-3.1 ok|wrong|accept-risk --note "<their words>"`. The harness
 asks them to confirm. Never answer on your own. `wrong` is new work.
 
 ## The author's part of the report
 
 `narrative.json`: `{"how": ["…"], "technical": ["…"]}`, short sentences in the task's language, shown as "from the author". Verdicts, counts, test
-changes, `ASSUMPTION:` and `DECISION:` lines come from the script, headline and summary from the acceptor. Never write or edit `REPORT.md` by hand.
+changes, `ASSUMPTION:` and `DECISION:` lines come from the script, headline and summary from the acceptor. Never write or edit a report by hand.
 
-The final message is at most six lines: headline, verdict, what is needed from the developer, the path of the report.
+`report` writes three things: `REPORT.html` in the report home (the page to read, with pictures), `TESTER.html` there when the acceptor
+gave tester steps (one file to send to a tester; the developer sends it), and `REPORT.md` in the task folder for git.
+
+The final message is at most six lines: headline, verdict, what is needed from the developer, the full path of `REPORT.html`.

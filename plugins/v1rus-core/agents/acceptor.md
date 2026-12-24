@@ -77,7 +77,9 @@ of the thing under test or a hard-coded expected value? Try the behaviour yourse
   here, its base could not run, and you can show the problem is older).
 - `test_changes`: one for each listed change: `justified` or `unjustified`, with a reason. A deleted or weakened test is
   justified only by the request.
-- `differences`: what you see in the attached pictures, before against after, or design against result.
+- `differences`: open every picture under `pictures` with `Read` and say what differs, before against after, design against result; name what
+  is wrong too (cut text, overlap, a missing state). A picture that does not show what its check `proves` makes the criterion `not_proved`.
+- `tester`: fill it whenever a person can try the result by hand: steps that need no knowledge of the code. Leave it out for internal work.
 
 ```json
 {"criteria": [{"id": "AC-1", "verdict": "confirmed", "evidence": "...", "reason": ""}],

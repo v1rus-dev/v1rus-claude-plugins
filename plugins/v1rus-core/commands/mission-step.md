@@ -266,7 +266,7 @@ independent reviewer would, each tool once:
    `reviewer` pass over the fix, once more; still not → `retry` with the reasons. Criteria that wait for the developer do not stop anything.
 4. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
    `feature-pipeline` skill. **With a contract** write only `narrative.json`: `how` — what was built per milestone and every screen accepted
-   without the developer (attach its PNG to the criterion it serves); `technical` — modules, how the plan changed and what became of the
+   without the developer (its picture belongs to the `screenshot` check of the criterion it serves); `technical` — modules, how the plan changed and what became of the
    found work, deviations. Put follow-ups into `followups.md`. The runner itself then runs every check, writes `REPORT.md` and decides with
    `finish`. Commit what you wrote and go to 5. **Without a contract** write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
    `decisions.md`), then every screen accepted without the developer (`ASSUMPTION: design of` lines) with its PNG, every `Not verified:` line from `progress.md` and `history/` (`Not proved yet:` lines are settled: the milestone checks they waited for are green), what was built

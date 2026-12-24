@@ -15,7 +15,7 @@ What goes, in the main checkout and every worktree of the repository:
 - the folders listed in `.claude/acceptance.config.json` under "storage": {"rebuildable": ["build"]}, once
   untouched for 3 days and while no mission runs: each must be ignored by git, inside the project, not reached
   through a link, and hold no tracked file, repository, mount, settings, key or local database.
-- the report home `.claude/reports/<slug>/` of a task `v1rus-accept finish` accepted: logs and artifacts of the runs after
+- the report home `.claude/reports/<slug>/` of a task `v1rus-accept finish` accepted: logs, artifacts and videos after
   runtime_days, everything after report_days (180); counted from its newest file.
 Never: a task that is open, blocked, paused or stopped, a file tracked by git, a repository or worktree inside
 runtime/, a mount, a link or what is behind one. Everything is checked again right before it goes, and whatever
@@ -357,7 +357,7 @@ def report_items(repo, cfg, now):
         age = (now - max(f[2] for f in found)) / DAY
         for path, size, _ in found:
             part = os.path.relpath(path, home).split(os.sep)
-            log = part[0] == "runs" and len(part) > 3 and part[2] in ("logs", "artifacts")
+            log = part[0] == "runs" and len(part) > 3 and part[2] in ("logs", "artifacts") or path.lower().endswith((".mp4", ".webm", ".mov"))
             days = cfg["runtime_days"] if log else cfg["report_days"]
             if age > days:
                 out.append(Item(path, size, "report of a task finished over %g days ago" % days, home=home))

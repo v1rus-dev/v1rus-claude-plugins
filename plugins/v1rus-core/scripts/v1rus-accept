@@ -59,6 +59,7 @@ def load_script(name):
     return module
 
 
+pages = load_script("accept-html.py")            # REPORT.html and TESTER.html from the facts
 runner = load_script("v1rus-mission")           # redact, SECRET_RXS, kill_tree, detached_kwargs, write_json
 
 SCHEMA = "v1rus.acceptance/v1"
@@ -66,7 +67,7 @@ PASS, FAIL, ERROR, PARTIAL, INVALID = 0, 1, 2, 3, 4
 OVERALL = {PASS: "PASS", FAIL: "FAIL", ERROR: "ERROR", PARTIAL: "PARTIAL", INVALID: "INVALID"}
 ORDER = ("fail", "error", "not_proved", "unverified", "needs_human", "risk", "pass")      # worst first
 FLOWS = ("light", "full", "mission")
-TYPES = ("command", "evidence", "manual", "pending")
+TYPES = ("command", "screenshot", "evidence", "manual", "pending")
 MODES = ("contract", "nearby", "explore", "final", "full")
 SLUG_RX = re.compile(r"[a-z0-9][a-z0-9-]*")
 CRITERION_RX = re.compile(r"^\s*(?:[-*]\s+)?(?:\[.\]\s*)?\*\*(AC-\d+)\*\*\s*[—–:-]*\s*(.*)$")
@@ -431,6 +432,23 @@ def red_errors(owner, red):
     return errs
 
 
+def picture_errors(owner, x):
+    errs, states = [], x.get("states", ["default"])
+    if not isinstance(states, list) or not states or not all(isinstance(s, str) and s.strip() for s in states) or len(set(states)) != len(states):
+        errs.append("%s: states is a list of names, each once" % owner)
+        states = []
+    if "labels" in x and not (isinstance(x["labels"], dict) and set(x["labels"]) <= set(states) and all(isinstance(v, str) for v in x["labels"].values())):
+        errs.append('%s: labels is {"<state>": "<its name for the reader>"}' % owner)
+    compare = x.get("compare")
+    if not isinstance(compare, list) or not set(map(str, compare)) <= {"before", "design"}:
+        errs.append('%s: compare is ["before"], ["design"], both, or [] for a new screen without a design' % owner)
+        compare = []
+    ref = x.get("reference")
+    if "design" in compare and not (relative(ref) or isinstance(ref, dict) and set(ref) == set(states) and all(map(relative, ref.values()))):
+        errs.append('%s: reference is the design picture in the project, or {"<state>": "<picture>"} for every state' % owner)
+    return errs
+
+
 def text_errors(owner, x, *keys):
     return ["%s: %s is missing" % (owner, k) for k in keys if not isinstance(x.get(k), str) or not x[k].strip()]
 
@@ -477,6 +495,8 @@ def validate(contract, criteria, cwd, milestones=None):
                 red = True
         elif kind == "evidence":
             errs += text_errors(label, x, "proves", "fails_if")
+        elif kind == "screenshot":
+            errs += text_errors(label, x, "screen", "proves", "fails_if") + picture_errors(label, x)
         elif kind == "manual":
             errs += text_errors(label, x, "ask", "why")
             manual = True
@@ -889,15 +909,13 @@ def cmd_run(task, args):
     order = milestones_of(task) or []
     if args.milestone and args.milestone not in order:
         raise Invalid("unknown milestone %s" % args.milestone)
-    todo = [(cid, label, x) for cid, label, x in checks_of(contract)
-            if (not args.only or args.only in (cid, label)) and (not args.milestone or due(x, args.milestone, order))]
+    todo = [(cid, label, x) for cid, label, x in checks_of(contract) if (not args.only or args.only in (cid, label))
+            and (not args.milestone or x["type"] == "command" and due(x, args.milestone, order))]
     mode = "milestone" if args.milestone else "only" if args.only else "confirm" if args.confirm else "full"
     if args.only and not todo:
         raise Invalid("no check %s" % args.only)
     with only_one(task):
         result = do_run(task, contract, todo, mode)
-    if args.milestone:
-        result["checks"] = [c for c in result["checks"] if c["type"] == "command"]
     print_run(result)
     return worst_exit({c["verdict"] for c in result["checks"]})
 
@@ -946,7 +964,95 @@ def do_run(task, contract, todo, mode):
     return result
 
 
+def picture_problem(data):
+    """Why bytes are not a whole picture, or None."""
+    if data.startswith(PICTURES[".png"]):
+        return None if len(data) > 60 and b"IEND" in data[-16:] and 0 not in png_size(data) else "a broken PNG"
+    return None if any(data.startswith(m) for m in PICTURES.values()) else "not a picture"
+
+
+def png_size(data):
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def store(task, data, ext):
+    name = "evidence/%s%s" % (digest(data)[:20], ext)
+    os.makedirs(task.h("evidence"), exist_ok=True)
+    with open(task.h(name), "wb") as f:
+        f.write(data)
+    return name
+
+
+def capture(task, command, x, state, project, env, minutes, log):
+    """One picture by the project's command. -> (file in the report home, None) or (None, why not)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "shot.png")
+        code, text, _ = shell(task, command, project, dict(env, V1RUS_SCREEN=x["screen"], V1RUS_STATE=state, V1RUS_OUT=out), minutes, log)
+        if code != 0:
+            return None, "the capture command %s" % ("was stopped after %g min" % minutes if code is None else "failed (exit %d): %s" % (code, tail(text, 1)))
+        if not os.path.isfile(out):
+            return None, "the capture command wrote no picture"
+        with open(out, "rb") as f:
+            data = f.read()
+        why = picture_problem(data)
+        return (None, "the capture command wrote %s" % why) if why else (store(task, data, ".png"), None)
+
+
+def take_pictures(task, x, copies, env, minutes, log, result):
+    """The pictures a command can take: [{state, side, file | problem}]."""
+    out, command = [], task.config().get("capture")
+    if not command:
+        return out
+    for n, state in enumerate(x.get("states", ["default"])):
+        for side in ("after", "before") if "before" in x["compare"] else ("after",):
+            where = "%s.%d.%s.log" % (log[:-4], n + 1, side)
+            try:
+                project = copies.get(result["commit"] if side == "after" else result["base"], "capture")
+                file, why = capture(task, command, x, state, project, env, minutes, task.h(where))
+            except Unable as e:
+                file, why = None, one_line(clean_text(task, str(e), env))
+            out.append({"state": state, "side": side, "log": where, **({"file": file} if file else {"problem": why})})
+    return out
+
+
+def judge_pictures(task, x, taken, attached, commit):
+    """-> (verdict, reason, [{state, before?, after?, design?, by}]). Whether they look right is for a person."""
+    rows, problems, same = [], [], []
+    for state in x.get("states", ["default"]):
+        row = {"state": state, "by": "command"}
+        for side in ("before", "after"):
+            shot = next((t for t in taken if t["state"] == state and t["side"] == side), {})
+            own = next((a for a in reversed(attached) if a.get("side", "after") == side and os.path.splitext(a["file"])[1] in PICTURES
+                        and (a.get("state") or "default") in (state, "default" if len(x.get("states", [1])) == 1 else state)), None)
+            if shot.get("file"):
+                row[side] = shot["file"]
+            elif own:
+                row.update({side: own["file"], "by": "agent"})
+            elif side == "after" or "before" in x["compare"]:
+                problems.append("%s, %s: %s" % (state, side, shot.get("problem") or "no picture"))
+        if "design" in x["compare"]:
+            ref = x["reference"] if isinstance(x["reference"], str) else x["reference"][state]
+            data = git_bytes(task, commit, task.prefix + ref)
+            why = "no such file in the commit" if data is None else picture_problem(data)
+            if why:
+                problems.append("%s, design: %s (%s)" % (state, why, ref))
+            else:
+                row["design"] = store(task, data, os.path.splitext(ref)[1].lower())
+        if row.get("before") and row["before"] == row.get("after"):
+            same.append(state)
+        rows.append(row)
+    if problems:
+        return "not_proved", "; ".join(problems), rows
+    if same:
+        return "not_proved", "the screen did not change: %s" % ", ".join(same), rows
+    return "needs_human", "", rows
+
+
 def one_check(task, contract, label, x, copies, env, minutes, log, runs, result):
+    if x["type"] == "screenshot" and not x.get("obstacle"):
+        taken = take_pictures(task, x, copies, env, minutes, log, result)
+        verdict, reason, _ = judge_pictures(task, x, taken, attachments(task, contract, label), result["commit"])
+        return {"verdict": verdict, "reason": reason, "taken": taken}
     if x["type"] != "command":
         if x["type"] == "pending":
             return {"verdict": "not_proved", "reason": "never filled in"}
@@ -988,6 +1094,12 @@ def prune(task):
         if r["id"] not in keep:
             for name in ("logs", "artifacts"):
                 shutil.rmtree(task.h("runs", r["id"], name), ignore_errors=True)
+
+
+def attachments(task, contract, label):
+    """Files attached to a check (AC-1.2) or to its criterion as a whole."""
+    base = task.base(contract)[0]
+    return [f for f in task.evidence(task.product_id(base), task.product_id()) if f["item"] in (label, label.partition(".")[0])]
 
 
 def print_run(result):
@@ -1295,7 +1407,9 @@ def evaluate(task, contract):
             label = "%s.%d" % (c["id"], i + 1)
             row = dict(rows.get(label) or {"verdict": "not_proved", "reason": "not run"}, label=label, check=x)
             row["files"] = [f for f in files if f["item"] in (c["id"], label)] if x["type"] not in ("command", "manual") else []
-            if x["type"] in ("evidence", "screenshot") and not x.get("obstacle") and row["verdict"] == "needs_human" and not row["files"]:
+            if x["type"] == "screenshot" and not x.get("obstacle") and run:
+                row["verdict"], row["reason"], row["pictures"] = judge_pictures(task, x, row.get("taken", []), row["files"], task.head())
+            if x["type"] == "evidence" and not x.get("obstacle") and row["verdict"] == "needs_human" and not row["files"]:
                 row.update(verdict="not_proved", reason="nothing is attached")
             if x.get("obstacle") and judged.get(c["id"], {}).get("verdict") != "obstacle":
                 row.update(verdict="not_proved", reason="the acceptor has not confirmed the obstacle: " + x["obstacle"])
@@ -1366,7 +1480,7 @@ L = {
            "unverified": "нельзя проверить здесь", "needs_human": "ждёт вас", "risk": "риск принят вами",
            "pre_existing": "было сломано и раньше", "justified": "обосновано", "unjustified": "не обосновано",
            "accepted": "принято вами", "not_judged": "не оценено",
-           "report": "Отчёт", "verdict": "Итог", "of": "%d из %d критериев доказано", "missing": "Ещё не сделано",
+           "report": "Отчёт", "verdict": "Итог", "of": "доказано критериев: %d из %d", "of_wait": ", ждут вас: %d", "missing": "Ещё не сделано",
            "need": "Что нужно от вас", "nothing": "Ничего.", "answer": "Ответьте агенту в чате обычным предложением.",
            "changed": "Что изменилось", "try": "Как посмотреть самому", "proved": "Как это проверено", "nearby": "Проверено рядом",
            "none": "Сценариев нет: %s", "left_out": "Не вошло в проверку", "older": "Проблемы, которые были до этой задачи",
@@ -1375,6 +1489,12 @@ L = {
            "process": "Ход проверки", "cost": "Запусков: %d (%d с). Вызовов приёмщика: %d (%d с).", "commit": "Коммит", "base": "сравнение с",
            "blocked": "Остановлено", "why": "Причина", "tried": "Что пробовали", "question": "Вопрос к вам", "dirty": "Незакоммиченные файлы",
            "done_so_far": "Состояние критериев", "last": "Последний сбой", "late": "Контракт составлен после начала работы: %s",
+           "side_before": "Было", "side_after": "Стало", "side_design": "Макет", "side_diff": "Разница", "side_by_side": "Рядом",
+           "diff_note": "Чёрное — без изменений.", "taken_by_agent": "снято агентом", "more": "Ещё снимки", "details": "Подробности",
+           "commands": "Команда и лог", "was_wrong": "Без исправления проверка падает", "now_right": "Сейчас проходит", "log_note": "Логи хранятся 14 дней.",
+           "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
+           "steps": "Шаги", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
+           "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
            "by_author": "от автора", "by_you": "ваше решение", "red": "без исправления падает", "log": "лог", "look": "посмотрите и скажите, верно ли",
            "risks": "Принятые риски", "criterion": "Критерий", "method": "Проверка", "result": "Результат", "scenario": "Сценарий", "reason": "Почему"},
     "en": {"PASS": "Done", "FAIL": "Not done", "ERROR": "The checks could not run", "PARTIAL": "Done, waiting for you",
@@ -1382,7 +1502,7 @@ L = {
            "unverified": "cannot be checked here", "needs_human": "waits for you", "risk": "risk accepted by you",
            "pre_existing": "was broken before", "justified": "justified", "unjustified": "not justified",
            "accepted": "accepted by you", "not_judged": "not judged",
-           "report": "Report", "verdict": "Result", "of": "%d of %d criteria proved", "missing": "Still to do",
+           "report": "Report", "verdict": "Result", "of": "%d of %d criteria proved", "of_wait": ", %d wait for you", "missing": "Still to do",
            "need": "What is needed from you", "nothing": "Nothing.", "answer": "Answer the agent in chat in one sentence.",
            "changed": "What changed", "try": "See it yourself", "proved": "How it was proved", "nearby": "Checked nearby",
            "none": "No scenarios: %s", "left_out": "Left out", "older": "Problems from before this task",
@@ -1391,6 +1511,12 @@ L = {
            "process": "The checking itself", "cost": "Runs: %d (%d s). Acceptor calls: %d (%d s).", "commit": "Commit", "base": "compared with",
            "blocked": "Stopped", "why": "Reason", "tried": "What was tried", "question": "Question for you", "dirty": "Uncommitted files",
            "done_so_far": "State of the criteria", "last": "Last failure", "late": "The contract was written after the work had begun: %s",
+           "side_before": "Before", "side_after": "After", "side_design": "Design", "side_diff": "Difference", "side_by_side": "Side by side",
+           "diff_note": "Black means no change.", "taken_by_agent": "taken by the agent", "more": "More pictures", "details": "Details",
+           "commands": "Command and log", "was_wrong": "Without the fix the check fails", "now_right": "Now it passes", "log_note": "Logs are kept for 14 days.",
+           "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
+           "steps": "Steps", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
+           "too_big": "Pictures left out: %d, the file would be too big.",
            "by_author": "from the author", "by_you": "your decision", "red": "fails without the fix", "log": "log", "look": "look and say whether it is right",
            "risks": "Accepted risks", "criterion": "Criterion", "method": "Check", "result": "Result", "scenario": "Scenario", "reason": "Why"},
 }
@@ -1448,16 +1574,25 @@ def facts(task, contract, blocked=None):
     author = read_json(task.p("narrative.json"), {})
     author = {k: [one_line(x) for x in author.get(k, []) if isinstance(x, str)] for k in ("how", "technical")} if isinstance(author, dict) else {}
     done = sum(1 for c in e["criteria"] if c["verdict"] == "pass")
+    waits = sum(1 for c in e["criteria"] if c["verdict"] in ("needs_human", "unverified"))
     runs = task.runs()
     calls = [r for k in MODES for r in task.records(k)]
-    subject = e["subject"]
+    subject, say = e["subject"], lambda text: pages.say(text, contract["language"])
+    e["missing"] = [say(m) for m in e["missing"]]
+    for row in e["criteria"] + e["nearby"] + [r for c in e["criteria"] for r in c["checks"]]:
+        row["reason"] = say(row.get("reason") or "")
+    for row in e["test_changes"]:
+        row["what"] = "; ".join(say(x) for x in row["what"].split("; "))
     return {"t": t, "e": e, "slug": task.slug, "blocked": blocked, "headline": one_line(final.get("headline")) or title(task),
-            "summary": final.get("summary", []), "verdict": OVERALL[e["exit"]], "count": t["of"] % (done, len(e["criteria"])),
+            "summary": final.get("summary", []), "verdict": OVERALL[e["exit"]], "count": t["of"] % (done, len(e["criteria"])) + (t["of_wait"] % waits if waits else ""),
             "try_it": final.get("try_it", []), "tester": final.get("tester", {}), "differences": final.get("differences", []),
             "none": {k: (task.record_for(k, subject) or {}).get("none_because") for k in ("nearby", "explore")},
             "left_out": [one_line(x) for k in ("nearby", "explore") for x in (task.record_for(k, subject) or {}).get("left_out", [])],
             "decisions": noted_lines(task), "later": left_over(task), "author": author, "amended": amended(task, contract),
-            "late": (contract.get("frozen") or {}).get("late"), "commit": task.head(),
+            "late": (contract.get("frozen") or {}).get("late"), "commit": task.head(), "language": contract["language"], "at": now(),
+            "branch": (git(task.top, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip(), "title": title(task),
+            "excerpts": {x["file"]: read_text(task.h(x["file"])).splitlines()[:30] for c in e["criteria"] for r in c["checks"] for x in r["files"]
+                         if os.path.splitext(x["file"])[1] in (".txt", ".log", ".json", ".md", ".csv")},
             "cost": t["cost"] % (len(runs), sum(r.get("seconds", 0) for r in runs), len(calls), sum(r.get("seconds", 0) for r in calls))}
 
 
@@ -1562,12 +1697,12 @@ def not_verified(f):
     """[(item, verdict, why)]: everything not proved, for the visible part of the report."""
     out = []
     for c in f["e"]["criteria"]:
-        rows = [r for r in c["checks"] if r["verdict"] not in ("pass", "needs_human")]
+        rows = [r for r in c["checks"] if r["verdict"] != "pass" and r["check"].get("gate") is not False]
         out += [(r["label"], r["verdict"], r.get("reason") or method(r, f["t"])) for r in rows]
         if c["reason"]:
             out.append((c["id"], c["verdict"], c["reason"]))
     return out + [(n["id"], n["verdict"], n.get("reason") or n["scenario"]["scenario"]) for n in f["e"]["nearby"]
-                  if n["verdict"] not in ("pass", "needs_human", "pre_existing")]
+                  if n["verdict"] not in ("pass", "pre_existing")]
 
 
 def short_checks(checks):
@@ -1626,7 +1761,13 @@ def cmd_report(task, args):
         refuse_secrets(task)
     f = facts(task, contract, blocked)
     write_text(task.p("REPORT.md"), runner.redact(render_md(f)))
-    paths = [task.p("REPORT.md")]
+    write_text(task.h("REPORT.html"), runner.redact(pages.report(f, not_verified(f), what_to_do)))
+    paths = [task.h("REPORT.html"), task.p("REPORT.md")]
+    if f["tester"].get("steps") and not blocked:
+        write_text(task.h("TESTER.html"), pages.tester(f, not_verified(f), task.home))
+        paths.insert(1, task.h("TESTER.html"))
+    elif os.path.exists(task.h("TESTER.html")):
+        os.remove(task.h("TESTER.html"))
     write_json(task.h("report.json"), {"at": now(), "subject": f["e"]["subject"], "from": inputs_id(task, contract), "blocked": bool(blocked),
                                        "verdict": f["verdict"], "headline": f["headline"]})
     if blocked:
@@ -1657,10 +1798,10 @@ def unfinished(task, contract):
     if contract["flow"] == "mission" and (not e["run"] or e["run"]["mode"] != "confirm"):
         out.append("the mission runner's own `run --confirm`")
     if e["exit"] in (FAIL, ERROR) and not out:
-        out += ["%s is %s: %s" % (i, v, one_line(w)[:200]) for i, v, w in not_verified({"e": e, "t": words(contract)}) if v != "risk"]
+        out += ["%s is %s: %s" % (i, v, one_line(w)[:200]) for i, v, w in not_verified({"e": e, "t": words(contract)}) if v not in ("risk", "needs_human")]
         out += ["%s: %s, not justified" % (c["path"], c["what"]) for c in e["test_changes"] if c["verdict"] == "unjustified"]
     r = read_json(task.h("report.json"), {})
-    if r.get("blocked") or r.get("from") != inputs_id(task, contract):
+    if r.get("blocked") or r.get("from") != inputs_id(task, contract) or not os.path.exists(task.h("REPORT.html")):
         out.append("a report of this state (v1rus-accept report %s)" % task.slug)
     hits = secrets_in(task)
     if hits:
@@ -1791,7 +1932,9 @@ def cmd_brief(task, args):
         out["amended"] = amended(task, contract)
     if args.mode in ("final", "full"):
         e = evaluate(task, contract)
-        out["results"] = [{k: r.get(k) for k in ("label", "verdict", "reason", "log", "tests", "red")} for c in e["criteria"] for r in c["checks"]]
+        out["results"] = [{k: r.get(k) for k in ("label", "verdict", "reason", "log", "tests", "red") if k in r} for c in e["criteria"] for r in c["checks"]]
+        out["pictures"] = [dict({k: task.h(p[k]) for k in ("before", "after", "design") if k in p}, label=r["label"], state=p["state"], taken_by=p["by"])
+                           for c in e["criteria"] for r in c["checks"] for p in r.get("pictures", [])]
         out["attached"] = [dict(f, file=task.h(f["file"])) for f in task.evidence(task.product_id(base), task.product_id())]
         out["nearby"] = [{"id": n["id"], "scenario": n["scenario"]["scenario"], "verdict": n["verdict"], "reason": n.get("reason"),
                           "base": n.get("base"), "log": n.get("log")} for n in e["nearby"]]
@@ -1821,10 +1964,7 @@ def cmd_attach(task, args):
         raise Invalid("not a %s picture: %s" % (ext[1:], args.file))
     if ext in (".txt", ".log", ".json", ".md", ".csv"):
         data = clean_text(task, data.decode("utf-8", "replace"), dict(os.environ)).encode("utf-8")
-    name = "evidence/%s%s" % (digest(data)[:20], ext)
-    os.makedirs(task.h("evidence"), exist_ok=True)
-    with open(task.h(name), "wb") as f:
-        f.write(data)
+    name = store(task, data, ext)
     base = task.base(contract)[0]
     item = {"item": args.item, "file": name, "note": runner.redact(one_line(args.note)), "at": now(), "by": "agent",
             "product": task.product_id(base if args.side == "before" else "HEAD")}
@@ -1902,7 +2042,7 @@ def main(argv=None):
     p.add_argument("--note", required=True)
     p.add_argument("--side", choices=("before", "after"))
     p.add_argument("--screen")
-    p.add_argument("--state")
+    p.add_argument("--state", help="a state of the screenshot check")
     p = add("answer", cmd_answer)
     p.add_argument("item")
     p.add_argument("answer", choices=("ok", "wrong", "accept-risk"))

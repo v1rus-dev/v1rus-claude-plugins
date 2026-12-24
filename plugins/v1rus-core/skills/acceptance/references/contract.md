@@ -15,7 +15,8 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
       "expect": {"tests": {"report": "**/test-results/**/*.xml", "min": 1}},
       "red": {"mode": "base", "overlay": ["<regression test file>"], "match": "expected 1 but was 2"}
     }]},
-    {"id": "AC-2", "checks": [{"type": "evidence", "proves": "the list scrolls smoothly", "fails_if": "it jumps back"}]},
+    {"id": "AC-2", "checks": [{"type": "screenshot", "screen": "login", "states": ["loading", "error"], "compare": ["before"],
+      "labels": {"loading": "<name for the reader>"}, "proves": "the button shows progress", "fails_if": "it looks active"}]},
     {"id": "AC-3", "checks": [{"type": "manual", "ask": "Sign in with a fingerprint on a phone", "why": "an emulator cannot do it"}]}
   ],
   "amendments": []
@@ -27,7 +28,8 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 | Type | Decided by | Rules |
 |---|---|---|
 | `command` | the script | `run` with bash at the project root; `expect` is one of `{"output": "<regex>"}` and `{"tests": {"report": "<JUnit XML glob>", "min": n}}` |
-| `evidence` | the developer | a file you attach after the last code commit: `v1rus-accept attach <slug> AC-2 <file> --note "…"` |
+| `screenshot` | the developer | every criterion that changes a screen. `compare`: `["before"]` for an existing screen, `["design"]` with `"reference": "<picture in the repo>"` (or one per state), both, or `[]` for a new screen without a design |
+| `evidence` | the developer | video, log, measurement: a file you attach after the last code commit: `v1rus-accept attach <slug> AC-2 <file> --note "…"` |
 | `manual` | the developer | only when no command and no picture can show it; `ask` and `why` |
 | `pending` | — | missions only, names the `milestone` that fills it |
 
@@ -45,19 +47,23 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
   test exists: `{"mode": "pending"}`, filled by an amendment with the reason `planned`.
 - `"obstacle": "<what prevents it, what was tried>"` on a check: something outside the task makes it impossible here. It counts only
   when the acceptor confirms it, and the result then waits for the developer.
-- `"gate": false` on `evidence` makes it an illustration next to another check.
+- **Pictures.** With a `capture` command in the settings the script takes them itself, on the base and on the commit: the command gets
+  `V1RUS_SCREEN`, `V1RUS_STATE` and `V1RUS_OUT` (the PNG to write) and must give the same picture every time (size, theme, locale, data, no animation).
+  Without one you take them: "before" at stage 4, "after" once the code is committed: `attach <slug> AC-2 shot.png --side before|after --state loading --note "…"`.
+  List only states that change: an equal pair counts as "the screen did not change". "This screen must not change" is a `command` (the project's screenshot tests).
+- `"gate": false` on `screenshot` or `evidence` makes it an illustration next to another check.
 - `"milestone": "M2"`: due by that milestone; the runner executes it there. Without one it is due at the end.
 
 ## Project settings: `.claude/acceptance.config.json` (all optional)
 
 ```json
-{"setup": "<prepare a fresh copy>", "copy": ["local.properties"], "workspace": "clean", "timeout_min": 30,
+{"setup": "<prepare a fresh copy>", "copy": ["local.properties"], "capture": "<writes one PNG to $V1RUS_OUT>", "workspace": "clean", "timeout_min": 30,
  "tests": {"globs": [], "skip_markers": []}, "nearby": {"obvious": 5, "explore": 5}}
 ```
 
 `run` works in a new worktree of the commit, so ignored files are absent there: `copy` names those the build needs (never keys or
 keystores), `setup` installs what is not in git. `"workspace": "in-place"` only where a second checkout cannot build. Propose missing values in the
-opening interview; never invent a command. `setup` and `copy` need the developer's one-time `v1rus-accept approve <slug>`.
+opening interview; never invent a command. `setup`, `copy` and `capture` need the developer's one-time `v1rus-accept approve <slug>`.
 
 ## Limits worth knowing
 
