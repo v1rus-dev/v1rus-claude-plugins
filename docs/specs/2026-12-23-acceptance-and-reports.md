@@ -710,6 +710,21 @@ Tests: `test_accept_holes.py` (`TestAttacks`), `test_mission_holes.py`, `test_gu
   same and history was not rewritten. Its scenarios are run again on every state; the report says that nobody searched anew.
 - **Cleaning** follows `rebuildable` only from the main branch, and never deletes a build younger than three days.
 
+### Refined for speed (2026-12-24)
+
+Acceptance took a third to a half of a task, nearly all of it agents working in a row; the checks themselves took seconds.
+Where this section and an earlier one differ, this one holds.
+
+| Topic | Decision | Why |
+|---|---|---|
+| Contract review | full flow: beside the coding, `freeze` no longer waits, `finish` does; two reviews at most, then `final` decides about a refused check. A mission keeps the review before `freeze` | three rounds in a row cost 4 minutes of 23; at night nobody corrects a contract |
+| Second review | only criteria that changed | an accepted check does not get worse by itself |
+| Searches | beside the first reviewer, on the committed code | they wait for nothing the reviewer finds; a small fix keeps them, amended commits included |
+| Non-obvious search | by risk in the light flow, decided by the script from the diff or asked for by the `nearby` acceptor; the report says when it was left out | developer's decision |
+| Final judgement | scenarios that passed need no words; a refused record names every mistake and is corrected in place (`--fix`) | one misplaced field cost 22 s of 240 |
+| Reviews bound to what was read | a record is refused when code or contract changed since its `brief` | needed once work runs side by side |
+| Rust | no `cargo check` after an edit; clippy and tests before the session stops, in a mission at the milestone | 765 real edits waited 45 minutes |
+
 ## Out of Scope
 
 - Object storage, a database index and retention classes for artifacts.

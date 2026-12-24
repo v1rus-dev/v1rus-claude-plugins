@@ -109,9 +109,10 @@ A no-device unit or integration test that reproduces the bug makes the failing t
 Only a bug unreachable without a device gets a tracked exception in Notes (with an issue reference);
 then skip Phase 4. Never skip the test silently. Tick `confirmation-gate`.
 
-**Contract.** Follow stages 1–4 of the `v1rus-core:acceptance` skill now, before any product code: flow `light` up to complexity 6
+**Contract.** Follow stages 1–3 of the `v1rus-core:acceptance` skill now, before any product code: flow `light` up to complexity 6
 without a risk flag, else `full`. The check of the bug's criterion is the regression test, with a `red` proof; the test file does not exist
-yet, so `{"mode": "pending"}` is right here and Phase 5 fills it. Commit it with `debug.md`; tick `contract`.
+yet, so `{"mode": "pending"}` is right here and Phase 5 fills it. Commit it with `debug.md`; tick `contract`. In the `full` flow start the acceptor (stage 4) once Phase 5 has
+filled the red proof, beside the first `reviewer` of Phase 6.
 
 ## Phase 4 — Red — `test-writer`
 
@@ -151,15 +152,16 @@ summary>`. Later fixes are amended into it.
 
 ## Phase 6 — Quality — `finalize` skill
 
-Invoke the `finalize` skill with the slug and `debug.md` as the context artifact. Its fixes are
+Invoke the `finalize` skill with the slug and `debug.md` as the context artifact. In the same message as its first `reviewer` start the
+acceptors that `v1rus-accept searches <slug>` names (stage 6 of the `acceptance` skill). Its fixes are
 amended into the `fix` commit; re-run the Phase 5 loop once after them. ESCALATE → show the unresolved
 findings after one more fix round, then ask: continue, back to the fix, or accept with the risk in Notes.
 Tick `quality`.
 
 ## Phase 7 — Acceptance and report → Milestone `docs: report`
 
-Follow stages 6–9 of the `v1rus-core:acceptance` skill: the script proves the checks and the red proof on the committed code, an
-independent acceptor looks for what the fix broke nearby and judges. Not accepted → back to Phase 5 with the reasons.
+Follow stages 7–9 of the `v1rus-core:acceptance` skill: the script proves the checks and the red proof on the committed code and runs
+the scenarios of the search, an independent acceptor judges. Not accepted → back to Phase 5 with the reasons.
 Put the root cause and the fix in one or two sentences into `narrative.json`; the script writes `REPORT.md`, never you. Tick
 `acceptance` and `report`, commit `REPORT.md`, `acceptance.json`, `narrative.json`, `STATE.md`, `debug.md`, `test-results-*` and the finalize receipts (staged by name; agent memory stays
 local) as `[<slug>] docs: bug-fix report`. Push the branch (`git push -u origin <branch>`, no PR unless asked) and

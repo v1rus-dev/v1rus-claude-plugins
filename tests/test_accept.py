@@ -99,10 +99,12 @@ class AcceptCase(unittest.TestCase):
             crit["checks"] = x if isinstance(x, list) else [x]
         self.save(c)
         if freeze:
-            if flow != "light" or late:
+            if flow == "mission":
                 self.review()
             self.accept("freeze", *(["--late", late] if late else []), code=0)
             self.commit("plan")
+            if flow == "full" or late and flow == "light":
+                self.review()
 
     def review(self, verdict="ok", code=0):
         self.accept("record", "contract", data={"criteria": [
@@ -145,7 +147,7 @@ def scenario(sid, run="./app.sh", output="fine", **kw):
 class TestFlow(AcceptCase):
     def test_a_good_task_is_finished_only_after_every_stage(self):
         self.start(command())
-        self.work()
+        self.work("price=1\necho fine\n")
         for step, says in ((lambda: self.accept("run", code=0), "complete `run`"),
                            (self.search, "obvious"), (lambda: self.search(kind="explore"), "non-obvious"),
                            (self.judge, "judgement"), (lambda: self.accept("report", code=0), "a report")):
@@ -476,17 +478,19 @@ class TestContract(AcceptCase):
         self.start(command(), freeze=False)
         self.put("app.sh", "echo fine\n")
         self.assertIn("changed before the contract: app.sh", self.accept("freeze", code=4).stderr)
-        self.assertIn("acceptor has to accept", self.accept("freeze", "--late", "it grew", code=4).stderr)
-        self.review()
         self.accept("freeze", "--late", "it grew", code=0)
         self.work()
         self.accept("run", code=0)
         self.accepted()
+        self.assertIn("not reviewed this version", self.accept("finish", code=1).stdout)
+        self.review()
+        self.accept("report", code=0)
         self.accept("finish", code=0)
         self.assertIn("it grew", self.report())
 
-    def test_a_full_flow_needs_an_accepted_contract(self):
-        self.start(command(), flow="full", freeze=False)
+    def test_a_mission_starts_only_with_an_accepted_contract(self):
+        self.put(".claude/tasks/demo/mission.json", json.dumps({"milestones": [{"id": "M1"}]}))
+        self.start(command(milestone="M1"), flow="mission", freeze=False)
         self.accept("freeze", code=4)
         self.review("reject", code=1)
         self.accept("freeze", code=4)
@@ -595,8 +599,8 @@ class TestNearby(AcceptCase):
         self.search({"id": "E-1", "hypothesis": "two at once", "scenario": "s", "check": {"type": "manual", "ask": "try", "why": "timing"}}, kind="explore")
         self.assertIn("were not run", self.judge(code=4).stderr)
         self.accept("run", "--nearby", code=3)
-        self.assertIn("must judge each", self.judge(code=4).stderr)
-        self.judge(nearby=[{"id": i, "verdict": "confirmed", "evidence": "app.sh:1"} for i in ("N-1", "E-1")])
+        self.judge()                                          # what the script ran and saw pass needs no words
+        self.assertEqual([r["by"] for r in json.loads((self.home / "reviews/full.json").read_text())[-1]["nearby"]], ["script", "script"])
         self.accept("report", code=0)
         self.accept("finish", code=3)
         self.search(scenario("N-1", "./menu.sh", "menu"))     # another list needs another run

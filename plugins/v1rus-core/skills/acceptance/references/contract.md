@@ -52,7 +52,7 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
   when the acceptor confirms it, and the result then waits for the developer.
 - **Pictures.** With a `capture` command in the settings the script takes them itself, on the base and on the commit: the command gets
   `V1RUS_SCREEN`, `V1RUS_STATE` and `V1RUS_OUT` (the PNG to write) and must give the same picture every time (size, theme, locale, data, no animation).
-  Without one you take them: "before" at stage 4, "after" once the code is committed: `attach <slug> AC-2 shot.png --side before|after --state loading --note "…"`.
+  Without one you take them: "before" at stage 3, "after" once the code is committed: `attach <slug> AC-2 shot.png --side before|after --state loading --note "…"`.
   With `["before"]` both pictures are required, so a state the base does not have goes into a check of its own with `"compare": []`.
   List only states that change: an equal pair counts as "the screen did not change". "This screen must not change" is a `command` (the project's screenshot tests).
 - `"gate": false` on `screenshot` or `evidence` makes it an illustration next to another check.

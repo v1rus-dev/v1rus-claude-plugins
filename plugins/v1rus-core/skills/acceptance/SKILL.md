@@ -24,27 +24,35 @@ device tool: [`references/adapters.md`](references/adapters.md); without them ev
 |---|---|---|---|---|---|
 | 1 | `request.md`: the developer's words and interview answers. Criteria in `requirements.md` / `debug.md`. `ACCEPT init <slug> --kind … --flow … --language …` | you | yes | yes | yes |
 | 2 | Write the checks into `acceptance.json` | planner (light: you) | yes | yes | yes, later milestones `pending` |
-| 3 | acceptor `contract` | acceptor | — | yes | yes |
-| 4 | `ACCEPT freeze <slug>`, commit with the plan; "before" pictures no command can take later: `attach --side before` | you | yes | yes | yes |
-| 5 | Code, self-check, quality gate, commit | as always | yes | yes | steps |
-| 6 | `ACCEPT run <slug>` | script | yes | yes | milestones and final |
-| 7 | what broke nearby | acceptor | `full` + `explore` in parallel | `nearby` + `explore` in parallel, then `ACCEPT run <slug> --nearby` | final session, as full |
-| 8 | judgement | acceptor | the same `full` call | `final` | `final` |
+| 3 | `ACCEPT freeze <slug>`, commit with the plan; "before" pictures no command can take later: `attach --side before` | you | yes | yes | after 4 |
+| 4 | acceptor `contract` | acceptor | — | beside the coding | before 3 |
+| 5 | Code, self-check, commit | as always | yes | yes | steps |
+| 6 | Quality gate, and in the same message as its first reviewer the acceptors `ACCEPT searches <slug>` names (`nearby`, `explore`); then the fixes of both, commit | reviewers, acceptors | yes | yes | final session |
+| 7 | `ACCEPT searches <slug>` again (starts nothing after a small fix), `ACCEPT run <slug>`, `ACCEPT run <slug> --nearby` | script | yes | yes | milestones and final |
+| 8 | judgement | acceptor | `full` | `final` | `final` |
 | 9 | `narrative.json` (optional), `ACCEPT report <slug>`, `ACCEPT finish <slug>`, commit the task folder, push | you | yes | yes | the runner |
 
+- **Side by side, never in a row.** Agents that do not wait for each other start in one message: the `contract` acceptor with the `implementer`
+  (you write the code yourself → start it in the background), the searches with the reviewers. Touch no file while a search runs: it records only
+  against the commit it looked at. Leave `acceptance.json` alone until the `contract` answer is there.
+- **The contract is reviewed at most twice.** Refused checks: take the acceptor's `better`, one amendment for all of them, commit, one more
+  `contract` call (it looks only at what changed). Refused again → amend once more and go on: `final` decides about the check with the result.
+  A wish without a criterion (`missing`) always needs one.
+- **`explore` goes by risk.** `searches` decides from the diff, not you: always for the full flow and a mission; in the light flow when the change is
+  over 60 lines or 3 files, touches a build file or a risky word (login, money, storage, …), or when the `nearby` acceptor asks for it. The report says when nobody searched.
 - The task is finished only when `finish` says so. Push is never blocked by acceptance: an unfinished branch may be
   pushed, and its status says "not finished".
 - **Not accepted** (exit 1 or 2 of `run`, `finish` or the acceptor's refusal) → back to the author with the reasons, one `reviewer`
-  pass over the fix, then stages 6, 8 and 9 again, with `run --nearby` before 8. **Searches run once.** After a small fix (up to 150 changed lines in all) the
+  pass over the fix, then stages 7 to 9 again. **Searches run once.** After a small fix (up to 150 changed lines in all) the
   script keeps their scenarios and only runs them again; it says so when a new search is needed. **After two failed rounds** stop: `ACCEPT report <slug> --blocked "<reason>"
   --tried "<what>" --question "<one question>"`, commit, push, tell the developer.
 - Fix what a scenario shows this change broke. A rare case the change did not break and no criterion names goes to the report as a follow-up, not into the code.
 - A wrong check is corrected, not bypassed: raise `version`, add `{"version": 2, "criterion": "AC-1", "reason": "…"}` to `amendments`, commit,
-  acceptor `contract` (light flow: the next `full` covers it). Filling a `pending` check or red proof has the reason `planned`.
+  acceptor `contract` (light flow: the next `full` covers it; full flow: the rule of two reviews above). Filling a `pending` check or red proof has the reason `planned`.
   The report shows the first and the current form.
 - Files the developer had unfinished before `init` are remembered and do not count. Files not added to git stop nothing, but the report names them.
 - The work had to begin before the contract (a T0 that grew): `freeze --late "<reason>"`; the acceptor's `contract` review is then
-  needed in the light flow too.
+  needed in the light flow too, any time before `finish`.
 - `freeze` names what the developer still has to allow; when it names nothing, everything is allowed. `run` says `approve` is needed → the commands come from settings, or from someone else's files. Show them to the developer
   and let them allow it. Never work around it.
 

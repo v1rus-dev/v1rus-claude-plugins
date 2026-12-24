@@ -6,7 +6,8 @@
     v1rus-accept freeze <slug> [--late REASON]          the contract is fixed, before product code changes
     v1rus-accept run <slug> [--milestone M | --nearby | --confirm | --only AC-N]
     v1rus-accept brief <slug> contract|nearby|explore|final|full      what the acceptor needs, for that mode
-    v1rus-accept record <slug> contract|nearby|explore|final|full     the acceptor's JSON on stdin (acceptor only)
+    v1rus-accept record <slug> contract|nearby|explore|final|full     the acceptor's JSON on stdin (acceptor only); --fix: only what was refused
+    v1rus-accept searches <slug>             which searches for side effects still have to be started, and why
     v1rus-accept attach <slug> AC-N FILE --note TEXT [--side before|after --screen S --state T]
     v1rus-accept answer <slug> ITEM ok|wrong|accept-risk [--note TEXT]     the developer's decision
     v1rus-accept approve <slug>                         allow this project's commands on this machine
@@ -73,6 +74,7 @@ FLOWS = ("light", "full", "mission")
 TYPES = ("command", "screenshot", "evidence", "manual", "pending")
 MODES = ("contract", "nearby", "explore", "final", "full")
 SEARCHES = ("nearby", "explore")
+SMALL_LINES, SMALL_FILES = 60, 3     # a light task above either gets the search for non-obvious breakage
 CARRY_MIN, CARRY_MAX = 20, 150   # changed lines after a search that need no new one; between them half of what was searched
 SLUG_RX = re.compile(r"[a-z0-9][a-z0-9-]*")
 CRITERION_RX = re.compile(r"^\s*(?:[-*]\s+)?(?:\[.\]\s*)?\*\*(AC-\d+)\*\*\s*[—–:-]*\s*(.*)$")
@@ -350,9 +352,10 @@ class Task:
             return None
         if (kind, head) not in self.carry:
             try:
-                same = last["texts"] == digest(self.criteria(self.committed())) and self.is_ancestor(last["commit"], head)
+                base = self.base(self.committed())[0]      # not "an ancestor of HEAD": fixes are amended into the feature commit
+                same = last["texts"] == digest(self.criteria(self.committed())) and self.is_ancestor(base, last["commit"])
                 lines = self.lines_since(last["commit"], head) if same else None
-                room = min(CARRY_MAX, max(CARRY_MIN, self.lines_since(self.base(self.committed())[0], last["commit"]) // 2)) if same else 0
+                room = min(CARRY_MAX, max(CARRY_MIN, self.lines_since(base, last["commit"]) // 2)) if same else 0
             except (Invalid, KeyError, OSError):
                 lines, room = None, 0
             self.carry[(kind, head)] = dict(last, carried=lines) if lines is not None and lines <= room else None
@@ -1182,7 +1185,7 @@ def cmd_run(task, args):
         raise Invalid("uncommitted product files: %s. Only what is committed is accepted." % ", ".join(dirty[:10]))
     if args.nearby:
         until = time.time() + 300
-        while args.wait and time.time() < until and not all(task.record_for(k, task.subject(contract)) for k in ("nearby", "explore")):
+        while args.wait and time.time() < until and searches_due(task, contract):
             time.sleep(3)
         return run_nearby(task, contract)
     order = milestones_of(task) or []
@@ -1442,6 +1445,56 @@ def print_run(result):
 
 # --------------------------------------------------------------------------- nearby
 
+def explore_wanted(task, contract):
+    """(why the search for non-obvious breakage is needed or None, changed product lines). The diff decides, not the author; the
+    acceptor of the obvious search can ask for it too."""
+    if contract["flow"] != "light":
+        return "a %s task" % contract["flow"], 0
+    asked = (task.record_for("nearby", task.subject(contract)) or {}).get("explore")
+    if asked:
+        return "the obvious search asks for it: " + one_line(asked), 0
+    rules, base = read_json(os.path.join(HERE, "accept-patterns.json"), {}), task.base(contract)[0]
+    aside = [glob_rx(g) for g in rules["tests"] + rules["snapshots"] + rules["prose"]]
+    builds, words_ = [glob_rx(g) for g in rules["build_files"]], set(rules["risk_words"])
+    lines, files = 0, []
+    for row in git(task.top, "diff", "--no-renames", "--numstat", "-z", base, "HEAD").split("\0"):
+        added, removed, path = (row.split("\t") + ["", ""])[:3]
+        if not path or path.startswith(self_tasks(task)) or any(rx.fullmatch(path) for rx in aside):
+            continue
+        if any(rx.fullmatch(path) for rx in builds):
+            return "build file %s" % path, 0
+        files.append(path)
+        lines += 50 if added == "-" else int(added) + int(removed)
+    if lines > SMALL_LINES or len(files) > SMALL_FILES:
+        return "%d changed lines in %d files" % (lines, len(files)), lines
+    for path in files:
+        diff = git(task.top, "diff", "--no-renames", "-U0", base, "HEAD", "--", ":(top,literal)" + path)
+        text = path + "\n" + "\n".join(x[1:] for x in diff.splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---"))
+        hit = sorted(words_ & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)})
+        if hit:
+            return "%s in %s" % (", ".join(hit[:3]), path), lines
+    return None, lines
+
+
+def searches_due(task, contract):
+    """[(kind, why)]: the searches this state of the code still lacks."""
+    subject, why = task.subject(contract), explore_wanted(task, contract)[0]
+    return [(k, w) for k, w in (("nearby", "every task"), ("explore", why)) if w and not task.record_for(k, subject)]
+
+
+def cmd_searches(task, args):
+    contract = task.committed()
+    check_contract(task, contract)
+    due_ = searches_due(task, contract)
+    for kind, why in due_:
+        print("start the acceptor in mode %s: %s" % (kind, why))
+    if not due_:
+        print("nothing to start: the searches this change needs are recorded")
+    if not explore_wanted(task, contract)[0]:
+        print("explore is not needed: a small change without risky places")
+    return PASS
+
+
 def scenarios(task, subject):
     """[(kind, scenario)] of both searches for a subject."""
     return [(k, s) for k in ("nearby", "explore") for s in (task.record_for(k, subject) or {}).get("scenarios", [])]
@@ -1599,18 +1652,64 @@ def listed(data, key, ids, verdicts, reason_for=()):
     need(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "%s is a list of objects" % key)
     got = [r.get("id") for r in rows]
     need(sorted(map(str, got)) == sorted(ids), "%s must judge each of %s once" % (key, ", ".join(ids) or "nothing"))
-    for r in rows:
+
+    def one(r):
         need(r.get("verdict") in verdicts, "%s: verdict is one of %s" % (r["id"], ", ".join(verdicts)))
         if r["verdict"] in reason_for:
             need(str(r.get("reason") or "").strip(), "%s: say why in `reason`" % r["id"])
+    all_of(rows, one)
     return rows
 
 
+def all_of(rows, check):
+    """Every mistake at once: one refused field must not cost a round each."""
+    errors = []
+    for r in rows:
+        try:
+            check(r)
+        except Invalid as e:
+            errors.append(str(e).replace("record: ", "", 1))
+    need(not errors, "\n  ".join(errors))
+
+
+def merged(old, new):
+    """A correction laid over a refused record: objects by key, lists of objects by `id`; null removes a key."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        out = {k: v for k, v in old.items() if k not in new}
+        out.update({k: merged(old.get(k), v) for k, v in new.items() if v is not None})
+        return out
+    if isinstance(old, list) and isinstance(new, list) and new and all(isinstance(r, dict) and "id" in r for r in old + new):
+        fresh = {r["id"]: r for r in new}
+        return [merged(r, fresh.pop(r["id"])) if r["id"] in fresh else r for r in old] + [r for r in new if r["id"] in fresh]
+    return new
+
+
+def criterion_ids(task, contract):
+    """{criterion: identity of its text, checks and disposable files}."""
+    texts = task.criteria(contract)
+    return {c["id"]: digest([c, texts.get(c["id"]), task.disposables([f for x in c["checks"] for f in x.get("disposable", [])])])[:16]
+            for c in contract["criteria"]}
+
+
+def accepted_before(task, contract):
+    """{criterion: judgement} of criteria that an earlier review accepted exactly as they are now."""
+    ids, out = criterion_ids(task, contract), {}
+    for rec in task.records("contract"):
+        for r in rec["criteria"]:
+            if rec.get("ids", {}).get(r["id"]) == ids.get(r["id"], ""):
+                out[r["id"]] = r
+    return {k: r for k, r in out.items() if r["verdict"] == "ok"}
+
+
 def record_contract(task, contract, data):
-    for r in listed(data, "criteria", [c["id"] for c in contract["criteria"]], ("ok", "reject"), ("reject",)):
+    given = {r.get("id") for r in data.get("criteria") or [] if isinstance(r, dict)}
+    data["criteria"] = (data.get("criteria") or []) + [r for k, r in accepted_before(task, contract).items() if k not in given]
+
+    def one(r):
         cited(r, r["id"])
         if r["verdict"] == "reject":
             need(str(r.get("better") or "").strip(), "%s: name a better check in `better`" % r["id"])
+    all_of(listed(data, "criteria", [c["id"] for c in contract["criteria"]], ("ok", "reject"), ("reject",)), one)
     need(isinstance(data.get("missing"), list), "missing lists the wishes of the request without a criterion, [] when none")
     return all(r["verdict"] == "ok" for r in data["criteria"]) and not data["missing"]
 
@@ -1618,13 +1717,16 @@ def record_contract(task, contract, data):
 def record_nearby(task, contract, data, kind):
     found, limit = data.get("scenarios"), task.config().get("nearby", {})
     need(isinstance(found, list) and all(isinstance(s, dict) for s in found), "scenarios is a list")
+    if kind == "nearby":
+        need(isinstance(data.get("explore", ""), str), "explore says in one sentence why somebody should search for non-obvious breakage too")
     if not found:
         need(str(data.get("none_because") or "").strip(), "no scenarios: say what was considered in `none_because`")
     letter = "N" if kind == "nearby" else "E"
     top = limit.get("obvious" if kind == "nearby" else "explore", 5)
     need(len(found) <= top, "at most %d scenarios; put the rest into `left_out`" % top)
     seen = set()
-    for s in found:
+
+    def one(s):
         sid = str(s.get("id"))
         need(re.fullmatch(letter + r"-\d+", sid) and sid not in seen, "scenario ids are %s-1, %s-2, ..." % (letter, letter))
         seen.add(sid)
@@ -1638,6 +1740,7 @@ def record_nearby(task, contract, data, kind):
         need(not errs, "; ".join(errs))
         missing = [f for f, h in task.disposables(x.get("disposable", [])).items() if h is None]
         need(not missing, "%s: disposable file not found in %s: %s" % (sid, task.h("disposable"), ", ".join(missing)))
+    all_of(found, one)
     return True
 
 
@@ -1645,33 +1748,52 @@ def record_final(task, contract, data):
     subject = task.subject(contract)
     run = latest(task, subject)
     need(run, "there is no complete `run` for this state of the code yet")
-    for r in listed(data, "criteria", [c["id"] for c in contract["criteria"]],
-                    ("confirmed", "not_proved", "obstacle", "broken"), ("not_proved", "obstacle", "broken")):
+    near = nearby_run(task, subject)
+    ids = [s["id"] for _, s in scenarios(task, subject)]
+    need(not ids or near, "the nearby scenarios were not run (v1rus-accept run %s --nearby)" % task.slug)
+    rows = {c["label"]: c for c in (near or {}).get("checks", [])}
+    given = data.get("nearby") or []
+    need(isinstance(given, list) and all(isinstance(r, dict) for r in given), "nearby is a list of objects")
+    for r in given:
+        r.pop("by", None)
+    data["nearby"] = given + [{"id": i, "verdict": "confirmed", "evidence": rows[i].get("log") or "", "by": "script"} for i in ids
+                              if i not in {r.get("id") for r in given} and rows[i]["verdict"] in ("pass", "needs_human")]
+
+    def criterion(r):
         cited(r, r["id"])
         if r["verdict"] == "obstacle":
             need(any(x.get("obstacle") for c, _, x in checks_of(contract) if c == r["id"]),
                  "%s: the contract names no obstacle; the author adds it by an amendment" % r["id"])
-    near = nearby_run(task, subject)
-    ids = [s["id"] for _, s in scenarios(task, subject)]
-    need(not ids or near, "the nearby scenarios were not run (v1rus-accept run %s --nearby)" % task.slug)
-    for r in listed(data, "nearby", ids, ("confirmed", "older", "not_proved"), ("older", "not_proved")):
-        cited(r, r["id"])
+
+    def beside(r):
+        if r.get("by") != "script":
+            cited(r, r["id"])
         if r["verdict"] == "older":
-            row = next(c for c in near["checks"] if c["label"] == r["id"])
-            need(row["verdict"] == "fail" and row.get("base") == "error", "%s: `older` is only for a failure whose base could not be run" % r["id"])
+            need(rows[r["id"]]["verdict"] == "fail" and rows[r["id"]].get("base") == "error",
+                 "%s: `older` is only for a failure whose base could not be run" % r["id"])
+
+    def words_for_people():
+        need(str(data.get("headline") or "").strip() and len(one_line(data["headline"])) <= 200, "headline is one sentence, up to 200 characters")
+        s = data.get("summary")
+        need(isinstance(s, list) and 1 <= len(s) <= 3 and all(isinstance(x, str) and x.strip() for x in s), "summary is one to three sentences")
+        for k in ("try_it", "differences"):
+            need(isinstance(data.get(k, []), list) and all(isinstance(x, str) for x in data.get(k, [])), "%s is a list of sentences" % k)
+        t = data.get("tester", {})
+        need(isinstance(t, dict) and isinstance(t.get("steps", []), list)
+             and all(isinstance(x, dict) and x.get("do") and x.get("expect") for x in t.get("steps", [])),
+             'tester.steps is a list of {"do", "expect"}')
     changes = [t["id"] for t in test_changes(task, contract)]
-    for r in listed(data, "test_changes", changes, ("justified", "unjustified"), ("justified", "unjustified")):
-        cited(r, r["id"])
-    need(str(data.get("headline") or "").strip() and len(one_line(data["headline"])) <= 200, "headline is one sentence, up to 200 characters")
-    s = data.get("summary")
-    need(isinstance(s, list) and 1 <= len(s) <= 3 and all(isinstance(x, str) and x.strip() for x in s), "summary is one to three sentences")
-    for k in ("try_it", "differences"):
-        need(isinstance(data.get(k, []), list) and all(isinstance(x, str) for x in data.get(k, [])), "%s is a list of sentences" % k)
-    t = data.get("tester", {})
-    need(isinstance(t, dict) and isinstance(t.get("steps", []), list)
-         and all(isinstance(x, dict) and x.get("do") and x.get("expect") for x in t.get("steps", [])),
-         'tester.steps is a list of {"do", "expect"}')
+    all_of([
+        lambda: all_of(listed(data, "criteria", [c["id"] for c in contract["criteria"]], ("confirmed", "not_proved", "obstacle", "broken"),
+                              ("not_proved", "obstacle", "broken")), criterion),
+        lambda: all_of(listed(data, "nearby", ids, ("confirmed", "older", "not_proved"), ("older", "not_proved")), beside),
+        lambda: all_of(listed(data, "test_changes", changes, ("justified", "unjustified"), ("justified", "unjustified")), lambda r: cited(r, r["id"])),
+        words_for_people], lambda group: group())
     return True
+
+
+def judged_state(task, contract, mode):
+    return task.contract_key(contract) if mode == "contract" else task.subject(contract)
 
 
 def cmd_record(task, args):
@@ -1686,18 +1808,31 @@ def cmd_record(task, args):
     data = json.loads(runner.redact(json.dumps(data, ensure_ascii=False)))
     if args.mode != "contract" and task.dirty():
         raise Invalid("uncommitted product files: %s" % ", ".join(task.dirty()[:10]))
+    key = judged_state(task, contract, args.mode)
+    started, draft = read_json(task.h("brief-%s.json" % args.mode), {}), task.h("draft-%s.json" % args.mode)
+    if started.get("key", key) != key:
+        raise Invalid("the %s changed while you worked: call `brief %s %s` again and look at what is new"
+                      % ("contract" if args.mode == "contract" else "code or the contract", task.slug, args.mode))
+    if args.fix:
+        old = read_json(draft, {})
+        need(old.get("key") == key, "there is no refused record of this state to correct; send the whole one")
+        data = merged(old["data"], data)
+    try:
+        full = json.loads(json.dumps(data))       # the recorders fill in what the script knows; a draft keeps what was sent
+        ok = (record_contract(task, contract, full) if args.mode == "contract" else
+              record_nearby(task, contract, full, args.mode) if args.mode in SEARCHES else record_final(task, contract, full))
+    except Invalid as e:
+        write_json(draft, {"key": key, "data": data})
+        raise Invalid("%s\nSend only the corrected parts: `record %s %s --fix` with the same shape (rows by `id`, null removes a field)"
+                      % (e, task.slug, args.mode))
+    data = full
+    if os.path.exists(draft):
+        os.remove(draft)
     if args.mode == "contract":
-        ok = record_contract(task, contract, data)
-        key = task.contract_key(contract)
-    else:
-        key = task.subject(contract)
-        ok = record_nearby(task, contract, data, args.mode) if args.mode in ("nearby", "explore") else record_final(task, contract, data)
-    if args.mode == "contract":
-        data["disposables"] = task.disposables(contract_files(contract))
+        data["disposables"], data["ids"] = task.disposables(contract_files(contract)), criterion_ids(task, contract)
     if args.mode in SEARCHES:
         data["texts"] = digest(task.criteria(contract))
     data.update({"for": key, "at": now(), "ok": ok, "commit": task.head()})
-    started = read_json(task.h("brief-%s.json" % args.mode), {})
     if started.get("t"):
         data["seconds"] = round(time.time() - started["t"])
         os.remove(task.h("brief-%s.json" % args.mode))
@@ -1722,9 +1857,28 @@ def nearby_run(task, subject):
     return None
 
 
+def objections(task, contract):
+    """Criteria whose checks no review has accepted as they are now, with what the last review said about them."""
+    past, fine = task.records("contract"), accepted_before(task, contract)
+    if contract["flow"] == "light" or not past:
+        return []
+    said = {r["id"]: r for r in past[-1]["criteria"]}
+    return [dict({"id": c["id"]}, **{k: v for k, v in said.get(c["id"], {}).items() if k in ("verdict", "reason", "better")})
+            for c in contract["criteria"] if c["id"] not in fine]
+
+
+def judged_with_the_result(task, contract):
+    """No third round over the checks: after two reviews the final judgement decides about them too. A wish without a
+    criterion is no question of a check, it stays open."""
+    past = task.records("contract")
+    return len(past) >= 2 and not past[-1]["missing"] and bool(task.record_for("final", task.subject(contract)))
+
+
 def contract_accepted(task, contract):
     """Why the contract does not count yet, or None."""
     review = task.record_for("contract", task.contract_key(contract))
+    if contract["flow"] == "full" and not (review and review["ok"]) and judged_with_the_result(task, contract):
+        return None
     if review:
         return None if review["ok"] else "the acceptor rejected the contract"
     late = (contract.get("frozen") or {}).get("late")
@@ -1745,9 +1899,8 @@ def evaluate(task, contract):
     why = contract_accepted(task, contract)
     if why:
         missing.append(why)
-    for kind in ("nearby", "explore"):
-        if not task.record_for(kind, subject):
-            missing.append("the %s search for what else could have broken" % ("obvious" if kind == "nearby" else "non-obvious"))
+    for kind, _ in searches_due(task, contract):
+        missing.append("the %s search for what else could have broken" % ("obvious" if kind == "nearby" else "non-obvious"))
     if scenarios(task, subject) and not near:
         missing.append("a `run --nearby` of the recorded scenarios")
     if not final:
@@ -1866,6 +2019,7 @@ L = {
            "diff_note": "Чёрное — без изменений.", "taken_by_agent": "снято агентом", "more": "Ещё снимки", "details": "Подробности",
            "commands": "Команда и лог", "was_wrong": "Без исправления проверка падает", "now_right": "Сейчас проходит", "log_note": "Логи хранятся 14 дней.",
            "carried": "Поиск сделан на %s; потом были только исправления (строк: %d), найденные сценарии прогнаны заново, нового поиска не было",
+           "small": "неочевидные поломки отдельно не искали, изменение маленькое (строк: %d) и не задевает рискованных мест",
            "refused_before": "%s: другой приёмщик сначала отказал на этом же коде: %s", "untracked": "Не добавлены в git: %s", "tracked": "Записано в трекер", "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
            "steps": "Шаги", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
            "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
@@ -1889,6 +2043,7 @@ L = {
            "diff_note": "Black means no change.", "taken_by_agent": "taken by the agent", "more": "More pictures", "details": "Details",
            "commands": "Command and log", "was_wrong": "Without the fix the check fails", "now_right": "Now it passes", "log_note": "Logs are kept for 14 days.",
            "carried": "The search was made on %s; only fixes came after it (lines: %d), its scenarios were run again, nobody searched anew",
+           "small": "nobody searched for non-obvious breakage, the change is small (lines: %d) and touches no risky place",
            "refused_before": "%s: another acceptor refused it first, on the same code: %s", "untracked": "Not added to git: %s", "tracked": "Recorded in the tracker", "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
            "steps": "Steps", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
            "too_big": "Pictures left out: %d, the file would be too big.",
@@ -1954,6 +2109,8 @@ def facts(task, contract, blocked=None):
     runs = task.runs()
     calls = [r for k in MODES for r in task.records(k)]
     subject, say = e["subject"], lambda text: pages.say(text, contract["language"])
+    why, lines = explore_wanted(task, contract)
+    small = None if why else t["small"] % lines
     e["missing"] = [say(m) for m in e["missing"]]
     for row in e["criteria"] + e["nearby"] + [r for c in e["criteria"] for r in c["checks"]]:
         row["reason"] = say(row.get("reason") or "")
@@ -1962,7 +2119,8 @@ def facts(task, contract, blocked=None):
     return {"t": t, "e": e, "slug": task.slug, "blocked": blocked, "headline": one_line(final.get("headline")) or title(task),
             "summary": final.get("summary", []), "verdict": OVERALL[e["exit"]], "count": t["of"] % (done, len(e["criteria"])) + (t["of_wait"] % waits if waits else ""),
             "try_it": final.get("try_it", []), "tester": final.get("tester", {}), "differences": final.get("differences", []),
-            "none": {k: (task.record_for(k, subject) or {}).get("none_because") for k in ("nearby", "explore")},
+            "none": {k: (task.record_for(k, subject) or {}).get("none_because") or (small if k == "explore" and not task.record_for(k, subject) else None)
+                     for k in SEARCHES},
             "left_out": [one_line(x) for k in ("nearby", "explore") for x in (task.record_for(k, subject) or {}).get("left_out", [])]
             + list(dict.fromkeys(t["carried"] % (r["commit"][:10], r["carried"]) for r in (task.record_for(k, subject) for k in SEARCHES)
                                  if r and r.get("carried") is not None)),
@@ -2300,7 +2458,7 @@ def cmd_freeze(task, args):
     if early and not args.late:
         raise Invalid("product files changed before the contract: %s. Use --late \"<reason>\" when the work had to begin first."
                       % ", ".join(early[:10]))
-    if contract["flow"] != "light" or args.late:
+    if contract["flow"] == "mission":             # at night nobody corrects it; elsewhere the review runs beside the code, `finish` needs it
         review = task.record_for("contract", task.contract_key(contract))
         if not review or not review["ok"]:
             raise Invalid("the acceptor has to accept the contract first (mode contract)")
@@ -2311,6 +2469,8 @@ def cmd_freeze(task, args):
     write_json(task.p("acceptance.json"), contract)
     keep_version(task, contract)
     print("frozen, version %d; commit it before the product code" % contract["version"])
+    if contract["flow"] == "full" or args.late and contract["flow"] == "light":
+        print("then start the acceptor in mode contract beside the coding")
     tell(task, "tracker", "task.started", "start", {"title": title(task), "kind": contract["kind"], "language": contract["language"],
                                                     "criteria": [{"id": i, "text": x} for i, x in task.criteria(contract).items()]})
     waiting = unapproved(task, contract)
@@ -2357,7 +2517,11 @@ def cmd_brief(task, args):
     check_contract(task, contract)
     if args.mode in SEARCHES:
         last = task.record_for(args.mode, task.subject(contract))
-        if last and last.get("carried") is not None:
+        if last and last.get("carried") is None:
+            raise Invalid("no new search is needed: it is recorded for this state of the code. Record nothing for this mode")
+        if args.mode == "explore" and not explore_wanted(task, contract)[0]:
+            raise Invalid("no new search is needed: a small change without risky places. Record nothing for this mode")
+        if last:
             raise Invalid("no new search is needed: only %d lines changed since the search on %s, and its scenarios are run again by `run --nearby`. "
                           "Record nothing for this mode" % (last["carried"], last["commit"][:10]))
     base, note = task.base(contract)
@@ -2369,8 +2533,12 @@ def cmd_brief(task, args):
         out["base_note"] = note
     if args.mode == "contract" and contract["version"] > 1:
         out["amended"] = amended(task, contract)
+    if args.mode == "contract":
+        out["accepted_before"] = sorted(accepted_before(task, contract))
     if args.mode in ("final", "full"):
         e = evaluate(task, contract)
+        out["search_first"] = not task.record_for("nearby", e["subject"])
+        out["contract_objections"] = objections(task, contract)
         out["results"] = [{k: r.get(k) for k in ("label", "verdict", "reason", "log", "tests", "red") if k in r} for c in e["criteria"] for r in c["checks"]]
         out["pictures"] = [dict({k: task.h(p[k]) for k in ("before", "after", "design") if k in p}, label=r["label"], state=p["state"], taken_by=p["by"])
                            for c in e["criteria"] for r in c["checks"] for p in r.get("pictures", [])]
@@ -2382,7 +2550,7 @@ def cmd_brief(task, args):
         out["check_files_changed_since_review"] = sorted(f for f, h in now_.items() if seen.get(f) and seen[f] != h)
         out["test_changes"] = [{k: c[k] for k in ("id", "path", "what")} for c in e["test_changes"]]
     print(json.dumps(out, ensure_ascii=False, indent=2))
-    write_json(task.h("brief-%s.json" % args.mode), {"t": time.time()})
+    write_json(task.h("brief-%s.json" % args.mode), {"t": time.time(), "key": judged_state(task, contract, args.mode)})
     return PASS
 
 
@@ -2507,7 +2675,10 @@ def main(argv=None):
     add("amendment", cmd_amendment)
     add("restored", cmd_restored)
     add("brief", cmd_brief).add_argument("mode", choices=MODES)
-    add("record", cmd_record).add_argument("mode", choices=MODES)
+    p = add("record", cmd_record)
+    p.add_argument("mode", choices=MODES)
+    p.add_argument("--fix", action="store_true", help="stdin holds only the corrected parts of the record refused last")
+    add("searches", cmd_searches)
     p = add("attach", cmd_attach)
     p.add_argument("item")
     p.add_argument("file")
