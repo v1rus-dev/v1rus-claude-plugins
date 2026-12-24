@@ -57,7 +57,7 @@ with a one-line reason in `STATE.md`; the tier sets how much process runs:
 |---|---|---|---|
 | Requirements | from the description and code, no gap-check | + `expert-reviewer` (lens: product) gap-check | as T2 |
 | 1. Plan | about one page: touched layers + complexity | full plan across every layer | milestone outline + full plan of the first milestone (rolling wave), `challenger` (`mode: red-team`) on it |
-| 2. Design | only with a Figma link in `requirements.md` | Figma link, or UI-heavy and asked for | as T2 |
+| 2. Design | when `requirements.md` names a design source (phase 2 below) | same | same |
 | 7. Quality | one `reviewer` pass + one fix round | `finalize` | `finalize` |
 | 4–8. Development to report | in this session | in this session | **mission**: milestone by milestone, one fresh session per step, run by `v1rus-mission`; it plans later milestones and revises its plan itself (Phase 3a) |
 | 8. Report | short: what changed, files, verification, assumptions | full | written by the mission's final session |
@@ -76,8 +76,8 @@ what you ask, not how much.
 
 1. **Recon first** (below). Nothing the code, the project's sources or an earlier interview file can
    answer is asked.
-2. **Ask in rounds** of up to four questions per `AskUserQuestion` call, each with the recommended
-   option first and what a wrong pick costs. Ask everything that changes the result: goal and scope
+2. **Ask in rounds** of up to four questions, each with the strongest of at least five candidates (the
+   charter's rule on choices), the recommended option first, and what a wrong pick costs. Ask everything that changes the result: goal and scope
    readings, acceptance criteria, edge-case behaviour you would otherwise guess, and every access gap the
    preflight and recon found (*Access and environment* below) — the interview is the last time the
    developer is sure to be there. Fold each round's answers in before the
@@ -100,7 +100,7 @@ Before the first question, gather what already exists, from every source class P
 | Code | the touched modules and their patterns, similar features, related TODOs (`ast-index`; `explorer` for broad sweeps) |
 | Tracker | the ticket, its epic, linked and duplicate issues, comments, earlier issues on the same area |
 | Wiki / docs | specs, ADRs, API contracts, agreed behaviour for this feature or module (repo `docs/` included) |
-| Design | the Figma frames for the screens involved, the design-system components they use |
+| Design | the design package in the repo (`design/`), the Figma frames for the screens involved, the design-system components they use |
 | Code host | recent PRs and review threads on the touched modules, open PRs that overlap |
 | Monitoring | for a bug: stack traces, frequency, affected versions and devices |
 
@@ -253,13 +253,19 @@ writes the milestone outline and details the first milestone only). Outputs:
 verification steps). The plan's complexity section carries the 1–10 score. Checkpoint `plan`.
 
 ### 2. Design (optional) — `designer`
-Run it when any holds, else tick `design — skipped (<reason>)`:
-- a Figma link is in `requirements.md`;
-- Figma MCP is present, no link was given, and the developer supplied one in the opening interview;
-- the task is UI-heavy and the user asked for a design (designer works from the existing design
-  system without Figma).
+Run it when `requirements.md` names a design source, else tick `design — skipped (<reason>)`:
+- a Figma link;
+- approved screens in the design package (`design/`, or the folder the project's `CLAUDE.md` names);
+- `Design: compose from existing components` — chosen in the opening interview;
+- `Design: order in the approved style` — chosen in the interview: follow
+  the `v1rus-core:design` skill here, then `designer` with the accepted screen. At
+  T3 the step that builds the screen does it.
 
-Inputs: slug, task folder, Figma link if any, stack + profile. Output: `design-spec.md`. If it lands
+The pipeline never creates a visual style. A screen whose need shows up only during the work goes by the
+`v1rus-core:design` skill. `designer` returns blocked because there is no style to work from → stop and
+ask the developer: the style is theirs to make (a mission step is parked instead).
+
+Inputs: slug, task folder, the design source, stack + profile. Output: `design-spec.md`. If it lands
 after the plan, the implementer gets both.
 
 ### 3. Confirmation gate
@@ -274,14 +280,14 @@ Record `Complexity: N`. At ≤6 tick `tests-written` as `skipped — complexity 
 `confirmation-gate`.
 
 **→ Milestone `plan`:** commit `requirements.md`, `requirements-raw.md`?, `architecture-plan.md`,
-`test-plan.md`, `design-spec.md`?, `STATE.md` as `[<slug>] plan: <feature>`.
+`test-plan.md`, `design-spec.md`?, `design-draft/`?, the changed design package files?, `STATE.md` as `[<slug>] plan: <feature>`.
 
 ### 3a. T3 — hand off to a mission
 
 At T3 the rest of the work runs as a **mission**: the runner `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`)
 starts one fresh `claude -p` session per step, each running
 `/v1rus-core:mission-step`, verifies every step itself, waits out usage limits and network outages,
-and pushes the branch when the final session passes. Phases 4–8 below are then done by those
+and pushes the branch after every finished milestone and at the end. Phases 4–8 below are then done by those
 sessions, not here.
 
 1. Write `.claude/tasks/<slug>/mission.json` from `architecture-plan.md` and `test-plan.md`:
@@ -302,7 +308,7 @@ sessions, not here.
      "steps": [
        {"id": "M1.S1", "milestone": "M1", "title": "<imperative>", "after": [], "covers": ["AC-1"],
         "acceptance": "<observable result, checkable without judgement>",
-        "check": "<project command that proves it, from CLAUDE.md / the stack profile>",
+        "check": "<quick project command: the touched modules build, their tests pass>",
         "notes": "<files, plan section, tests to write>", "status": "todo",
         "model": "<only \"session\" for a risk-flag step>", "mcp": false}
      ]
@@ -322,13 +328,27 @@ sessions, not here.
    `covers`: every step and milestone names the `AC-N` ids of `requirements.md` it serves; the runner
    rejects unknown ids. Work that serves no AC is not planned.
 
+   **What is checked when.** The milestone's `check` is the proof: the whole scenario of the slice, every
+   test it needs, and it must fail while the slice is not done. It proves all steps of the milestone at once, so
+   put everything slow there: the full suite, device or end-to-end runs, screenshots.
+   A step's `check` only shows that nothing is broken: the touched modules build and their tests pass, in a
+   minute or two. It may be green before the step is done; never invent a test or a text search to make a step
+   look proved. The runner stops a step check after 3 minutes (`step_check_min`) and runs it in full at the end of
+   the milestone instead. When nothing can be checked before the milestone ends (only documents changed, or the
+   result shows only together with later steps), write `"later": "<why>"` instead of a `check`, or next to one that
+   covers only a part. When nothing but a person can check the result, `"manual": "<why>"`; the step
+   is then reported as not verified. The runner rejects a step with none of the three.
+   A milestone whose own result cannot be fully checked yet carries `"proved_in": "<later milestone>"` and
+   `"unproved": "<what is open and why>"`; that later milestone covers the same AC and its `check` must exercise
+   the open part. First try to cut the milestones so that each is provable on its own.
+
    `model`: step sessions execute a plan that already made the decisions, so the mission runs them on
    `"sonnet"`. The only per-step override is `"model": "session"` for a step with a risk flag (auth,
    tokens, payments, migrations, public API) or complexity ≥ 9 work. An attempt without progress
    moves the step to the session's model by itself; planning and final sessions always use it.
    `mcp` (optional, default `false`): step sessions start without MCP servers to keep every turn
    light; set `true` only when the step must read a source live (a design file) rather than from
-   `requirements.md` / `design-spec.md`.
+   `requirements.md` / `design-spec.md`. Ordering a screen in OpenDesign does not need it.
 
    Steps: each one verifiable unit that leaves the build green, ordered by `after`. Size: one coherent
    piece of work, typically one plan section — a few hundred changed lines in about 5–20 files, under
@@ -340,7 +360,7 @@ sessions, not here.
    runner runs a close session per milestone and the final one.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
-   `budget` keys only to override the defaults (3 sessions per step without progress, sessions per
+   `budget` keys only to override the defaults (a step check of at most 3 minutes (`step_check_min`), 3 sessions per step without progress, sessions per
    milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when a milestone grows past 2 × its planned steps (sub-steps
    of a split and work the developer added do not count), the milestone count doubles or a milestone
    needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the
@@ -405,11 +425,34 @@ Write `REPORT.md` yourself — you have the whole run in context and on disk:
 4. **Verification:** complexity band, what ran (build, tests, iterations), finalize result and any
    accepted risks.
 5. **Agent bindings** and any degradation (missing profile, inline closures).
+6. **Storage:** entries added per *Storage* below, and large files left for the developer to judge.
 
 Tick `report`, then commit `REPORT.md`, `STATE.md`, the `finalize` receipts it wrote and
 `test-results-*` (stage these task files by name; agent memory stays local) as
 `[<slug>] docs: feature report`. Then push the branch: `git push -u origin <branch>` (never force; no
 PR unless asked). Announce completion with the path to `REPORT.md`.
+
+## Storage
+
+v1rus removes its own old files without being asked: `scripts/v1rus-clean` runs in the background at session
+start, at most once a day per repository, and after a finished mission. From `runtime/` of finished missions go
+build outputs over 5 MB after 3 days and the rest after 14; above 500 MB per project the oldest finished ones
+go first. Files tracked by git, repositories and worktrees inside `runtime/`, and tasks that are open, blocked,
+paused or stopped are never touched.
+
+What else grows in this project you find yourself. Before the report commit run
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`. When it says `over`, look at the largest entries
+and record in `.claude/acceptance.config.json` those that a known project command rebuilds (seen in the build
+files and ignore rules):
+
+```json
+{"storage": {"rebuildable": ["build", "app/build"]}}
+```
+
+An entry is a folder ignored by git, inside the project; one that holds a repository, keys or a database is refused. Never record settings, keys, local databases, downloaded data
+or anything you are unsure about: name them in the report with their size. Every new entry is named in the report
+and committed with it. From then on the script removes it once it has been untouched for 3 days and no mission
+runs. `limit_mb`, `build_days` and `runtime_days` in the same object change the numbers.
 
 ## Resume
 

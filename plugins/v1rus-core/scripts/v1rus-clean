@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""v1rus-clean: remove v1rus's own old heavy files of finished missions. Works in any git project.
+
+    v1rus-clean [--project DIR]             clean now
+    v1rus-clean --dry-run [--project DIR]   print what would go and what is kept above the limit
+    v1rus-clean --survey [--project DIR]    sizes of the project's ignored files, largest first (an agent picks
+                                            the outputs the project can rebuild and records them, see below)
+    v1rus-clean --hook                      SessionStart: say what the last run freed, start a run in the
+                                            background when the last one is over a day old
+
+What goes, in the main checkout and every worktree of the repository:
+- `.claude/tasks/<slug>/runtime/` of a finished mission (runner.json says done, mission.json's final is done, no
+  runner holds the lock): build outputs over 5 MB after 3 days, the rest after 14 days; runner.log, runner.json,
+  runner.lock and .gitignore stay. Above 500 MB per project the oldest finished missions go first, whatever their age.
+- the folders listed in `.claude/acceptance.config.json` under "storage": {"rebuildable": ["build"]}, once
+  untouched for 3 days and while no mission runs: each must be ignored by git, inside the project, not reached
+  through a link, and hold no tracked file, repository, mount, settings, key or local database.
+Never: a task that is open, blocked, paused or stopped, a file tracked by git, a repository or worktree inside
+runtime/, a mount, a link or what is behind one. Everything is checked again right before it goes, and whatever
+cannot be determined (no git index, unreadable settings) means that nothing goes.
+"storage" may also set limit_mb, build_days and runtime_days. Every path is written to
+`.claude/reports/clean.log` of the main checkout before it is deleted. Standard library only; Linux and macOS, Windows best effort.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import unicodedata
+
+try:
+    import fcntl
+except ImportError:  # Windows: two cleaners at once are harmless, a path that is gone is skipped
+    fcntl = None
+
+MB = 1024 * 1024
+DAY = 86400
+DEFAULTS = {"limit_mb": 500, "build_days": 3, "runtime_days": 14}
+BUILD_MIN = 5 * MB
+NOTE_MIN = 100 * MB                             # freeing less than this is not worth a line at session start
+KEEP = ("runner.log", "runner.json", "runner.lock", ".gitignore")
+CONFIG = os.path.join(".claude", "acceptance.config.json")
+BUILD_EXT = (".apk", ".aab", ".ipa", ".jar", ".war", ".aar", ".zip", ".tar", ".gz", ".tgz", ".xz", ".zst", ".7z",
+             ".bz2", ".deb", ".rpm", ".dmg", ".pkg", ".msi", ".exe", ".dll", ".so", ".dylib", ".a", ".o", ".rlib",
+             ".wasm", ".whl", ".nupkg", ".img", ".iso", ".bin")
+BUILD_MAGIC = (b"PK\x03\x04", b"\x7fELF", b"MZ", b"\x1f\x8b", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf", b"BZh",
+               b"!<arch>\n", b"\x00asm", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+PRIVATE_RX = re.compile(r"(^|/)(\.env[^/]*|\.git|\.claude|\.ssh|secrets?|local\.properties|[^/]*\.(pem|p12|jks|keystore|key|"
+                        r"db|sqlite3?))(/|$)", re.I)
+# Inside a rebuildable folder: files that a build does not make and nobody can make again.
+DATA_RX = re.compile(r"^(\.env(\..*)?|\.ssh|secrets?|local\.properties|id_(rsa|dsa|ecdsa|ed25519))$|"
+                     r"\.(pem|p12|pfx|jks|keystore|key|db|sqlite3?)$", re.I)
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}   # a hook's GIT_INDEX_FILE would lie
+GIT_TIMEOUT = [120]                             # seconds; the session-start hook lowers it
+
+
+class Unsure(Exception):
+    """Something needed to decide safely cannot be determined: nothing is deleted."""
+
+
+def git(cwd, *args):
+    """(exit code, output) of a git command; names keep their exact bytes."""
+    r = subprocess.run(["git", "--literal-pathspecs", "-C", cwd] + list(args), stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=GIT_ENV, timeout=GIT_TIMEOUT[0])
+    return r.returncode, os.fsdecode(r.stdout)
+
+
+def now_ts():
+    return float(os.environ.get("V1RUS_CLEAN_NOW") or time.time())      # tests move the clock, not the files
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class Repo:
+    def __init__(self, cwd):
+        code, out = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        self.common = out.rstrip("\n")
+        if code or not self.common:
+            raise ValueError("not a git repository: %s" % cwd)
+        self.trees, bare = [], False
+        for block in git(cwd, "worktree", "list", "--porcelain")[1].split("\n\n"):
+            lines = block.splitlines()
+            if not lines or not lines[0].startswith("worktree "):
+                continue
+            path = lines[0][len("worktree "):]
+            if "bare" in lines:
+                bare = bare or not self.trees
+                continue
+            if os.path.realpath(path) == os.path.realpath(self.common):       # a submodule: git names its git folder
+                path = git(cwd, "rev-parse", "--show-toplevel")[1].rstrip("\n")
+            if path and os.path.isdir(path):
+                self.trees.append(os.path.realpath(path))
+        self.main = None if bare or not self.trees else self.trees[0]
+        self.stamp = os.path.join(self.common, "v1rus-clean.json")
+        self.trash = os.path.join(self.common, "v1rus-trash")
+
+    def used(self):
+        return any(os.path.isdir(os.path.join(t, ".claude", "tasks")) or os.path.isfile(os.path.join(t, CONFIG))
+                   for t in self.trees)
+
+    def settings(self):
+        """The main checkout's numbers; without one, the most careful of the worktrees'."""
+        found = [storage(t) for t in ([self.main] if self.main else self.trees)]
+        out = {}
+        for k, default in DEFAULTS.items():
+            values = [f.get(k, default) for f in found] or [default]
+            for v in values:
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                    raise Unsure("storage.%s in %s is not a number" % (k, CONFIG))
+            out[k] = max(values)
+        return out
+
+    def open_log(self):
+        """The main checkout's .claude/reports/clean.log, kept out of git; the state folder without a checkout."""
+        if self.main and os.access(self.main, os.W_OK):
+            home = os.path.join(self.main, ".claude", "reports")
+            if not inside(self.main, home):
+                raise Unsure(".claude/reports is a link")
+            exclude = os.path.join(self.common, "info", "exclude")
+            try:
+                with open(exclude, "rb") as f:
+                    text = f.read()
+            except FileNotFoundError:
+                text = b""
+            if b".claude/reports/" not in text.split():
+                os.makedirs(os.path.dirname(exclude), exist_ok=True)
+                with open(exclude, "ab") as f:
+                    f.write((b"" if not text or text.endswith(b"\n") else b"\n") + b".claude/reports/\n")
+        else:
+            state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+            home = os.path.join(state, "v1rus", "reports", os.path.basename(self.common.rstrip("/")))
+        os.makedirs(home, exist_ok=True)
+        return open(os.path.join(home, "clean.log"), "a", encoding="utf-8", errors="backslashreplace")
+
+
+def storage(tree):
+    """The "storage" object of a checkout's settings, {} without one. Unreadable settings are not "no settings"."""
+    path = os.path.join(tree, CONFIG)
+    if not os.path.lexists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            out = json.load(f).get("storage", {})
+    except (OSError, ValueError, AttributeError):
+        out = None
+    if not isinstance(out, dict):
+        raise Unsure("%s cannot be read" % path)
+    return out
+
+
+def inside(root, path):
+    """The path exists or would exist under root without passing a link."""
+    rel = os.path.relpath(path, root)
+    return rel != os.curdir and rel.split(os.sep)[0] != os.pardir and \
+        os.path.realpath(path) == os.path.join(os.path.realpath(root), rel)
+
+
+def key(path):
+    """A path as a case-insensitive, normalising file system sees it: never tells two names of one file apart."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def tracked(tree):
+    """Keys of everything the index or HEAD of a checkout holds."""
+    code, index = git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
+    a, listed = git(tree, "ls-files", "-z")
+    b, committed = git(tree, "ls-tree", "-r", "-z", "--name-only", "--full-tree", "HEAD")
+    if code or a or b or not os.path.isfile(index.rstrip("\n")):
+        raise Unsure("git cannot say which files of %s are tracked" % tree)
+    return {key(os.path.join(tree, p)) for p in (listed + committed).split("\0") if p}
+
+
+def mounts():
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
+            return {re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), line.split()[4]) for line in f}
+    except (OSError, IndexError):
+        return set()
+
+
+def foreign(path, mounted):
+    """Why a folder is not ours to look into: a repository, a worktree or a mount. Else None."""
+    if os.path.lexists(os.path.join(path, ".git")) or all(
+            os.path.exists(os.path.join(path, n)) for n in ("HEAD", "objects")):
+        return "another repository"
+    return "a mount" if path in mounted or os.path.ismount(path) else None
+
+
+def files(root, mounted=()):
+    """(path, size, last change) of the regular files under root; links, repositories and mounts are left out."""
+    for d, dirs, names in os.walk(root):
+        dirs[:] = [n for n in dirs if not foreign(os.path.join(d, n), mounted)]
+        for n in names:
+            p = os.path.join(d, n)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                yield p, st.st_size, max(st.st_mtime, st.st_ctime)
+
+
+def is_build_output(path, size):
+    if size <= BUILD_MIN:
+        return False
+    if path.lower().endswith(BUILD_EXT):
+        return True
+    try:
+        with open(path, "rb") as f:
+            return f.read(8).startswith(BUILD_MAGIC)
+    except OSError:
+        return False
+
+
+def runner_holds(runtime):
+    """A live runner holds runtime/runner.lock."""
+    lock = os.path.join(runtime, "runner.lock")
+    if fcntl is None or not os.path.exists(lock):
+        return False
+    try:
+        with open(lock, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+
+
+class Task:
+    """One .claude/tasks/<slug>/runtime folder."""
+
+    def __init__(self, tree, slug, mounted):
+        self.tree, self.slug = tree, slug
+        self.folder = os.path.join(tree, ".claude", "tasks", slug)
+        self.runtime = os.path.join(self.folder, "runtime")
+        self.running = runner_holds(self.runtime)
+        self.status = "open"
+        self.finished = self.is_finished() and not self.running
+        self.since = os.path.getmtime(os.path.join(self.runtime, "runner.json")) if self.finished else None
+        self.files = list(files(self.runtime, mounted))
+        self.size = sum(f[1] for f in self.files)
+
+    def is_finished(self):
+        """Read from disk each time: the task may be taken up again at any moment."""
+        self.status = read_json(os.path.join(self.runtime, "runner.json")).get("status") or "open"
+        final = read_json(os.path.join(self.folder, "mission.json")).get("final")
+        return self.status == "done" and isinstance(final, dict) and final.get("status") == "done"
+
+    def removable(self, held):
+        """Its files that may go at all: (path, size, last change)."""
+        own = {os.path.join(self.runtime, k) for k in KEEP}
+        return [f for f in self.files if f[0] not in own and key(f[0]) not in held]
+
+
+def tasks(repo):
+    mounted = mounts()
+    for tree in repo.trees:
+        root = os.path.join(tree, ".claude", "tasks")
+        for slug in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            runtime = os.path.join(root, slug, "runtime")
+            if os.path.isdir(runtime) and inside(tree, runtime) and not foreign(runtime, mounted) \
+                    and runtime not in repo.trees:
+                yield Task(tree, slug, mounted)
+
+
+def check_entry(tree, entry, days, now):
+    """A recorded rebuildable folder. -> (path, size) when it may go now, None when not yet; Unsure when never."""
+    path = os.path.normpath(os.path.join(tree, entry)) if isinstance(entry, str) and entry.strip() else None
+    if path is None or os.path.isabs(entry) or not inside(tree, path):
+        raise Unsure("%s: not a path inside the project" % entry)
+    rel = os.path.relpath(path, tree)
+    if PRIVATE_RX.search(rel.replace(os.sep, "/")):
+        raise Unsure("%s: settings, keys and local data are never cleaned" % entry)
+    if not os.path.isdir(path):
+        return None
+    r = subprocess.run(["git", "-C", tree, "check-ignore", "-q", "-z", "--stdin"], input=os.fsencode(rel) + b"\0",
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=GIT_ENV, timeout=GIT_TIMEOUT[0])
+    if r.returncode:                            # --stdin takes plain paths, never patterns
+        raise Unsure("%s: not ignored by git" % entry)
+    own = key(path)
+    if any(k == own or k.startswith(own + os.sep) for k in tracked(tree)):
+        raise Unsure("%s: holds files tracked by git" % entry)
+    size = check_tree(path, entry, days, now)
+    return None if size is None else (path, size)
+
+
+def check_tree(path, entry, days, now):
+    """Size of a folder nobody touched for `days`, None when it was; Unsure when it holds what no build makes."""
+    mounted, newest, size, empty = mounts(), 0, 0, True
+
+    def unreadable(e):
+        raise Unsure("%s: cannot be read" % entry)
+    if foreign(path, mounted):
+        raise Unsure("%s: holds %s" % (entry, foreign(path, mounted)))
+    for d, dirs, names in os.walk(path, onerror=unreadable):
+        for n in dirs + names:
+            p = os.path.join(d, n)
+            st = os.lstat(p)
+            newest = max(newest, st.st_mtime, st.st_ctime)
+            why = foreign(p, mounted) if stat.S_ISDIR(st.st_mode) else None
+            if why or DATA_RX.search(n):
+                raise Unsure("%s: holds %s" % (entry, why or "settings, keys or a local database (%s)" % n))
+            if not stat.S_ISDIR(st.st_mode):
+                empty, size = False, size + st.st_size
+    return None if empty or now - newest <= days * DAY else size
+
+
+def rebuildable(tree, days, now):
+    """([(entry, path, size)], [refused entries with the reason]) from the project's recorded list."""
+    entries = storage(tree).get("rebuildable", [])
+    out, refused = [], []
+    if not isinstance(entries, list):
+        return [], ["storage.rebuildable: not a list"]
+    for entry in entries:
+        try:
+            hit = check_entry(tree, entry, days, now)
+            if hit:
+                out.append((entry,) + hit)
+        except (Unsure, OSError) as e:
+            refused.append("storage.rebuildable: %s" % e)
+    return out, refused
+
+
+class Item:
+    """One thing to delete: a file of a finished task, or a rebuildable folder of a checkout."""
+
+    def __init__(self, path, size, why, task=None, entry=None, tree=None):
+        self.path, self.size, self.why = path, size, why
+        self.task, self.entry, self.tree = task, entry, tree
+
+
+def plan(repo, now):
+    """-> (items to delete, notes)"""
+    cfg = repo.settings()
+    found = list(tasks(repo))
+    out, notes, rest = [], [], {}
+    left = sum(t.size for t in found)
+    held = {tree: tracked(tree) for tree in {t.tree for t in found if t.finished}}
+    for t in found:
+        if not t.finished:
+            continue
+        for path, size, changed in t.removable(held[t.tree]):
+            age = (now - max(t.since, changed)) / DAY
+            if age > cfg["runtime_days"]:
+                why = "finished over %g days ago" % cfg["runtime_days"]
+            elif age > cfg["build_days"] and is_build_output(path, size):
+                why = "build output, finished over %g days ago" % cfg["build_days"]
+            else:
+                rest.setdefault(t, []).append((path, size))
+                continue
+            out.append(Item(path, size, why, task=t))
+            left -= size
+    limit = cfg["limit_mb"] * MB
+    for t in sorted(rest, key=lambda t: t.since):
+        for path, size in sorted(rest[t], key=lambda x: -x[1]):
+            if left <= limit:
+                break
+            out.append(Item(path, size, "over the %g MB limit" % cfg["limit_mb"], task=t))
+            left -= size
+    if left > limit:
+        big = max(found, key=lambda t: 0 if t.finished else t.size)
+        if big.status != "done":                # else its runner is just ending: the next run takes it
+            notes.append("%s takes %d MB in %s; it is not finished (%s), so it is kept"
+                         % (big.slug, big.size // MB, big.runtime, "running" if big.running else big.status))
+    if not mission_runs(repo):
+        for tree in repo.trees:
+            items, refused = rebuildable(tree, cfg["build_days"], now)
+            out += [Item(p, size, "rebuildable, untouched for over %g days" % cfg["build_days"], entry=e, tree=tree)
+                    for e, p, size in items]
+            notes += refused
+    return out, notes
+
+
+def mission_runs(repo):
+    for tree in repo.trees:
+        root = os.path.join(tree, ".claude", "tasks")
+        for slug in os.listdir(root) if os.path.isdir(root) else []:
+            rt = os.path.join(root, slug, "runtime")
+            if read_json(os.path.join(rt, "runner.json")).get("status") == "running" or runner_holds(rt):
+                return True
+    return False
+
+
+def delete_file(item, held):
+    """Delete one file of a finished task, holding the runner's lock so that the mission cannot start meanwhile."""
+    path, lock = item.path, None
+    try:
+        if fcntl:
+            lock = open(os.path.join(item.task.runtime, "runner.lock"), "a")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not item.task.is_finished() or os.path.islink(path) or os.path.realpath(path) != path or key(path) in held:
+            return False
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        if lock:
+            lock.close()
+
+
+def delete_folder(repo, item, days, now):
+    """Move a rebuildable folder out of the project, look once more, then delete it. A build that starts
+    meanwhile finds the folder either untouched or gone, never half deleted."""
+    try:
+        if mission_runs(repo) or not check_entry(item.tree, item.entry, days, now):
+            return False
+        os.makedirs(repo.trash, exist_ok=True)
+        moved = os.path.join(repo.trash, "%d-%d.kept" % (os.getpid(), time.time_ns()))   # until it is confirmed
+        os.rename(item.path, moved)               # another file system: refused, the folder stays
+        try:
+            ok = check_tree(moved, item.entry, days, now) is not None
+        except (Unsure, OSError):
+            ok = False
+        if not ok:                              # touched at the last moment: put it back; a new one there wins
+            if not os.path.lexists(item.path):
+                os.rename(moved, item.path)
+            return False
+        confirmed = moved[:-len(".kept")]
+        os.rename(moved, confirmed)
+        shutil.rmtree(confirmed)
+        return True
+    except (Unsure, OSError):
+        return False
+
+
+def clean(repo, dry_run):
+    now = now_ts()
+    lock = None
+    old = read_json(repo.stamp)
+    if not dry_run:
+        lock = open(os.path.join(repo.common, "v1rus-clean.lock"), "w")
+        if fcntl:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                print("another cleaner is running")
+                return 0
+        write_json(repo.stamp, dict(old, last=now))     # a run that fails is not repeated at every session start
+        empty_trash(repo)
+    try:
+        items, notes = plan(repo, now)
+        days = repo.settings()["build_days"]
+    except Unsure as e:
+        items, notes, days = [], ["nothing was cleaned: %s" % e], 0
+    if dry_run:
+        for i in items:
+            print("%8.1f MB  %s  (%s)" % (i.size / MB, os.fsencode(i.path).decode("utf-8", "replace"), i.why))
+        print("would free %.1f MB" % (sum(i.size for i in items) / MB))
+        for n in notes:
+            print("note: " + n)
+        return 0
+    freed = 0
+    if items:
+        try:
+            freed = sweep(repo, items, days, now)
+        except (Unsure, OSError) as e:
+            notes.append("cleaning stopped: %s" % e)
+    said = old.get("said", [])
+    topic = lambda n: n.split(" takes ")[0]           # the size in a note changes, the news does not
+    write_json(repo.stamp, {
+        "last": now, "freed": freed + old.get("freed", 0),
+        "said": [n for n in said if topic(n) in {topic(x) for x in notes}],
+        "notes": [n for n in notes if topic(n) not in {topic(x) for x in said}]})
+    print("freed %.1f MB" % (freed / MB))
+    for n in notes:
+        print("note: " + n)
+    return 0
+
+
+def drop_empty_parents(item):
+    """The folders the deleted file was in, as far as they are empty now; no other folder is looked at."""
+    d = os.path.dirname(item.path)
+    while d != item.task.runtime:
+        try:
+            os.rmdir(d)
+        except OSError:
+            return
+        d = os.path.dirname(d)
+
+
+def empty_trash(repo):
+    """What an earlier run moved away and did not finish deleting. `.kept` had changed at the last moment."""
+    for n in os.listdir(repo.trash) if os.path.isdir(repo.trash) else []:
+        if not n.endswith(".kept"):
+            shutil.rmtree(os.path.join(repo.trash, n), ignore_errors=True)
+
+
+def sweep(repo, items, days, now):
+    """Delete the items, each written to the log first. -> bytes freed"""
+    freed, held = 0, {tree: tracked(tree) for tree in {i.task.tree for i in items if i.task}}
+    with repo.open_log() as log:
+        for i in items:
+            log.write("%s  %.1f MB  %s  (%s)\n" % (time.strftime("%Y-%m-%d %H:%M"), i.size / MB, i.path, i.why))
+            log.flush()
+            if delete_file(i, held[i.task.tree]) if i.task else delete_folder(repo, i, days, now):
+                freed += i.size
+                if i.task:
+                    drop_empty_parents(i)
+            else:
+                log.write("    kept, it changed or could not be removed%s\n" % (
+                    "" if i.task or os.path.lexists(i.path) else "; what is left of it is in %s" % repo.trash))
+    return freed
+
+
+def write_json(path, data):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def hook(cwd):
+    """Fast: one line for the developer about the last run, the next run goes to the background."""
+    if os.environ.get("V1RUS_MISSION"):
+        return
+    GIT_TIMEOUT[0] = 2
+    repo = Repo(cwd)
+    if not repo.used():
+        return
+    st = read_json(repo.stamp)
+    lines = []
+    if st.get("freed", 0) > NOTE_MIN:
+        lines.append("v1rus removed %d MB of old files (list: .claude/reports/clean.log)." % (st["freed"] // MB))
+        st["freed"] = 0
+    if st.get("notes"):
+        lines += ["v1rus storage: %s." % n for n in st["notes"]]
+        st["said"], st["notes"] = st.get("said", []) + st["notes"], []
+    if lines:
+        write_json(repo.stamp, st)
+        print(json.dumps({"systemMessage": "\n".join(lines)}, ensure_ascii=False))
+    if now_ts() - st.get("last", 0) > DAY:
+        kw = {"creationflags": 0x00000208} if os.name == "nt" else {"start_new_session": True}
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--project", repo.trees[0]],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+
+
+def survey(repo, tree):
+    """The ignored files of one checkout, so that an agent can tell rebuildable outputs from data."""
+    out = git(tree, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")[1]
+    rows = []
+    for rel in out.split("\0"):
+        path = os.path.join(tree, rel.rstrip("/"))
+        if rel and not os.path.islink(path):
+            size = sum(f[1] for f in files(path)) if os.path.isdir(path) else os.lstat(path).st_size
+            rows.append((size, rel))
+    total, limit = sum(r[0] for r in rows), repo.settings()["limit_mb"]
+    print("ignored files: %d MB, limit %g MB: %s" % (total // MB, limit, "over" if total > limit * MB else "within"))
+    for size, rel in sorted(rows, reverse=True)[:15]:
+        if size >= MB:
+            print("%8d MB  %s" % (size // MB, os.fsencode(rel).decode("utf-8", "replace")))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="v1rus-clean", description=__doc__.split("\n")[0])
+    ap.add_argument("--project")
+    mode = ap.add_mutually_exclusive_group()
+    for flag in ("--dry-run", "--survey", "--hook"):
+        mode.add_argument(flag, action="store_true")
+    args = ap.parse_args(argv)
+    if args.hook:                               # must never disturb a session start
+        try:
+            event = json.load(sys.stdin)
+            hook(args.project or event.get("cwd") or os.getcwd())
+        except Exception:
+            pass
+        return 0
+    cwd = os.path.abspath(args.project or os.getcwd())
+    try:
+        repo = Repo(cwd)
+        if args.survey:
+            return survey(repo, os.path.realpath(git(cwd, "rev-parse", "--show-toplevel")[1].rstrip("\n") or cwd))
+        return clean(repo, args.dry_run)
+    except (OSError, ValueError, Unsure, subprocess.TimeoutExpired) as e:
+        print(e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

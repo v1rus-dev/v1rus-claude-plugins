@@ -21,6 +21,11 @@ conflict, say so once and follow the project.
   as `ASSUMPTION: <choice> — <why> — <how to reverse it>`. Ask everything up front: rounds of up to
   four questions, recommended option first, closing with the assumption list. Mid-task, stop only for a one-way door (an effect outside the task
   branch other than pushing it), goal ambiguity, a real blocker or an anomaly; a bigger task raises the tier.
+- Before offering the developer a choice, work out at least five real, different candidates: the first three
+  come easily and are rarely the best, the deeper ones appear after them. Then show the strongest, recommended
+  first, each with its trade-off; show as many as are worth choosing from, not a fixed number. Up to four fit
+  `AskUserQuestion`; more go as a numbered list in chat. Never pad with weak ones. A yes/no confirmation or a
+  question of fact is not a choice.
 
 ## Engineering
 

@@ -27,6 +27,19 @@ one a person made during a stop. A push straight to a URL leaves no ref to see: 
 A separate `[<slug>] mission: …` commit is left where no session commit precedes the event: milestone
 start and end, a retry or block without a commit, a rejected plan.
 
+Pushes: the runner pushes the mission branch after every finished milestone, before the next one starts,
+and when the mission ends or blocks; never after a single step, never by force. A failed push is logged
+(`push failed`), does not stop the mission and is tried again at the next point. `push held` means that the
+unpushed commits of the task folder contain something that looks like a secret (the kind, file and commit are
+in the log and the notification, never the value); the mission goes on. A false alarm: the developer pushes
+the branch once themselves, which releases it. A real one: it must be replaced where it was issued and
+removed from the unpushed history while the mission is stopped; tell the developer, do not do it unasked.
+
+What counts as done: the runner trusts no session. It re-runs a step's quick check (over 3 minutes: at the end of the milestone), lets the milestone check prove the steps, refuses `done` with files left
+uncommitted, needs a passing review receipt to close a milestone, runs every milestone check once more after
+the final session, and blocks what fails the same way three times. What a blocked step left uncommitted is put
+into a named stash (see `blocker.md`), so that the independent steps start clean.
+
 - **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, the active
   milestone and its steps done of total, milestones done, cost so far, found work not yet planned, the
   current or blocking session, the last log lines. For a blocked mission read `blocker.md` in the task
@@ -75,7 +88,11 @@ start and end, a retry or block without a commit, a rejected plan.
   resumed later.
 
 Never start a second runner for the same mission (the runner refuses; tell the developer it is already
-running). Never push or open a PR from here.
+running). Never push or open a PR from here: the runner pushes.
+
+Old files of finished missions go by themselves (`scripts/v1rus-clean`, once a day and after a finished
+mission; *Storage* in the `feature-pipeline` skill). An unfinished mission is never cleaned: when one takes
+too much space, say which and how much, and delete nothing without the developer's word.
 
 ## Watching a mission
 

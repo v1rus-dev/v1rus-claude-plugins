@@ -41,7 +41,10 @@ your summary. Contract:
 2. Implement every case from the plan (happy, error, edge). Build fakes the plan calls for.
 3. If a production symbol must change visibility to be testable, make the **minimal** change and
    clearly note it in your summary so the finalizer/developer is aware.
-4. Do not run the full suite — that's the `verifier`'s job. A quick compile check is fine.
+4. A regression test for a bug asserts what `debug.md` names as the red assertion and fails on it today, with the
+   wrong value recorded there. A test that fails because it does not compile proves nothing: when it needs a
+   symbol the fix will add, say which signature-only stub is needed instead of adding behaviour.
+5. Do not run the full suite — that's the `verifier`'s job. A quick compile check is fine.
 
 **Do NOT commit.** Leave the test files (and any new fakes) in the working tree — the orchestrator
 owns every commit and folds your work into its milestone. Do not run `git add`, `git commit`, or

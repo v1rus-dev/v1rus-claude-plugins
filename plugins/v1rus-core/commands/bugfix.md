@@ -84,7 +84,7 @@ Write `debug.md`:
 - **Root cause** — the code path with `file:line`, and why it misbehaves.
 - **Affected modules** and the **proposed fix** (one paragraph).
 - **Regression test target** — location per the stack profile, the project command that runs it,
-  and the assertion that fails today and passes after the fix.
+  and the **red assertion**: what is compared, the value expected and the wrong value the bug gives today.
 
 **Gap-check:** spawn `v1rus-core:expert-reviewer` with `lens: product` and `debug.md`: is the expected
 behaviour fully specified, which related edge cases the test should cover, is the fix too narrow or
@@ -108,15 +108,26 @@ then skip Phase 4. Never skip the test silently. Tick `confirmation-gate`.
 
 Spawn `v1rus-core:test-writer` (stack + profile) with `debug.md`: one regression test asserting the
 **expected** behaviour, in the location `debug.md` names. Then run the bound test agent
-(`v1rus-core:verifier` unless the profile names another) on that test scope and confirm it **fails**.
-If it passes, the test misses the bug: send `test-writer` back with the gap. Tick
-`regression-test-red` — no commit; the test lands with the fix.
+(`v1rus-core:verifier` unless the profile names another) on that test scope and ask it for the test's name, that
+it ran, and its failure message verbatim. Red counts only when all three hold:
+
+- the regression test itself **ran** (not zero tests, not skipped, not another test);
+- it **failed on the red assertion** of `debug.md`, with the wrong value recorded there;
+- nothing else explains the failure: a compile error, a missing dependency, a broken fixture, a timeout or an
+  environment error is **not red**.
+
+It does not compile because the fix adds a symbol → `v1rus-core:implementer` first adds a signature-only stub (no
+behaviour, returning what the code gives today), then run again. It passes → the test misses the bug: send
+`test-writer` back with the gap. It fails for another reason → fix the test or the environment, or correct
+`debug.md` when the root cause was wrong; never accept the failure as it is. Write the command, the test's name
+and the failing assertion line into `debug.md` under *Red proof*, then tick `regression-test-red` — no commit; the
+test lands with the fix.
 
 ## Phase 5 — Green — `implementer` ⇄ test agent
 
 Spawn `v1rus-core:implementer` in fix mode (stack + profile, `debug.md`, the failing test, the
 profile's finalizer checklist): fix only the root cause, minimal diff. Then loop:
-1. Test agent runs the bug's test plus the standard suite → `test-results-<n>.md`, PASS or FAIL.
+1. Test agent runs the bug's test (the one of *Red proof*, unchanged) plus the standard suite → `test-results-<n>.md`, PASS or FAIL.
 2. PASS → tick `fix-green`.
 3. FAIL → log the iteration, re-spawn `implementer` with the exact failures, repeat.
 
@@ -135,7 +146,7 @@ Tick `quality`.
 
 ## Phase 7 — Report → Milestone `docs: report`
 
-Write `REPORT.md` yourself: the bug, the root cause, the fix, the regression test, verification (test
+Write `REPORT.md` yourself: the bug, the root cause, the fix, the regression test with its *Red proof*, verification (test
 iterations, finalize result, accepted risks), agent bindings. Tick `report`, commit `REPORT.md`,
 `STATE.md`, `debug.md`, `test-results-*` and the finalize receipts (staged by name; agent memory stays
 local) as `[<slug>] docs: bug-fix report`. Push the branch (`git push -u origin <branch>`, no PR unless asked) and
