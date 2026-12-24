@@ -26,6 +26,14 @@ from the terminal and ends with the launching session's cgroup or process tree; 
 way it started. A network outage is checked every minute and the session resumes once it is back; a
 request blocked by region or VPN (HTTP 403) blocks the mission instead of waiting.
 
+Several missions share the computer by turns (Linux, macOS, Windows): one session with its checks is a turn, at most
+one mission per 16 GB of memory works at once, and a turn starts only with enough free memory and disk. Waiting costs
+no tokens and wakes no watcher; `runner.log` says `waiting for the computer: <why>`, a desktop notification comes after
+half an hour. `~/.config/v1rus/limits.json` changes it: `{"missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024}`.
+On Linux as a user service a build the kernel kills for memory does not end the mission: the check runs again, the
+session goes on. A cap on all missions together is the person's to set, on `v1rus-mission.slice` (`MemoryMax` with
+`MemorySwapMax`); macOS and Windows have the turns only.
+
 History on the branch: after a session that committed, the runner amends its status update into that
 session's last commit, with the outcome as a `Mission: <event>` trailer, so a step is one commit, not
 two. It never amends a commit another ref holds (a remote-tracking or another local branch, a tag) or
@@ -66,6 +74,10 @@ into a named stash (see `blocker.md`), so that the independent steps start clean
     `decisions.md`); resuming accepts the plan as it is now;
   - `replans` — a milestone needed more than three plan revisions in a row without a step done (the
     plan does not converge): show `failed.md` and the open found work; resuming allows three more;
+  - `killed` — the runner or its session was killed three times in a row on one step without a new commit,
+    usually for memory: say what else uses the memory; resuming goes on with the same session;
+  - `starved` — a check failed three times because memory or disk ran out, not because of the code: say what to
+    free; resuming runs the check again (also when the disk stayed nearly full for an hour);
   - `cost` — the cost cap is reached: resuming needs a higher `budget.cost_usd` in `mission.json`
     (the developer names it; commit `[<slug>] mission: raise cost cap`);
   - `between` — a milestone is done and the mission waits before the next one, as asked in the
