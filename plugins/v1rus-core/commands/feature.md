@@ -51,7 +51,7 @@ anything else, including empty, → **manual mode**.
    `jira-fetcher` for an issue you cannot read.
 
 **Empty input.** Do not invent a task or create anything from a guess. Ask one question — what are we
-building — with 2–4 options read from the repo (recent TODOs via `ast-index todo`, an unfinished
+building — with the strongest of at least five candidates read from the repo (recent TODOs via `ast-index todo`, an unfinished
 area, the obvious next step) plus free input.
 
 **Setup:**

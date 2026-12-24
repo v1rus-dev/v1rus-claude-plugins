@@ -13,7 +13,7 @@ the orchestrator merges them into one report.
 of the others; only the orchestrator merges. That separation is what makes the consortium worth its
 cost — preserve it in every change. A post-synthesis review (Phase 4) is defence in depth.
 
-**All dialogue with the user happens in chat via `AskUserQuestion` — never in files.** The saved
+**All dialogue with the user happens in chat — never in files.** The saved
 report is a handoff artifact for downstream skills; it never holds questions, "TBD — ask user" or
 draft hedges.
 
@@ -31,7 +31,7 @@ Extract topic, context (why now) and constraints (platforms, no new deps, deadli
 
 **Clarifying questions.** Only for a blocker: the scope has several valid readings that change the
 tracks or success criteria, or a missing constraint flips the decision. Ask them up front in rounds of up to four
-(`AskUserQuestion`, 2–4 concrete options each, recommended first), fold the answers in, re-run Phase 1. Do not ask about mild gaps the
+(the strongest of at least five candidates each, recommended first), fold the answers in, re-run Phase 1. Do not ask about mild gaps the
 tracks will fill, style, or what Phase 4 would catch. When proceeding without asking, state the
 assumed scope.
 
