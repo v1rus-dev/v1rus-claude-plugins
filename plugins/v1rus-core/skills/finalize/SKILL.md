@@ -141,7 +141,7 @@ BLOCK as an acknowledged risk.
 ## Output
 
 Receipts are plain files; the caller commits them (the `/feature` pipeline commits them with its
-report). `.claude/tasks/<slug>/finalize.md` (or the profile's receipt): date, profile, rounds run, `Exit: PASS | ESCALATE`, a
+report). `.claude/tasks/<slug>/finalize.md` (or the profile's receipt): date, profile, rounds run, `Exit: PASS` or `Exit: ESCALATE` (the mission runner reads this line), a
 tokens line per phase (`Phase A: 41k` — from the usage each subagent result reports; `n/a` when the
 phase ran in this session), per round one line per
 phase (Phase 0 effort and reason, verdicts, counts, fixes, skips with reasons, lenses fired, `/check`

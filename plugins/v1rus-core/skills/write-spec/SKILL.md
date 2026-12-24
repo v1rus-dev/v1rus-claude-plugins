@@ -95,7 +95,7 @@ Available tracks:
 - **Architecture (`expert-reviewer`, lens `architecture`)** — new module, dependency-direction change, new abstractions, multi-layer.
 - **Web Research (`researcher`, focus `web`)** — external protocols, non-trivial algorithms, third-party integration, unfamiliar domain.
 - **Product (`expert-reviewer`, lens `product`)** — user-facing impact, unclear scope, vague idea.
-- **Critical Evaluation** — user proposed a specific technical approach, OR codebase has established patterns that may be outdated. Produces 3 approach options (Radical / Classic / Conservative).
+- **Critical Evaluation** — user proposed a specific technical approach, OR codebase has established patterns that may be outdated. Produces at least five approach options (Radical / Classic / Conservative and others).
 - **Dependency Chain** — external services, OS-level capabilities, infrastructure, setup phase.
 
 Use [`references/research-prompts.md`](references/research-prompts.md) verbatim per agent.
@@ -121,7 +121,7 @@ Update as each agent completes.
 
 1. Synthesize findings against the feature checklist (permissions, platform behavior, prerequisites, error states, security, performance, backward compat).
 2. Sort remaining items: **already known** (skip), **proposed defaults** (propose for confirmation), **genuine gaps** (ask).
-3. If Critical Evaluation produced 3 approach options and approach is unchosen, present them **first** and wait for the pick — it shapes every subsequent question.
+3. If Critical Evaluation produced approach options and approach is unchosen, present them **first** and wait for the pick — it shapes every subsequent question.
 4. Present open questions in Question Format (each with recommended answer + alternatives). Wait.
 5. Record answers in state file. Check for new gaps. Loop.
 
