@@ -108,6 +108,8 @@ RETIRED = {
     # 2026-12: stack layers ship no agents; Go skills folded into the profile, blueprint and core
     "dotnet-engineer", "flutter-engineer", "flutter-ui-developer", "node-engineer", "go-engineer", "go-reviewer", "go-test-runner", "go-perf-analyst",
     "go-verify", "go-deps", "go-bootstrap", "go-write-tests", "go-new-service", "go-concurrency-review",
+    # 2026-12: Rust split into a core and profile layers; dependency skill renamed to rust-deps
+    "rust-dependency-intelligence",
 }
 
 

@@ -24,7 +24,7 @@ A stack layer ships its profile as a skill named `<stack>-pipeline-profile`:
 | React / Next.js | `v1rus-react:web-pipeline-profile` |
 | TypeScript monorepo, backend + web | `v1rus-fullstack:fullstack-pipeline-profile` |
 | Go service / CLI / library | `v1rus-go:go-pipeline-profile` |
-| Rust service / CLI / library | `v1rus-rust:rust-pipeline-profile` |
+| Rust (any crate profile; backend, android and embedded crates add their layer's skills) | `v1rus-rust:rust-pipeline-profile` |
 
 Discovery is by capability, not by a hardcoded list: any skill whose name ends in
 `-pipeline-profile` and whose description says it is a feature-pipeline stack profile qualifies, so a

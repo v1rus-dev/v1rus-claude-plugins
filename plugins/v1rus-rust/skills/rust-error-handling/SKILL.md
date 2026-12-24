@@ -1,7 +1,7 @@
 ---
 name: rust-error-handling
 description: |-
-  Rust error design: thiserror enums per boundary, anyhow with context in binaries, keeping sources, mapping domain errors to HTTP responses, panics vs errors. Load when designing an error type, crossing a layer boundary, or mapping errors to an API.
+  Rust error design: thiserror enums per boundary, anyhow with context in binaries, keeping sources, panics vs errors, where an error is mapped and logged. Load when designing an error type or crossing a layer boundary. Not for no_std crates (rust-embedded).
 ---
 
 # Rust Error Handling
@@ -27,15 +27,12 @@ description: |-
 - Broken invariant: `panic!`/`expect` with the invariant stated. Do not turn bugs into `Result` variants
   nobody can handle.
 
-## Mapping at the HTTP edge (axum)
+## Mapping at an edge
 
-- One `ApiError` type implementing `IntoResponse`; handlers return `Result<T, ApiError>`.
-- Map each application error to a status once, in that `IntoResponse` / `From` impl: not found → 404,
-  validation → 400/422 with field details, conflict → 409, unauthorised → 401/403, everything else → 500.
-- 500 responses carry a generic body; the full chain is logged once with `tracing::error!(error = ?e)`
-  at that point — not logged and re-returned at every layer.
-- Prefer a problem-details JSON shape (`type`, `title`, `status`, `detail`) when the project has no
-  existing envelope.
+Map errors to the outside world once, at the edge that owns the protocol: HTTP status and body in a
+backend crate (`v1rus-rust-backend:rust-backend`), an exit code and one line in a CLI
+(`${CLAUDE_PLUGIN_ROOT}/rules/rust-cli.md`), a uniffi error enum at the Kotlin boundary
+(`v1rus-rust-android:rust-android`). Log the full chain once, there, and nowhere on the way up.
 
 ## Checks
 

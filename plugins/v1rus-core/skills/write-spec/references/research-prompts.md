@@ -109,7 +109,7 @@ User's proposed approach (if any): {what the user suggested}
 Area of the codebase: {modules / paths from the codebase track, if already known}
 ```
 
-The agent owns the method (pattern audit, three options Radical / Classic / Conservative, a
+The agent owns the method (pattern audit, at least five options, Radical / Classic / Conservative among them, a
 recommendation); the prompt only supplies the inputs.
 
 ## Dependency Chain (`v1rus-core:researcher`)

@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-dotnet",
   "displayName": "v1rus .NET",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "C# and ASP.NET Core backend layer for v1rus: Api / Application / Domain / Infrastructure with an enforced dependency direction, warnings as errors and central package management, minimal-API endpoint modules with ProblemDetails, Result for expected failures, EF Core with reviewed migrations, typed HTTP clients, options validation, ILogger templates and OpenTelemetry, xUnit with WebApplicationFactory and Testcontainers. No agents: core implementer and verifier do the work.",
   "author": {
     "name": "v1rus"

@@ -30,7 +30,7 @@ unanswered becomes a question or a spec entry.
 
 ## Round 1: Present Approach Options (when Critical Evaluation ran)
 
-If Critical Evaluation produced 3 approach options, present them **before** asking
+If Critical Evaluation produced approach options (at least five), present them **before** asking
 other questions. This is the most important decision — it shapes everything else.
 
 ```
@@ -50,6 +50,8 @@ Best when: {context where this wins}
 {2-3 sentences describing the approach}
 Trade-offs: {pros} / {cons}
 Best when: {context where this wins}
+
+**Option D, E, …:** {name}, in the same form
 
 Recommended: Option {X} — {one sentence rationale}
 Or describe a custom approach: ___
@@ -81,7 +83,7 @@ Each question in a round:
 **Q: {question}**
 → Recommended: {answer} — {brief rationale}
 → Alternative: {different option}
-→ Alternative: {another option, if relevant}
+→ Alternatives: {the other strong ones of at least five candidates, each with its trade-off}
 → Or describe your preference: ___
 ```
 

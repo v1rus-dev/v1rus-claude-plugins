@@ -3,48 +3,45 @@ paths:
   - "**/*.rs"
 ---
 
-# Rust Rules
+# Rust rules (every crate)
 
-Only what a model gets wrong without a reminder; idiomatic Rust otherwise follows the [API Guidelines](https://rust-lang.github.io/api-guidelines/) and clippy. Async details: `rust-async` skill. Errors: `rust-error-handling` skill. A clearly established project convention wins.
+Only what a model gets wrong without a reminder; the rest is clippy and the API Guidelines. A clearly
+established project convention wins. A rule from a profile layer (backend, android, embedded) overrides
+this file for its crates.
 
-## Ownership — fix the design, not the borrow checker
+## Ownership: fix the design, not the borrow checker
 
-- Never add `.clone()`, `Rc<RefCell<_>>` or `Arc<Mutex<_>>` just to silence a borrow error. First try: borrow instead of own (`&str`, `&[T]`, `&T` parameters), shorten the borrow's scope, split the struct borrow, return an index/key instead of a reference, or move ownership.
-- Take `&str` / `&[T]` / `impl AsRef<_>` in parameters, return owned (`String`, `Vec<T>`). Take ownership only when the function stores or consumes the value.
-- A clone that stays is cheap or intentional: `Arc::clone(&x)` spelled out, or a comment why the copy is needed.
-- No `'static` bound or `Box::leak` to escape a lifetime problem.
+- Never add `.clone()`, `Rc<RefCell<_>>` or `Arc<Mutex<_>>` just to silence a borrow error. First:
+  borrow instead of own, shorten the borrow, split the struct borrow, return an index/key instead of a
+  reference, or move ownership. A clone that stays is cheap or intentional (`Arc::clone(&x)` spelled out).
+- Parameters take `&str`, `&[T]`, `&T` or `impl AsRef<_>`; return owned values. Take ownership only to
+  store or consume.
+- No new named lifetimes on structs unless the struct is a short-lived view; an owned field is usually
+  right. No `'static` bound or `Box::leak` to escape a lifetime error.
 
 ## Panics
 
-- No `unwrap()` / `expect()` on input, I/O, parsing, network or anything a user or peer controls: return an error.
-- `expect("why this cannot fail")` only for a true invariant; the message states the invariant. `unwrap()` is fine in tests and in `const`/startup code that must abort.
-- No `panic!`, indexing `[i]` or integer overflow on data from outside; use `get`, `checked_*`, `try_from`.
+- No `unwrap()` / `expect()` in production code on anything a user, peer, file or network controls.
+- `expect("<invariant>")` only for an invariant you can state; the message states it. `unwrap()` is fine
+  in tests, examples and build scripts.
+- No indexing `[i]`, slicing or unchecked arithmetic on external data: `get`, `checked_*`, `try_from`.
 
-## Errors
+## Types and visibility
 
-- Library / domain crates: typed errors (`thiserror`), one enum per module boundary, variants a caller can match. Binaries and top-level glue: `anyhow` with `.context("what we were doing")`.
-- Never `map_err(|_| ...)` that drops the source; keep it as `#[source]` / `#[from]`.
-- No `Box<dyn Error>` in a public library API.
-
-## Async
-
-- Never block inside async: no `std::thread::sleep`, blocking file/network I/O, `std::sync::Mutex` held across `.await`, or CPU work over ~100 µs. Use `tokio::time::sleep`, `tokio::fs`, `spawn_blocking`.
-- Every `tokio::spawn` has an owner that awaits or aborts the `JoinHandle` (`JoinSet`); no fire-and-forget.
-- Futures crossing `spawn` must be `Send`: do not hold an `Rc`, `RefCell` borrow or `MutexGuard` across `.await`.
-- `async fn` in a public trait (Rust 1.75+) cannot express a `Send` bound for callers: use `fn ... -> impl Future<Output = T> + Send` or the `trait-variant` crate.
-
-## Types and APIs
-
-- Newtypes for ids and validated values; validate in the constructor (`TryFrom` / `new -> Result`), keep the field private.
-- `#[non_exhaustive]` on public enums/structs expected to grow. Derive `Debug` on every public type; never derive `Debug` on a type holding a secret (implement it redacted).
-- Prefer `impl Trait`/generics over `dyn Trait` unless heterogeneous storage or compile time demands it.
+- Newtypes for ids and validated values; validate in `TryFrom`/`new -> Result`, keep the field private.
 - `pub(crate)` by default; `pub` only for the crate's intended API.
+- `Debug` on public types, but a type holding a secret implements a redacted `Debug` by hand.
+- Generics / `impl Trait` over `dyn Trait` unless storage is heterogeneous or compile time demands it.
 
 ## Unsafe
 
-- Avoid it. When unavoidable: smallest possible block, a `// SAFETY:` comment proving every precondition, wrapped in a safe API. In edition 2024 `unsafe_op_in_unsafe_fn` warns: use explicit `unsafe {}` inside `unsafe fn`, and `std::env::set_var` is `unsafe`.
+- Avoid it. When unavoidable: the smallest block, a `// SAFETY:` comment proving every precondition
+  right above it, wrapped in a safe API, ideally in one module that owns all `unsafe` of the crate.
+- Edition 2024: `unsafe {}` blocks inside `unsafe fn`, `unsafe extern` blocks, `std::env::set_var` is
+  `unsafe`. Crates without FFI set `unsafe_code = "forbid"` in `[lints.rust]`.
 
-## Lints
+## Lints and format
 
-- `cargo clippy --all-targets -- -D warnings` is a gate. Silence a lint locally with `#[expect(clippy::x, reason = "...")]` (1.81+), never crate-wide `#![allow]`.
-- No `println!`/`dbg!` in application code: `tracing` (see `v1rus-logging`).
+- `cargo fmt` and `cargo clippy --all-targets -- -D warnings` are gates. Silence one lint locally with
+  `#[expect(clippy::x, reason = "...")]`, never a crate-wide `#![allow]`.
+- No `dbg!`, `todo!()` or `unimplemented!()` left in a finished change.

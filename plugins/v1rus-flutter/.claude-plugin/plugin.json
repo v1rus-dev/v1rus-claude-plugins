@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-flutter",
   "displayName": "v1rus Flutter",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Flutter and Dart layer for v1rus: layered architecture with import_lint-enforced boundaries, Bloc for screens and Cubit for components, effects on a separate stream, a sealed Result at the data boundary, Retrofit over Dio with auth refresh, Drift plus secure storage and preferences, get_it modules, typed go_router routes, Equatable models without a generator, ARB localisation, and the Flutter pipeline profile. No agents: the core implementer and verifier do the work.",
   "author": { "name": "v1rus" },
   "license": "UNLICENSED",
