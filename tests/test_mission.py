@@ -341,6 +341,11 @@ class MissionCase(unittest.TestCase):
         return json.loads((self.proj / ".claude/tasks/demo/runtime/runner.json").read_text())
 
 
+def sed(expr, path):
+    """An edit in place, for GNU and BSD sed alike."""
+    return "sed -i.bak '%s' %s && rm %s.bak; " % (expr, path, path)
+
+
 def step(sid, after=(), check="true", ms="M1"):
     return {"id": sid, "milestone": ms, "title": "do " + sid, "acceptance": sid + " works", "covers": ["AC-1"],
             "after": list(after), "check": check}
@@ -1262,7 +1267,8 @@ class TestVerification(MissionCase):
         self.mission([step("S1")])
         m = vm.Mission(str(self.proj), "demo")
         late = self.proj.parent / "late"
-        for cmd in ("timeout 60 sh -c 'sleep 2; touch %s' && true", "setsid sh -c 'sleep 2; touch %s'; true"):
+        own = '"%s" -c "import os, subprocess; os.%%s; subprocess.call([\'sh\', \'-c\', \'sleep 2; touch %%%%s\'])"' % sys.executable
+        for cmd in (own % "setpgid(0, 0)" + " && true", own % "setsid()" + "; true"):       # macOS has no timeout and setsid commands
             self.assertIsNone(vm.execute(m, cmd % late, 0.01)[0])
         time.sleep(2.5)
         self.assertFalse(late.exists())
