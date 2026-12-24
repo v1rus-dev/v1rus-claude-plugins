@@ -1,0 +1,24 @@
+{
+  "tests": [
+    "**/test/**", "**/tests/**", "**/__tests__/**", "**/spec/**", "**/src/*[Tt]est/**", "**/src/test*/**",
+    "**/*Test.*", "**/*Tests.*", "**/*Spec.*", "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.py", "**/*_spec.rb"
+  ],
+  "skip_markers": [
+    "@Ignore\\b", "@Disabled\\b", "\\[Ignore\\b", "\\bSkip\\s*=", "\\b(?:it|test|describe)\\.(?:skip|todo|only)\\b", "\\b[xf](?:it|describe|test)\\s*\\(",
+    "\\bt\\.Skip(?:f|Now)?\\(", "@(?:pytest\\.mark|unittest)\\.(?:skip|xfail|expectedFailure)\\w*", "\\bpytest\\.skip\\(", "\\bskipTest\\(",
+    "#\\[ignore\\b", "\\bXCTSkip\\w*", "\\.disabled\\(", "\\bskip:\\s*(?:true|['\"])", "\\bassumeTrue\\(|\\bassumeFalse\\("
+  ],
+  "assertions": [
+    "\\bassert\\w*!?\\s*[({ ]", "\\bAssert\\.\\w+", "\\bXCTAssert\\w*", "\\bexpect\\w*\\s*\\(", "#expect\\b", "#require\\b", "\\.should\\w*", "\\bverify\\w*\\s*[({]",
+    "\\brequire\\.\\w+\\(", "\\bt\\.(?:Error|Fatal)f?\\("
+  ],
+  "snapshots": [
+    "**/__snapshots__/**", "**/*.snap", "**/snapshots/**", "**/screenshots/**", "**/golden/**", "**/goldens/**", "**/*.golden", "**/fixtures/**", "**/testdata/**"
+  ],
+  "build_files": [
+    "**/build.gradle*", "**/settings.gradle*", "**/gradle.properties", "**/libs.versions.toml", "**/pom.xml", "**/package.json", "**/tsconfig*.json",
+    "**/*.csproj", "**/Directory.Build.*", "**/Cargo.toml", "**/go.mod", "**/pubspec.yaml", "**/pyproject.toml", "**/setup.cfg", "**/tox.ini", "**/pytest.ini",
+    "**/Makefile", "**/CMakeLists.txt", "**/Package.swift", "**/Podfile", "**/jest.config.*", "**/vitest.config.*", "**/vite.config.*",
+    ".github/workflows/**", ".gitlab-ci.yml"
+  ]
+}

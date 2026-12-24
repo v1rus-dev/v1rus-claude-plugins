@@ -19,7 +19,8 @@ progress.md, decisions.md, failed.md, blocker.md, followups.md, history/ (commit
 Milestones run in order; only the active one has detailed steps (a milestone without steps gets a
 `plan:<M>` session first). Each step runs as `claude -p "/v1rus-core:mission-step <slug>"` in a new
 session; the runner verifies it itself (a new commit, no product file left uncommitted, the step's quick check,
-and after `final` every milestone check once more). A step's check only shows that nothing is broken; the
+and after `final` every milestone check once more). With a contract (acceptance.json) it also runs the acceptance checks
+due by a milestone, and after `final` all of them; the mission is done only when `v1rus-accept finish` agrees. A step's check only shows that nothing is broken; the
 milestone's check is the proof. A step check that runs too long is stopped and runs at the end of the milestone. The same failure three times blocks the step. The branch
 is pushed after every finished milestone and when the mission ends or blocks, never after a single step; a
 value that looks like a secret in the task folder's unpushed commits holds the push. The runner's bookkeeping
@@ -84,6 +85,7 @@ DEFAULT_BUDGET = {
     "close_min_lines": 300,       # a milestone diff smaller than this is reviewed at final, not by close:<M>
 }
 PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")   # only planning sessions change them
+CONTRACT = "acceptance.json"      # how the criteria are proved: changed only by an amendment the acceptor accepted
 SAME_FAILURE = 3                  # the same failure this often on one step or milestone blocks it, commits or not
 NET_POLL = 60                     # seconds between network checks while it is down (a TCP connect, no tokens)
 NET_LOG_EVERY = 1800              # a "still down" log line this often while the outage lasts
@@ -610,7 +612,7 @@ def head(project):
 def commit_bookkeeping(m, message):
     files = [os.path.relpath(m.p(n), m.project) for n in
              ("mission.json", "progress.md", "decisions.md", "failed.md", "blocker.md", "followups.md",
-              "history", "REPORT.md")
+              "history", "REPORT.md", "STATE.md", CONTRACT, "narrative.json")
              if os.path.exists(m.p(n))]
     if not files:
         return
@@ -1045,6 +1047,7 @@ def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
         "V1RUS_MISSION_STEP": step_id,
         "V1RUS_MISSION_SESSION": str(n),
         "V1RUS_MISSION_BIN": os.path.abspath(__file__),
+        "V1RUS_ACCEPT_KNOWN_DIRTY": known_dirty(m.state()),
     })
     if resume_id:
         env["CLAUDE_CODE_RESUME_INTERRUPTED_TURN"] = "1"
@@ -1209,14 +1212,14 @@ def product_state(m, data, mid):
         if path and not path.endswith("/") and not note.fullmatch(path):
             full = os.path.join(top, path)
             seen.append([path, os.readlink(full) if os.path.islink(full) else file_hash(full)])
-    seen.append(milestone_checks(data, mid))
+    seen += [milestone_checks(data, mid), file_hash(m.p(CONTRACT))]
     return hashlib.sha256(json.dumps(seen).encode("ascii")).hexdigest()
 
 
-def check_milestone(m, data, mst, mid, b, log):
+def check_milestone(m, data, st, mid, b, log):
     """The proof of a milestone and of its steps. Not repeated when nothing it depends on changed since it was
     green (a review that fixed nothing). -> (ok, tail)"""
-    now = product_state(m, data, mid)
+    now, mst = product_state(m, data, mid), st["ms"][mid]
     if now and mst.get("green") == now:
         log("check milestone %s: green before and nothing changed since; not repeated" % mid)
         return True, ""
@@ -1225,6 +1228,10 @@ def check_milestone(m, data, mst, mid, b, log):
         ok, tail = run_check(m, b, log, cmd, label)
         if not ok:
             return False, tail
+    if contracted(m):
+        ok, tail = accept_run(m, st, log, "--milestone", mid)
+        if not ok:
+            return False, "acceptance checks due by %s:\n%s" % (mid, tail)
     if now:
         mst["green"] = now
     return True, ""
@@ -1235,6 +1242,45 @@ def suspects(data, mid):
     late = [s["id"] for s in milestone_steps(data, mid) if s.get("later") or s.get("late_check")]
     late += ["milestone %s (%s)" % (x["id"], x["unproved"]) for x in data["milestones"] if x.get("proved_in") == mid]
     return "\nNot proved by any check until now, so look there too: %s.\n" % ", ".join(late) if late else ""
+
+
+# --------------------------------------------------------------------------- acceptance
+
+class Halt(Exception):
+    """Nothing a session could fix: the mission waits for a person."""
+
+
+def contracted(m):
+    return os.path.exists(m.p(CONTRACT))
+
+
+def known_dirty(st):
+    """For v1rus-accept: product files the developer had unfinished; the runner itself refuses the sessions' own."""
+    return json.dumps(sorted(st.get("dirty_start", {})))
+
+
+def accept(m, st, *args, data=None):
+    """Call v1rus-accept. -> (exit code, output). 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL, 4 INVALID"""
+    env = dict(os.environ, V1RUS_ACCEPT_KNOWN_DIRTY=known_dirty(st))
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v1rus-accept")
+    r = subprocess.run([sys.executable, script, args[0], m.slug] + list(args[1:]) + ["--project", m.project],
+                       input=data or "", capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    return r.returncode, redact((r.stdout + r.stderr).strip())
+
+
+def accept_run(m, st, log, *args):
+    """Run acceptance checks. -> (ok, output)"""
+    log("acceptance run %s" % " ".join(args))
+    code, out = accept(m, st, "run", *args)
+    if code == 4 and "approve" in out:            # no session may allow commands: ask at once, do not retry
+        raise Halt(out)
+    return code in (0, 3), "\n".join(out.splitlines()[-40:])
+
+
+def contract_refused(m, st, old):
+    """Why a session's change of the contract does not count, or None."""
+    code, out = accept(m, st, "amendment", data=old or "")
+    return None if code == 0 else out
 
 
 # --------------------------------------------------------------------------- the loop
@@ -1336,6 +1382,14 @@ def same_failure(st, key, text):
     return seen[sig]
 
 
+def read_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def file_hash(path):
     try:
         with open(path, "rb") as f:
@@ -1349,7 +1403,8 @@ def save_baseline(m, session_step):
     compare with and to restore on a reject."""
     if not os.path.exists(m.r("plan_before.json")):
         write_json(m.r("plan_before.json"), {"session": session_step, "sha": head(m.project), "data": m.load(),
-                                             "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md"))})
+                                             "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md")),
+                                             "contract": read_file(m.p(CONTRACT))})
 
 
 def load_baseline(m):
@@ -1467,7 +1522,7 @@ def next_session(m, data, st, b, clock, log):
     lines = diff_lines(m, cur.get("start")) if several else 0
     review = several and (lines >= b["close_min_lines"] or cur.get("model") == "session")
     if not mst["checked"] or (several and not review):    # a review that failed may have left it red
-        ok, tail = check_milestone(m, data, mst, mid, b, log)
+        ok, tail = check_milestone(m, data, st, mid, b, log)
         if not ok:
             mst["check_fails"] += 1
             append(m.p("failed.md"), "## %s — milestone %s check (runner)\n\nThe milestone check is red after its "
@@ -1523,7 +1578,7 @@ def diff_lines(m, since):
 
 def snapshot_protected(m):
     snap = {}
-    for name in PROTECTED:
+    for name in PROTECTED + (CONTRACT,):
         try:
             with open(m.p(name), encoding="utf-8") as f:
                 snap[name] = f.read()
@@ -1532,9 +1587,10 @@ def snapshot_protected(m):
     return snap
 
 
-def restore_protected(m, snap, session_step, n, clock, log):
-    """A step, close or final session must not change the plan files: put them back, tell the next session."""
-    changed = []
+def restore_protected(m, st, snap, session_step, n, clock, log):
+    """A step, close or final session must not change the plan files: put them back, tell the next session. A close or
+    final session may amend the contract, when the acceptor accepted the amendment."""
+    changed, why = [], ""
     for name, text in (snap or {}).items():
         try:
             with open(m.p(name), encoding="utf-8") as f:
@@ -1543,6 +1599,11 @@ def restore_protected(m, snap, session_step, n, clock, log):
             now = None
         if now == text:
             continue
+        if name == CONTRACT and kind_of(session_step)[0] in ("close", "final"):
+            why = contract_refused(m, st, text)
+            if not why:
+                log("session %d amended the contract" % n)
+                continue
         changed.append(name)
         if text is None:
             os.remove(m.p(name))
@@ -1551,13 +1612,19 @@ def restore_protected(m, snap, session_step, n, clock, log):
                 f.write(text)
     if changed:
         append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\nThe session changed %s; only a planning session "
-               "may. The runner put them back. Report a wrong plan with `replan`, missing work with `done --found`.\n" % (
-                   stamp(clock), session_step, n, ", ".join(changed)))
+               "may. The runner put them back. Report a wrong plan with `replan`, missing work with `done --found`.%s\n" % (
+                   stamp(clock), session_step, n, ", ".join(changed), " The contract: " + why if why else ""))
         rel = [os.path.relpath(m.p(x), m.project) for x in changed]
         git(m.project, "add", "--", *rel)
         git(m.project, "commit", "-q", "-m", "[%s] mission: restore %s after %s" % (m.slug, ", ".join(changed), session_step),
             "--", *rel)                           # only these files, whatever else the session left staged
         log("session %d changed %s; restored" % (n, ", ".join(changed)))
+
+
+def halted(m, st, why, clock, log):
+    append(m.p("blocker.md"), "## %s — needs you\n\n%s\n" % (stamp(clock), why))
+    commit_bookkeeping(m, "[%s] mission: needs the developer" % m.slug)
+    return finish(m, st, "blocked", log, "commands need your approval: v1rus-accept approve %s; then resume" % m.slug)
 
 
 def run(m, clock):
@@ -1610,7 +1677,8 @@ def run(m, clock):
                 base["data"][k] = disk[k]
         # What the person committed or changed meanwhile is theirs: the rerun planning session is judged from
         # here and a reject resets to here. The plan itself is still compared with the plan before.
-        base.update({"sha": head(m.project), "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md"))})
+        base.update({"sha": head(m.project), "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md")),
+                                             "contract": read_file(m.p(CONTRACT))})
         write_json(m.r("plan_before.json"), base)
     data = base["data"] if base else disk
     strict = strict_checks(m, st)
@@ -1717,7 +1785,10 @@ def run(m, clock):
         if b["cost_usd"] and st["cost_usd"] >= b["cost_usd"]:
             return pause(m, st, "cost", None, log, "sessions cost $%.2f of the $%s cap; raise budget.cost_usd in "
                          "mission.json to continue" % (st["cost_usd"], b["cost_usd"]))
-        session_step = next_session(m, data, st, b, clock, log)
+        try:
+            session_step = next_session(m, data, st, b, clock, log)
+        except Halt as e:
+            return halted(m, st, e, clock, log)
         if isinstance(session_step, int):
             return session_step
         if os.path.exists(m.r("stop.request")):   # asked for while a check ran
@@ -1847,7 +1918,7 @@ def run(m, clock):
             m.save_state(st)
         st["applied"] = n                         # saved together with what the outcome changes, not before
         if snap is not None:
-            restore_protected(m, snap, session_step, n, clock, log)
+            restore_protected(m, st, snap, session_step, n, clock, log)
         verdict = (outcome or {}).get("verdict")
         note = (outcome or {}).get("note", "")
         denials = (res or {}).get("permission_denials") or []
@@ -1866,6 +1937,10 @@ def run(m, clock):
                 r = finish_final(m, st, b, verdict, note, progressed, n, clock, log)
             else:
                 r = finish_step(m, st, b, outcome, verdict, note, progressed, ref, n, clock, log)
+        except Halt as e:
+            st.pop("applied", None)               # on resume the same outcome is applied again
+            m.fold_base = None
+            return halted(m, st, e, clock, log)
         finally:
             m.fold_base = None
         # Only now: a runner that died while applying the outcome (a check may take an hour) applies it again.
@@ -2114,6 +2189,10 @@ def finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock,
         errs.append("a planning session changes only the task folder; it changed %s" % ", ".join(outside[:5]))
     if base.get("req") and file_hash(m.p("requirements.md")) != base["req"]:
         errs.append("requirements.md was changed")
+    if base.get("contract") is not None and read_file(m.p(CONTRACT)) != base["contract"]:
+        why = contract_refused(m, st, base["contract"])
+        if why:
+            errs.append("the contract: " + why)
     after = None
     try:
         after = m.load()
@@ -2174,7 +2253,7 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
         log("close session for %s did not complete: %s" % (mid, refusal))
     elif verdict == "done" and progressed:
         data = m.load()
-        ok, tail = check_milestone(m, data, mst, mid, b, log)
+        ok, tail = check_milestone(m, data, st, mid, b, log)
         if ok:
             mst["closed"] = True
             st["no_progress"].pop(key, None)
@@ -2216,13 +2295,27 @@ def final_checks(m, data, b, log):
     return True, ""
 
 
+def final_acceptance(m, st, log):
+    """The runner's own run of every acceptance check, the report and the verdict. -> (ok, what is missing)"""
+    ok, out = accept_run(m, st, log, "--confirm")
+    if not ok:
+        return False, "the acceptance checks are not green:\n\n```\n%s\n```" % out
+    for args in (("report",), ("finish",)):
+        code, out = accept(m, st, *args)
+        if code not in (0, 3):
+            return False, "`v1rus-accept %s`:\n\n```\n%s\n```" % (args[0], out)
+    st["accepted"] = out.splitlines()[0] if out else "finished"
+    log("acceptance: " + st["accepted"])
+    return True, ""
+
+
 def finish_final(m, st, b, verdict, note, progressed, n, clock, log):
     """After a final session: its `done` counts only when nothing is left uncommitted and every milestone check
-    is green in the runner's own run."""
+    is green in the runner's own run. With a contract the acceptance decides, so no new commit is needed."""
     if verdict == "blocked":
         commit_bookkeeping(m, "[%s] mission: final verification blocked" % m.slug)
         return finish(m, st, "blocked", log, note or "final verification blocked")
-    why, repeated, progressed = None, 0, progressed or st["committed"].get("final")
+    why, repeated, progressed = None, 0, progressed or st["committed"].get("final") or contracted(m)
     if verdict != "done":
         st["left_dirty"].pop("final", None)
     if verdict == "done" and progressed:
@@ -2230,6 +2323,8 @@ def finish_final(m, st, b, verdict, note, progressed, n, clock, log):
         why = left_dirty(m, st, "final", True)
         if not why:
             ok, why = final_checks(m, data, b, log)
+            if ok and contracted(m):
+                ok, why = final_acceptance(m, st, log)
             if ok:
                 data.setdefault("final", {})["status"] = "done"
                 m.save(data)
@@ -2337,9 +2432,10 @@ def push(m, st, b, log):
 def complete(m, data, st, b, log):
     st["branch"] = data["branch"]
     problem = push(m, st, b, log)
+    done = st.get("accepted") or "all steps done"
     if problem:
-        return finish(m, st, "done", log, "all steps done; push of %s %s — push it yourself" % (data["branch"], problem))
-    return finish(m, st, "done", log, "all steps done, %s pushed; see REPORT.md" % data["branch"])
+        return finish(m, st, "done", log, "%s; push of %s %s — push it yourself" % (done, data["branch"], problem))
+    return finish(m, st, "done", log, "%s; %s pushed, see REPORT.md" % (done, data["branch"]))
 
 
 def clean_up(m):
@@ -2352,8 +2448,20 @@ def clean_up(m):
         pass                                      # the next session start tries again
 
 
+def report_blocked(m, st, message, log):
+    """A readable report of a mission that stopped, without a model call."""
+    last = lambda name: re.split(r"^## ", read_file(m.p(name)) or "", flags=re.M)[-1].strip()[:1500]
+    code, out = accept(m, st, "report", "--blocked", message or "blocked", "--tried", last("failed.md"), "--question", last("blocker.md"))
+    if code:
+        log("no report: %s" % out.splitlines()[-1] if out else "no report")
+        return
+    commit_bookkeeping(m, "[%s] mission: report of the stop" % m.slug)
+
+
 def finish(m, st, status, log, message):
     m.save_state(st)                                  # what was counted survives a crash during the push
+    if status in ("blocked", "budget") and contracted(m):
+        report_blocked(m, st, message, log)
     if status in ("blocked", "budget") and st.get("branch"):
         problem = push(m, st, DEFAULT_BUDGET, log)     # the work so far survives this computer
         if problem:
@@ -2698,6 +2806,11 @@ def cmd_validate(args):
         errs = validate(data, ac_ids(m), st.get("removed", []), strict)
         for sid in [] if strict or errs else unchecked(data):
             print("mission.json: warning: %s has neither check, later nor manual; the runner cannot verify it" % sid)
+        if contracted(m):                         # what the runner will say after a planning session, said in time
+            base = load_baseline(m) or {}
+            old = base.get("contract") or read_file(m.p(CONTRACT))
+            code, out = accept(m, st, "amendment", data=old)
+            errs += ["the contract: " + out] if code else []
     except (OSError, ValueError) as e:
         errs = [str(e)]
     for e in errs:

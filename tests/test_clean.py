@@ -266,6 +266,46 @@ class TestRuntime(CleanCase):
         self.assertEqual(len(self.left(rt)), 6)
 
 
+class TestReports(CleanCase):
+    def home(self, slug, days, verdict="PASS"):
+        h = self.proj / ".claude" / "reports" / slug
+        for rel in ("runs/r1/logs/a.log", "runs/r1/artifacts/shot.png", "runs/r1/result.json", "REPORT.html", "reviews/final.json"):
+            self.put(h / rel, days=days)
+        if verdict:
+            self.put(h / "finish.json", days=days).write_text(json.dumps({"verdict": verdict}))
+            os.utime(h / "finish.json", (NOW - days * DAY,) * 2)
+        return h
+
+    def test_logs_go_after_fourteen_days_the_pages_after_half_a_year(self):
+        fresh, mid, old = self.home("a", 5), self.home("b", 20, "PARTIAL"), self.home("c", 200)
+        self.clean()
+        self.assertEqual(len(self.left(fresh)), 6)
+        self.assertEqual([x for x in self.left(mid) if x != "run.lock"], ["REPORT.html", "finish.json", "reviews/final.json", "runs/r1/result.json"])
+        self.assertFalse(old.exists())
+
+    def test_a_task_without_an_accepted_finish_is_kept(self):
+        homes = self.home("a", 400, None), self.home("b", 400, "FAIL")
+        self.clean()
+        self.assertEqual([len(self.left(h)) for h in homes], [5, 6])
+
+    def test_a_running_check_keeps_them(self):
+        import fcntl
+        h = self.home("a", 400)
+        with open(h / "run.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            os.utime(h / "run.lock", (NOW - 400 * DAY,) * 2)
+            self.clean()
+        self.assertTrue((h / "REPORT.html").exists())
+
+    def test_a_link_leads_nowhere(self):
+        real = self.put(self.base / "mine" / "x.txt", days=400).parent
+        h = self.home("a", 400)
+        os.symlink(real, h / "runs" / "r1" / "logs" / "link")
+        os.symlink(real, self.proj / ".claude" / "reports" / "b")
+        self.clean()
+        self.assertTrue((real / "x.txt").exists())
+
+
 class TestRebuildable(CleanCase):
     def test_an_idle_recorded_output_goes(self):
         self.put(self.proj / "build/out.bin", 100, days=10)

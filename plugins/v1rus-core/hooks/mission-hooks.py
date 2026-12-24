@@ -10,7 +10,7 @@ The runner sets V1RUS_MISSION, V1RUS_MISSION_DIR, V1RUS_MISSION_STEP and V1RUS_M
 - SessionStart (resume / compact): re-injects the current step or session kind so the session keeps
   its bearings.
 - PreToolUse (Write/Edit/MultiEdit/Bash): requirements.md is never edited in a mission session;
-  mission.json and architecture-plan.md only in a planning session (`plan:<M>`, `replan:<M>`); step
+  mission.json and architecture-plan.md only in a planning session (`plan:<M>`, `replan:<M>`), acceptance.json not in a step; step
   outcomes go through `"$V1RUS_MISSION_BIN" mark`. For Bash only the obvious writes are caught
   (redirection, tee, sed -i, cp/mv onto the file, a script that opens it for writing); the runner
   restores the files after any session that changed them anyway.
@@ -29,6 +29,7 @@ import time
 
 PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")
 PLANNING = ("plan:", "replan:")
+CONTRACT = "acceptance.json"                    # a step session never changes how its work is judged
 KIND_TEXT = {
     "plan": "Planning session: plan the steps of milestone %s (Planning session in /v1rus-core:mission-step).",
     "replan": "Planning session: revise the plan of milestone %s and consume its open found entries "
@@ -247,6 +248,8 @@ def main():
     if name == "PreToolUse":
         tool_input = event.get("tool_input") or {}
         protected = ("requirements.md",) if step.startswith(PLANNING) else PROTECTED
+        if step != "final" and not step.startswith(PLANNING + ("close:",)):
+            protected += (CONTRACT,)
         command = tool_input.get("command") if event.get("tool_name") == "Bash" else None
         path = tool_input.get("file_path") or ""
         if command is None and not path:

@@ -57,6 +57,12 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({"session_id": "sess-" + n, "is_error": False, "subtype": "success", "result": "ok",
                           "total_cost_usd": 1.5}))
         sys.exit(0)
+    if action.startswith("sh:"):               # a session of the test's own making, then this outcome
+        outcome, script = action[3:].split(":", 1)
+        subprocess.run(["bash", "-ec", script], check=True)
+        if outcome:
+            subprocess.run(mark + outcome.split(","), check=True)
+        ok()
     if action == "done":
         commit(); subprocess.run(mark + ["done"], check=True); ok()
     if action == "done_and_stop":

@@ -330,8 +330,8 @@ Every key is optional. `/feature` proposes missing values in the opening intervi
 names ignored files the build needs. The script copies them without printing them and adds their values to redaction;
 private keys and keystores, `.ssh` and `.netrc` are refused.
 
-**Approval.** `setup`, `capture`, `copy`, `env.sh`, and a contract whose commits are not by the local git user, need a
-one-time approval of their hash. Without it `run` returns INVALID and prints the commands. `v1rus-accept approve` stores
+**Approval.** `setup`, `capture` and `copy` always, `env.sh` and the contract when their commits are not by the local git
+user, need a one-time approval of their hash (the run writes its own `env.sh`, asking for each would only train the hand). Without it `run` returns INVALID and prints the commands. `v1rus-accept approve` stores
 the hash locally. For a mission this happens before it is detached.
 
 ### `v1rus-accept`

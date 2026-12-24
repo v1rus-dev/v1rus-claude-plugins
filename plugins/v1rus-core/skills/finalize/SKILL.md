@@ -83,7 +83,8 @@ Round 1's fix loop. Not re-run in later rounds.
 Launch `v1rus-core:reviewer` with the task text, the context artifact path and the diff. It owns
 plan conformance and the Non-negotiables rule, which `/code-review` does not; never skip it — if it
 cannot launch, stop and escalate. When the caller passes an acceptance input (`requirements.md`), the
-reviewer also checks each acceptance criterion with evidence; an unmet criterion is a BLOCK.
+reviewer also checks each acceptance criterion with evidence; an unmet criterion is a BLOCK. A task with an `acceptance.json` passes none:
+its criteria are judged after `finalize` by the `acceptance` skill.
 
 ## Phase B — `/simplify`
 

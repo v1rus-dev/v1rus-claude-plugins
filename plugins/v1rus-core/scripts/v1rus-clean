@@ -15,10 +15,12 @@ What goes, in the main checkout and every worktree of the repository:
 - the folders listed in `.claude/acceptance.config.json` under "storage": {"rebuildable": ["build"]}, once
   untouched for 3 days and while no mission runs: each must be ignored by git, inside the project, not reached
   through a link, and hold no tracked file, repository, mount, settings, key or local database.
+- the report home `.claude/reports/<slug>/` of a task `v1rus-accept finish` accepted: logs and artifacts of the runs after
+  runtime_days, everything after report_days (180); counted from its newest file.
 Never: a task that is open, blocked, paused or stopped, a file tracked by git, a repository or worktree inside
 runtime/, a mount, a link or what is behind one. Everything is checked again right before it goes, and whatever
 cannot be determined (no git index, unreadable settings) means that nothing goes.
-"storage" may also set limit_mb, build_days and runtime_days. Every path is written to
+"storage" may also set limit_mb, build_days, runtime_days and report_days. Every path is written to
 `.claude/reports/clean.log` of the main checkout before it is deleted. Standard library only; Linux and macOS, Windows best effort.
 """
 
@@ -40,7 +42,7 @@ except ImportError:  # Windows: two cleaners at once are harmless, a path that i
 
 MB = 1024 * 1024
 DAY = 86400
-DEFAULTS = {"limit_mb": 500, "build_days": 3, "runtime_days": 14}
+DEFAULTS = {"limit_mb": 500, "build_days": 3, "runtime_days": 14, "report_days": 180}
 BUILD_MIN = 5 * MB
 NOTE_MIN = 100 * MB                             # freeing less than this is not worth a line at session start
 KEEP = ("runner.log", "runner.json", "runner.lock", ".gitignore")
@@ -336,9 +338,50 @@ def rebuildable(tree, days, now):
 class Item:
     """One thing to delete: a file of a finished task, or a rebuildable folder of a checkout."""
 
-    def __init__(self, path, size, why, task=None, entry=None, tree=None):
+    def __init__(self, path, size, why, task=None, entry=None, tree=None, home=None):
         self.path, self.size, self.why = path, size, why
-        self.task, self.entry, self.tree = task, entry, tree
+        self.task, self.entry, self.tree, self.home = task, entry, tree, home
+
+
+def report_items(repo, cfg, now):
+    """Old files of the report homes; one without an accepted finish belongs to a task that is not done."""
+    root = os.path.join(repo.main, ".claude", "reports") if repo.main else ""
+    if not os.path.isdir(root) or not inside(repo.main, root):
+        return []
+    out, mounted = [], mounts()
+    for slug in sorted(os.listdir(root)):
+        home = os.path.join(root, slug)
+        if not os.path.isdir(home) or not finished_home(home) or not inside(repo.main, home) or foreign(home, mounted):
+            continue
+        found = list(files(home, mounted))
+        age = (now - max(f[2] for f in found)) / DAY
+        for path, size, _ in found:
+            part = os.path.relpath(path, home).split(os.sep)
+            log = part[0] == "runs" and len(part) > 3 and part[2] in ("logs", "artifacts")
+            days = cfg["runtime_days"] if log else cfg["report_days"]
+            if age > days:
+                out.append(Item(path, size, "report of a task finished over %g days ago" % days, home=home))
+    # finish.json last: a run that is cut off leaves a home the next one still recognises
+    return sorted(out, key=lambda i: (i.home, os.path.basename(i.path) == "finish.json"))
+
+
+def finished_home(home):
+    path = os.path.join(home, "finish.json")
+    return os.path.isfile(path) and not os.path.islink(path) and read_json(path).get("verdict") in ("PASS", "PARTIAL")
+
+
+def delete_report(item, held):
+    path = item.path
+    try:
+        with open(os.path.join(item.home, "run.lock"), "a") as lock:
+            if fcntl:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not finished_home(item.home) or os.path.realpath(path) != path or key(path) in held:
+                return False
+            os.remove(path)
+            return True
+    except OSError:
+        return False
 
 
 def plan(repo, now):
@@ -374,6 +417,7 @@ def plan(repo, now):
         if big.status != "done":                # else its runner is just ending: the next run takes it
             notes.append("%s takes %d MB in %s; it is not finished (%s), so it is kept"
                          % (big.slug, big.size // MB, big.runtime, "running" if big.running else big.status))
+    out += report_items(repo, cfg, now)
     if not mission_runs(repo):
         for tree in repo.trees:
             items, refused = rebuildable(tree, cfg["build_days"], now)
@@ -482,8 +526,8 @@ def clean(repo, dry_run):
 
 def drop_empty_parents(item):
     """The folders the deleted file was in, as far as they are empty now; no other folder is looked at."""
-    d = os.path.dirname(item.path)
-    while d != item.task.runtime:
+    d, stop = os.path.dirname(item.path), item.task.runtime if item.task else os.path.dirname(item.home)
+    while d != stop:
         try:
             os.rmdir(d)
         except OSError:
@@ -500,18 +544,27 @@ def empty_trash(repo):
 
 def sweep(repo, items, days, now):
     """Delete the items, each written to the log first. -> bytes freed"""
-    freed, held = 0, {tree: tracked(tree) for tree in {i.task.tree for i in items if i.task}}
+    freed = 0
+    held = {tree: tracked(tree) for tree in {i.task.tree if i.task else repo.main for i in items if i.task or i.home}}
     with repo.open_log() as log:
         for i in items:
             log.write("%s  %.1f MB  %s  (%s)\n" % (time.strftime("%Y-%m-%d %H:%M"), i.size / MB, i.path, i.why))
             log.flush()
-            if delete_file(i, held[i.task.tree]) if i.task else delete_folder(repo, i, days, now):
+            if delete_file(i, held[i.task.tree]) if i.task else delete_report(i, held[repo.main]) if i.home \
+                    else delete_folder(repo, i, days, now):
                 freed += i.size
-                if i.task:
+                if i.task or i.home:
                     drop_empty_parents(i)
             else:
                 log.write("    kept, it changed or could not be removed%s\n" % (
-                    "" if i.task or os.path.lexists(i.path) else "; what is left of it is in %s" % repo.trash))
+                    "" if i.task or i.home or os.path.lexists(i.path) else "; what is left of it is in %s" % repo.trash))
+    for home in {i.home for i in items if i.home}:
+        try:
+            if os.listdir(home) == ["run.lock"]:
+                os.remove(os.path.join(home, "run.lock"))
+                os.rmdir(home)
+        except OSError:
+            pass
     return freed
 
 

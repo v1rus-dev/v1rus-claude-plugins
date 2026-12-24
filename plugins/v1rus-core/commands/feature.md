@@ -71,10 +71,13 @@ area, the obvious next step) plus free input.
      mission, milestone by milestone, one fresh session per step, revising its own plan as the work
      reveals what it missed (`feature-pipeline` Phase 3a).
 4. Create `.claude/tasks/<slug>/` and write `STATE.md` from the template in the `feature-pipeline`
-   skill: probe results, `Mode: manual | jira`, `Tier: T<n> — <reason>`, stack, bindings.
+   skill: probe results, `Mode: manual | jira`, `Tier: T<n> — <reason>`, stack, bindings. Write `request.md` next to it:
+   the developer's own words, unedited (Jira mode: the key and the summary). The acceptor judges the result against it.
 5. Not on a `feature/*` branch → create `feature/<slug>`, say so, record it.
 
 ## Phase 2 — Requirements
+
+Append every interview answer to `request.md`, in the developer's words.
 
 Goal: `.claude/tasks/<slug>/requirements.md` you could hand to the planner with no open questions.
 
@@ -133,4 +136,4 @@ inputs and outputs, endpoints, edge cases, error / empty / loading states; the d
 ## Phase 3 — Hand off
 
 Invoke the `feature-pipeline` skill with the `<slug>`; it runs plan → design? → confirmation gate →
-development → tests → verify → quality → report.
+development → tests → verify → quality → acceptance → report. The task is finished when `v1rus-accept finish` says so, not before.

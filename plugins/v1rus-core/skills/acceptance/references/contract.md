@@ -1,0 +1,66 @@
+# acceptance.json
+
+`.claude/tasks/<slug>/acceptance.json`, made by `v1rus-accept init` from the criteria (`- **AC-1** — …`). You fill in `checks`.
+Criterion texts stay in the requirements; the two sets of ids must be equal.
+
+```json
+{
+  "schema": "v1rus.acceptance/v1", "slug": "login-double-tap", "version": 1, "kind": "bugfix", "flow": "light",
+  "language": "ru", "base": "<set by init>",
+  "criteria": [
+    {"id": "AC-1", "checks": [{
+      "type": "command", "run": "<project command that runs this test>",
+      "proves": "two taps during a request send one request",
+      "fails_if": "the button stays active while the request runs",
+      "expect": {"tests": {"report": "**/test-results/**/*.xml", "min": 1}},
+      "red": {"mode": "base", "overlay": ["<regression test file>"], "match": "expected 1 but was 2"}
+    }]},
+    {"id": "AC-2", "checks": [{"type": "evidence", "proves": "the list scrolls smoothly", "fails_if": "it jumps back"}]},
+    {"id": "AC-3", "checks": [{"type": "manual", "ask": "Sign in with a fingerprint on a phone", "why": "an emulator cannot do it"}]}
+  ],
+  "amendments": []
+}
+```
+
+`proves`, `fails_if`, `ask` and `why` are read by the developer: the task's language, one sentence, about behaviour.
+
+| Type | Decided by | Rules |
+|---|---|---|
+| `command` | the script | `run` with bash at the project root; `expect` is one of `{"output": "<regex>"}` and `{"tests": {"report": "<JUnit XML glob>", "min": n}}` |
+| `evidence` | the developer | a file you attach after the last code commit: `v1rus-accept attach <slug> AC-2 <file> --note "…"` |
+| `manual` | the developer | only when no command and no picture can show it; `ask` and `why` |
+| `pending` | — | missions only, names the `milestone` that fills it |
+
+- **A check must fail when the behaviour is missing.** A build, a linter or a text search proves none. Name the narrowest
+  command that shows the behaviour; the full suite belongs to the quality gate.
+- `|| true`, a trailing `; true` or `exit 0`, background commands and commands the guards refuse are rejected.
+- `tests`: reports matching the glob are deleted before the run, so an old one cannot pass. Zero tests is an error.
+- **Below complexity 7 no permanent test is needed.** Put a disposable check into
+  `<main checkout>/.claude/reports/<slug>/disposable/<path in the project>` and list the path in `"disposable": ["…"]`. The script lays it
+  over the clean copy. It cannot replace a tracked file.
+- **Red proof** (`red`, at least one in a `bugfix`): the same check without the fix must fail with output matching `match`.
+  `{"mode": "base", "overlay": ["<test file>"]}` runs it on the commit where the task started, with these files from the new commit.
+  `{"mode": "revert", "restore": ["<fixed file>"]}` takes the new commit and restores the fixed files from the base, for a test that
+  needs new API; `"patch": "<file in the task folder>"` instead of `restore` when fix and API share a file. Not known before the
+  test exists: `{"mode": "pending"}`, filled by an amendment with the reason `planned`.
+- `"obstacle": "<what prevents it, what was tried>"` on a check: something outside the task makes it impossible here. It counts only
+  when the acceptor confirms it, and the result then waits for the developer.
+- `"gate": false` on `evidence` makes it an illustration next to another check.
+- `"milestone": "M2"`: due by that milestone; the runner executes it there. Without one it is due at the end.
+
+## Project settings: `.claude/acceptance.config.json` (all optional)
+
+```json
+{"setup": "<prepare a fresh copy>", "copy": ["local.properties"], "workspace": "clean", "timeout_min": 30,
+ "tests": {"globs": [], "skip_markers": []}, "nearby": {"obvious": 5, "explore": 5}}
+```
+
+`run` works in a new worktree of the commit, so ignored files are absent there: `copy` names those the build needs (never keys or
+keystores), `setup` installs what is not in git. `"workspace": "in-place"` only where a second checkout cannot build. Propose missing values in the
+opening interview; never invent a command. `setup` and `copy` need the developer's one-time `v1rus-accept approve <slug>`.
+
+## Limits worth knowing
+
+- A result belongs to the exact code, contract and disposable files. Any product commit needs a new `run` and a new judgement; changes in the task folder do not.
+- A check that failed and then passed on the same code is flaky and not proved. Make it stable, by a commit or an amendment of the command.
+- "Before" pictures belong to the base, all other attachments to the current code.
