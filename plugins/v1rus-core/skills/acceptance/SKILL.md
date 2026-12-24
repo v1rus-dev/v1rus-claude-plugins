@@ -37,7 +37,8 @@ device tool: [`references/adapters.md`](references/adapters.md); without them ev
   against the commit it looked at. Leave `acceptance.json` alone until the `contract` answer is there.
 - **The contract is reviewed at most twice.** Refused checks: take the acceptor's `better`, one amendment for all of them, commit, one more
   `contract` call (it looks only at what changed). Refused again → amend once more and go on: `final` decides about the check with the result.
-  A wish without a criterion (`missing`) always needs one.
+  A wish without a criterion (`missing`) needs one; in a mission, where nobody can answer, a wish still
+  uncovered after the second review does not stop the work and stands in the report.
 - **`explore` goes by risk.** `searches` decides from the diff, not you: always for the full flow and a mission; in the light flow when the change is
   over 60 lines or 3 files, touches a build file or a risky word (login, money, storage, …), or when the `nearby` acceptor asks for it. The report says when nobody searched.
 - The task is finished only when `finish` says so. Push is never blocked by acceptance: an unfinished branch may be

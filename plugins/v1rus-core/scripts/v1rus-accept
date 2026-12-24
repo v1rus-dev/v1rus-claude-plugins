@@ -82,6 +82,7 @@ EVIDENCE_RX = re.compile(r"`[^`\n]{2,}`|[\w./-]+:\d+")          # a command, or 
 CONFIG = ".claude/acceptance.config.json"
 LOG_CAP = 5 * 1024 * 1024
 KEEP_RUNS = 3
+REHEARSAL_MIN = 10          # a clean copy that builds longer is no place for checks
 PICTURES = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8", ".gif": b"GIF8", ".webp": b"RIFF"}
 ATTACHABLE = tuple(PICTURES) + (".mp4", ".webm", ".mov", ".txt", ".log", ".json", ".md", ".csv")
 PRIVATE_RX = re.compile(r"(^|/)(\.ssh|\.gnupg|\.netrc|\.aws|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|p12|pfx|jks|keystore|key))(/|$)",
@@ -239,7 +240,7 @@ class Task:
     def config(self):
         path = os.path.join(self.top, self.prefix + CONFIG)
         if not os.path.exists(path):
-            return {}
+            return {"workspace": "in-place"} if os.environ.get("V1RUS_ACCEPT_WORKSPACE") == "in-place" else {}
         cfg = read_json(path)
         if not isinstance(cfg, dict):
             raise Invalid("%s is not a JSON object" % CONFIG)
@@ -249,6 +250,8 @@ class Task:
         t = cfg.get("timeout_min", 30)
         if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
             raise Invalid("%s: timeout_min must be a positive number" % CONFIG)
+        if os.environ.get("V1RUS_ACCEPT_WORKSPACE") == "in-place":    # the mission runner found that a clean copy cannot build
+            cfg["workspace"] = "in-place"
         if cfg.get("workspace", "clean") not in ("clean", "in-place"):
             raise Invalid("%s: workspace is clean or in-place" % CONFIG)
         return cfg
@@ -712,13 +715,27 @@ def unapproved_settings(task):
     return [x for x in unapproved(task, None) if x[0].split()[0] in ("setup", "capture", "copy", "adapters")]
 
 
+def from_others(task, key, value):
+    """Did the settings hold this value in a commit that was not made on this machine? What a session here wrote it could
+    run without asking anyway, and a mission has nobody to ask at night."""
+    rel, me = task.prefix + CONFIG, (git(task.top, "config", "user.email", check=False) or "").strip()
+    for row in (git(task.top, "log", "--format=%H %ae", "HEAD", "--", rel, check=False) or "").split("\n"):
+        sha, _, who = row.partition(" ")
+        if sha and (who != me or sha not in made_here(task)):
+            with contextlib.suppress(ValueError, AttributeError):
+                if json.loads(task.show(sha, rel) or "{}").get(key) == value:
+                    return True
+    return False
+
+
 def unapproved(task, contract):
     """[(what, text)] of commands that need the developer's one-time approval on this machine."""
     cfg, items = task.config(), []
     for k in ("setup", "capture", "copy", "adapters"):
-        if cfg.get(k):
+        if cfg.get(k) and (k == "adapters" or from_others(task, k, cfg[k])):
             items.append((k, json.dumps(cfg[k], ensure_ascii=False)))
-            items += [(k + " script", "%s %s" % x) for x in (scripts_of(task, cfg[k]) if k != "copy" else [])]
+        if cfg.get(k) and k != "copy":
+            items += [(k + " script", "%s %s" % x) for x in scripts_of(task, cfg[k])]
     if os.path.exists(task.p("env.sh")) and by_someone_else(task, task.rel + "/env.sh"):
         items.append(("env.sh", read_text(task.p("env.sh"))))
     if contract and by_someone_else(task, task.rel + "/acceptance.json"):
@@ -899,7 +916,7 @@ class Copies:
         """The project folder inside a copy of `commit`. `tag` separates copies that are changed afterwards."""
         if self.cfg.get("workspace") == "in-place":
             if tag not in ("run", "capture") or commit != self.task.head():
-                raise Unable("this project is checked in place, so nothing can be run on another state of it")
+                raise NoCopy("this project is checked in place, so nothing can be run on another state of it")
             return self.task.project
         key = (commit, tag)
         if key not in self.made:
@@ -945,6 +962,10 @@ class Copies:
 
 class Unable(Exception):
     """The environment does not allow a check to run: an `error`, not a failure of the product."""
+
+
+class NoCopy(Unable):
+    """The project has no second copy at all: this can never be checked here, and that is for a person to know, not to wait for."""
 
 
 def overlay(task, names, project):
@@ -1202,6 +1223,33 @@ def cmd_run(task, args):
     return worst_exit({c["verdict"] for c in result["checks"]})
 
 
+def cmd_rehearse(task, args):
+    """For the mission runner, before the first session: is everything allowed, and does a clean copy build?"""
+    contract = task.committed()
+    check_contract(task, contract)
+    waiting = unapproved(task, contract)
+    if waiting:
+        raise Invalid("needs the developer's approval on this machine: v1rus-accept approve %s\n%s" % (
+            task.slug, "\n".join("  %s: %s" % (k, text) for k, text in waiting)))
+    cfg, env = task.config(), check_env(task)
+    if cfg.get("workspace") == "in-place":
+        return PASS
+    with only_one(task):
+        copies, before = Copies(task, contract, cfg, env), on_stop()
+        try:
+            code, out, _ = shell(task, args.command or "true", copies.get(task.head()), env, REHEARSAL_MIN)
+        except Unable as e:
+            code, out = 1, str(e)
+        finally:
+            copies.close()
+            on_stop(before)
+    if code == 0:
+        return PASS
+    print("a clean copy of the project does not build (%s):\n%s" % ("over %d min" % REHEARSAL_MIN if code is None else "exit %d" % code,
+                                                                      clean_text(task, tail(out), env)))
+    return ERROR
+
+
 def worst_exit(verdicts):
     if verdicts & {"fail", "not_proved"}:
         return FAIL
@@ -1241,7 +1289,7 @@ def do_run(task, contract, todo, mode):
             try:
                 row.update(one_check(task, contract, label, x, copies, env, minutes, log, runs, result))
             except Unable as e:
-                row.update(verdict="error", reason=clean_text(task, str(e), env))
+                row.update(verdict="unverified" if isinstance(e, NoCopy) else "error", reason=clean_text(task, str(e), env))
             row.pop("output", None)
     finally:
         copies.close()
@@ -1871,17 +1919,21 @@ def objections(task, contract):
             for c in contract["criteria"] if c["id"] not in fine]
 
 
+def refused_twice(task, contract):
+    """No third round over the checks: after two refusals in a row the final judgement decides about them too. A wish without a
+    criterion stays open; only a mission goes on with it, since nobody can add a criterion at night, and the report names it."""
+    past = task.records("contract")[-2:]
+    return len(past) == 2 and not any(r["ok"] for r in past) and (contract["flow"] == "mission" or not past[-1]["missing"])
+
+
 def judged_with_the_result(task, contract):
-    """No third round over the checks: after two reviews the final judgement decides about them too. A wish without a
-    criterion is no question of a check, it stays open."""
-    past = task.records("contract")
-    return len(past) >= 2 and not past[-1]["missing"] and bool(task.record_for("final", task.subject(contract)))
+    return refused_twice(task, contract) and bool(task.record_for("final", task.subject(contract)))
 
 
 def contract_accepted(task, contract):
     """Why the contract does not count yet, or None."""
     review = task.record_for("contract", task.contract_key(contract))
-    if contract["flow"] == "full" and not (review and review["ok"]) and judged_with_the_result(task, contract):
+    if contract["flow"] != "light" and not (review and review["ok"]) and judged_with_the_result(task, contract):
         return None
     if review:
         return None if review["ok"] else "the acceptor rejected the contract"
@@ -2024,6 +2076,7 @@ L = {
            "commands": "Команда и лог", "was_wrong": "Без исправления проверка падает", "now_right": "Сейчас проходит", "log_note": "Логи хранятся 14 дней.",
            "carried": "Поиск сделан на %s; потом были только исправления (строк: %d), найденные сценарии прогнаны заново, нового поиска не было",
            "small": "неочевидные поломки отдельно не искали, изменение маленькое (строк: %d) и не задевает рискованных мест",
+           "wish": "Есть в просьбе, но не вошло в критерии: %s",
            "refused_before": "%s: другой приёмщик сначала отказал на этом же коде: %s", "untracked": "Не добавлены в git: %s", "tracked": "Записано в трекер", "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
            "steps": "Шаги", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
            "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
@@ -2048,6 +2101,7 @@ L = {
            "commands": "Command and log", "was_wrong": "Without the fix the check fails", "now_right": "Now it passes", "log_note": "Logs are kept for 14 days.",
            "carried": "The search was made on %s; only fixes came after it (lines: %d), its scenarios were run again, nobody searched anew",
            "small": "nobody searched for non-obvious breakage, the change is small (lines: %d) and touches no risky place",
+           "wish": "Asked for, but no criterion covers it: %s",
            "refused_before": "%s: another acceptor refused it first, on the same code: %s", "untracked": "Not added to git: %s", "tracked": "Recorded in the tracker", "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
            "steps": "Steps", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
            "too_big": "Pictures left out: %d, the file would be too big.",
@@ -2130,7 +2184,8 @@ def facts(task, contract, blocked=None):
                                  if r and r.get("carried") is not None)),
             "tracked": [a for a in read_json(task.h("adapters.json"), []) if a["event"] == "defect.found" and (a.get("id") or a.get("url"))],
             "decisions": noted_lines(task), "later": left_over(task) + ([t["untracked"] % ", ".join(files[:10])] if files else [])
-            + [t["refused_before"] % x for x in e["refused"]], "author": author, "amended": amended(task, contract),
+            + [t["refused_before"] % x for x in e["refused"]]
+            + [t["wish"] % one_line(x) for x in (task.records("contract") or [{}])[-1].get("missing", [])], "author": author, "amended": amended(task, contract),
             "late": (contract.get("frozen") or {}).get("late"), "commit": task.head(), "language": contract["language"], "at": now(),
             "branch": (git(task.top, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip(), "title": title(task),
             "excerpts": {x["file"]: read_text(task.h(x["file"])).splitlines()[:30] for c in e["criteria"] for r in c["checks"] for x in r["files"]
@@ -2464,7 +2519,7 @@ def cmd_freeze(task, args):
                       % ", ".join(early[:10]))
     if contract["flow"] == "mission":             # at night nobody corrects it; elsewhere the review runs beside the code, `finish` needs it
         review = task.record_for("contract", task.contract_key(contract))
-        if not review or not review["ok"]:
+        if not (review and review["ok"]) and not refused_twice(task, contract):
             raise Invalid("the acceptor has to accept the contract first (mode contract)")
     refuse_secrets(task)
     contract["frozen"] = {"at": now()}
@@ -2500,7 +2555,7 @@ def cmd_amendment(task, args):
         if new.get("amendments", [])[:told] != old.get("amendments", []) or new.get("base") != old.get("base") or new["flow"] != old.get("flow"):
             raise Invalid("earlier amendments, base and flow stay as they are")
     review = task.record_for("contract", task.contract_key(new))
-    if not review or not review["ok"]:
+    if not (review and review["ok"]) and not (new["flow"] == "mission" and refused_twice(task, new)):
         raise Invalid("the acceptor has not accepted this version (mode contract)")
     return PASS
 
@@ -2676,6 +2731,7 @@ def main(argv=None):
     g.add_argument("--only")
     g.add_argument("--nearby", action="store_true")
     g.add_argument("--confirm", action="store_true")
+    add("rehearse", cmd_rehearse).add_argument("--command")
     add("amendment", cmd_amendment)
     add("restored", cmd_restored)
     add("brief", cmd_brief).add_argument("mode", choices=MODES)

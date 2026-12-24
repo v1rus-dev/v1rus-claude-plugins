@@ -67,7 +67,9 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 
 `run` works in a new worktree of the commit, so ignored files are absent there: `copy` names those the build needs (never keys or
 keystores), `setup` installs what is not in git. `"workspace": "in-place"` only where a second checkout cannot build. Propose missing values in the
-opening interview; never invent a command. `setup`, `copy` and `capture` need the developer's one-time `v1rus-accept approve <slug>`.
+opening interview; never invent a command. `setup`, `copy` and `capture` that came with
+someone else's commit need the developer's one-time `v1rus-accept approve <slug>`; adapters always do. In place there is no old state of the code: a before
+picture or a red proof by `base` becomes `unverified` and is left for the developer.
 
 ## Limits worth knowing
 

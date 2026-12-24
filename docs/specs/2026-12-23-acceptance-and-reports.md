@@ -330,7 +330,7 @@ Every key is optional. `/feature` proposes missing values in the opening intervi
 names ignored files the build needs. The script copies them without printing them and adds their values to redaction;
 private keys and keystores, `.ssh` and `.netrc` are refused.
 
-**Approval.** `setup`, `capture` and `copy` always, `env.sh` and the contract when their commits are not by the local git
+**Approval.** Adapters always; `setup`, `capture`, `copy`, `env.sh` and the contract when their commits are not by the local git
 user, need a one-time approval of their hash (the run writes its own `env.sh`, asking for each would only train the hand). Without it `run` returns INVALID and prints the commands. `v1rus-accept approve` stores
 the hash locally. For a mission this happens before it is detached.
 
@@ -733,6 +733,21 @@ Changes AC-35 for medium work. A developer who just writes "do this" gets no que
 - **One look.** A fresh acceptor reads the developer's words from the session log (not the author's retelling) and the diff, runs the change, tries the
   likeliest breakage. No contract, no commit, no page; the result goes into the closing chat report.
 - **A reminder, not a lock.** The hook speaks once per state; unfinished work, a wait or the developer's "no check" pass. Two looks at most.
+
+### Missions stay autonomous (2026-12-24)
+
+Acceptance had added stops a mission did not have before. None of them may need a person at night:
+
+| Stop | Now |
+|---|---|
+| settings written by a session needed an approval | only values from someone else's commit do; adapters always |
+| a foreign command was asked about at the first milestone | asked before the first session, while the developer is there |
+| a project that does not build in a clean copy made every check red | tried before the first session; the checks then run in the project folder, what needs the old code is left for the developer |
+| one stubborn check of the contract blocked its milestone and all later ones | after the limit the mission goes on; the final session has to settle it, `finish` still refuses a red check |
+| steps that repair a red milestone check counted as plan growth and paused | up to two steps per repair do not count |
+| a contract refused twice blocked the mission | it goes on; the open wish stands in the report and `final` judges the result |
+
+Nothing here turns a red check into a pass: the verdict at the end is as strict as before.
 
 ## Out of Scope
 

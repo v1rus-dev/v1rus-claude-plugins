@@ -315,7 +315,8 @@ class TestRun(AcceptCase):
 
     def test_setup_and_copied_files_need_an_approval_and_are_redacted(self):
         self.put(".claude/acceptance.config.json", json.dumps({"setup": "echo ready > ready.txt", "copy": ["local.properties"]}))
-        self.commit("cfg")
+        self.git("add", "-A")
+        self.git("-c", "user.email=other@example.com", "commit", "-q", "-m", "cfg of a colleague")
         self.put("local.properties", "sdk.token=abcdefgh12345\n")
         self.start(command("cat ready.txt local.properties && ./app.sh"))
         self.work()

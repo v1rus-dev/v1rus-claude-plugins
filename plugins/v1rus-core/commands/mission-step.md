@@ -220,7 +220,7 @@ preflight changes, or if a step outside `<M>` changes.
 The runner pauses the mission for a person when a milestone grows past twice its planned steps, the
 milestone count doubles, or a milestone needs more than three replans in a row without a step done.
 Sub-steps of a split count as their parent, and steps whose `from` names a found entry with
-`"by": "developer"` (work the developer added) are not growth. That is not a failure: plan what the
+`"by": "developer"` (work the developer added) are not growth; neither are up to two steps that repair a red milestone check. That is not a failure: plan what the
 work needs, not what fits the limit. A developer entry is the developer's request: plan it unless it
 says otherwise; never mark it `followup` on your own.
 
@@ -264,7 +264,8 @@ independent reviewer would, each tool once:
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
 3. First *Storage* (step 4, first sentence), so that nothing is committed after the judgement. **With a contract:** stages 7–8 of the `v1rus-core:acceptance` skill, as in its full flow; its searches (stage 6) started with the first `reviewer` of 1. Not accepted → fix it here as new commits, one
    `reviewer` pass over all fixes together, then the script's runs and one new `final` (the searches are not repeated after a small fix); still not → `retry` with the
-   reasons. Never a third round here. Criteria that wait for the developer do not stop anything.
+   reasons. Never a third round here. Criteria that wait for the developer do not stop anything. Checks of the contract that `progress.md` lists as `Not proved yet` stayed red
+   at their milestone: settle them first (fix the product, or amend a wrong check with a review).
 4. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
    `feature-pipeline` skill. **With a contract** write only `narrative.json`: `how` — what was built per milestone and every screen accepted
    without the developer (its picture belongs to the `screenshot` check of the criterion it serves); `technical` — modules, how the plan changed and what became of the

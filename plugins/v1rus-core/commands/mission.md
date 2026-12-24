@@ -39,7 +39,9 @@ What counts as done: the runner trusts no session. It re-runs a step's quick che
 uncommitted, needs a passing review receipt to close a milestone, runs every milestone check once more after
 the final session, and blocks what fails the same way three times. A task with a contract (`acceptance.json`) is done only when every
 acceptance check passed in the runner's own run and an independent acceptor confirmed each criterion; what only a person can judge
-is listed in the report as waiting and stops nothing. A command that needs the developer's approval blocks at once: `v1rus-accept approve <slug>`, then resume. What a blocked step left uncommitted is put
+is listed in the report as waiting and stops nothing. Before the first session the runner checks that every command is allowed and that a clean copy of the project builds. A command that needs
+the developer's approval blocks right there: `v1rus-accept approve <slug>`, then resume. A copy that does not build only moves the checks into the project folder. A check of the contract
+that stays red after three repairs does not keep the next milestones from being built; the final session has to settle it. What a blocked step left uncommitted is put
 into a named stash (see `blocker.md`), so that the independent steps start clean.
 
 - **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, the active

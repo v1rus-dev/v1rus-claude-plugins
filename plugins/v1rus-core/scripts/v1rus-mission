@@ -88,6 +88,7 @@ DEFAULT_BUDGET = {
 PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")   # only planning sessions change them
 CONTRACT = "acceptance.json"      # how the criteria are proved: changed only by an amendment the acceptor accepted
 SAME_FAILURE = 3                  # the same failure this often on one step or milestone blocks it, commits or not
+REPAIR_STEPS = 2          # steps one repair of a red milestone check may add without counting as growth
 NET_POLL = 60                     # seconds between network checks while it is down (a TCP connect, no tokens)
 NET_LOG_EVERY = 1800              # a "still down" log line this often while the outage lasts
 LIMIT_POLL = 900                  # retry interval when a limit's reset time cannot be parsed
@@ -1065,7 +1066,7 @@ def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
         "V1RUS_MISSION_SESSION": str(n),
         "V1RUS_MISSION_BIN": os.path.abspath(__file__),
         "V1RUS_ACCEPT_KNOWN_DIRTY": known_dirty(m.state()),
-    })
+    }, **workspace(m.state()))
     if resume_id:
         env["CLAUDE_CODE_RESUME_INTERRUPTED_TURN"] = "1"
     log("session %d: %s%s" % (n, step_label(step_id), " (resume %s)" % resume_id if resume_id else ""))
@@ -1247,6 +1248,10 @@ def check_milestone(m, data, st, mid, b, log):
             return False, tail
     if contracted(m):
         ok, tail = accept_run(m, st, log, "--milestone", mid)
+        red = red_labels(tail)
+        if not ok and red and red <= set(st.get("open_checks", [])):
+            log("still open for the final session: %s" % ", ".join(sorted(red)))
+            ok, now = True, None
         if not ok:
             return False, "acceptance checks due by %s:\n%s" % (mid, tail)
     if now:
@@ -1276,9 +1281,33 @@ def known_dirty(st):
     return json.dumps(sorted(st.get("dirty_start", {})))
 
 
+def workspace(st):
+    return {"V1RUS_ACCEPT_WORKSPACE": "in-place"} if st.get("in_place") else {}
+
+
+def rehearse(m, data, st, log):
+    """Before the first session, while the developer may still be there: are all commands allowed, and does a clean copy build?
+    One that does not would turn every acceptance check red at night; the checks then run in the project folder."""
+    log("rehearsal: a build in a clean copy")
+    code, out = accept(m, st, "rehearse", "--command", data.get("preflight") or "true")
+    if code == 4 and "approve" in out:
+        raise Halt(out)
+    st["rehearsed"], st["in_place"] = True, code != 0
+    if code:
+        log("a clean copy does not build; acceptance runs in the project folder")
+        append(m.p("decisions.md"), "DECISION: acceptance checks run in the project folder — a clean copy does not build here, so what needs the old "
+               "state of the code (before pictures, red proofs) is left for you — name what the copy lacks in `setup` or `copy` of "
+               ".claude/acceptance.config.json\n\n```\n%s\n```\n" % out)
+
+
+def red_labels(text):
+    """The contract's checks a run reported as red."""
+    return set(re.findall(r"^(?:fail|error|not_proved)\s+(AC-\d+\.\d+)\b", text, re.M))
+
+
 def accept(m, st, *args, data=None):
     """Call v1rus-accept. -> (exit code, output). 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL, 4 INVALID"""
-    env = dict(os.environ, V1RUS_ACCEPT_KNOWN_DIRTY=known_dirty(st))
+    env = dict(os.environ, V1RUS_ACCEPT_KNOWN_DIRTY=known_dirty(st), **workspace(st))
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v1rus-accept")
     r = subprocess.run([sys.executable, script, args[0], m.slug] + list(args[1:]) + ["--project", m.project],
                        input=data or "", capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
@@ -1291,7 +1320,8 @@ def accept_run(m, st, log, *args):
     code, out = accept(m, st, "run", *args)
     if code == 4 and "approve" in out:            # no session may allow commands: ask at once, do not retry
         raise Halt(out)
-    return code in (0, 3), "\n".join(out.splitlines()[-40:])
+    lines = out.splitlines()
+    return code in (0, 3), "\n".join([x for x in lines[:-40] if red_labels(x)] + lines[-40:])
 
 
 def contract_restored(m, st):
@@ -1551,7 +1581,15 @@ def next_session(m, data, st, b, clock, log):
             append(m.p("failed.md"), "## %s — milestone %s check (runner)\n\nThe milestone check is red after its "
                    "last step; plan the fix.\n%s\n```\n%s\n```\n" % (stamp(clock), mid, suspects(data, mid), tail))
             log("milestone %s check red" % mid)
-            if same_failure(st, "check:" + mid, tail) >= SAME_FAILURE or mst["check_fails"] >= b["attempts_per_step"]:
+            stuck = same_failure(st, "check:" + mid, tail) >= SAME_FAILURE or mst["check_fails"] >= b["attempts_per_step"]
+            red = red_labels(tail) if tail.startswith("acceptance checks due by") else set()
+            if stuck and red:                     # its own check is green: build the rest, the final session has to settle this
+                st["open_checks"] = sorted(red | set(st.get("open_checks", [])))
+                append(m.p("progress.md"), "Not proved yet: milestone %s — %s of the contract stayed red after %d plan revisions; the final session "
+                       "settles it" % (mid, ", ".join(sorted(red)), mst["check_fails"]))
+                log("milestone %s goes on with open acceptance checks: %s" % (mid, ", ".join(sorted(red))))
+                stuck = ok = True
+            if stuck and not ok:
                 cur["status"] = "blocked"
                 m.save(data)
                 append(m.p("blocker.md"), "## %s — milestone %s\n\nIts check stayed red after %d plan revisions; see "
@@ -1559,7 +1597,8 @@ def next_session(m, data, st, b, clock, log):
                 commit_bookkeeping(m, "[%s] mission: %s blocked" % (m.slug, mid))
                 return finish(m, st, "blocked", log, "milestone %s check stays red; see blocker.md" % mid)
             commit_bookkeeping(m, "[%s] mission: %s check red" % (m.slug, mid))
-            return queue_replan(m, st, b, mid, log, "milestone check red")
+            if not ok:
+                return queue_replan(m, st, b, mid, log, "milestone check red")
         mst["checked"] = True
         mst["check_fails"] = 0
         st["failures"].pop("check:" + mid, None)
@@ -1815,6 +1854,12 @@ def run(m, clock):
                    "environment needs fixing (see env.sh and the interview notes).\n\n```\n%s\n```\n" % (stamp(clock), tail))
             commit_bookkeeping(m, "[%s] mission: blocked on preflight" % m.slug)
             return finish(m, st, "blocked", log, "preflight build is red; see blocker.md")
+    if contracted(m) and not st.get("rehearsed") and data.get("final", {}).get("status") != "done":
+        try:
+            rehearse(m, data, st, log)
+        except Halt as e:
+            return halted(m, st, str(e), clock, log)
+        m.save_state(st)
     resume_id = resume_step = None
     replay = None
     stale = st.pop("child_session", None)
@@ -2324,6 +2369,8 @@ def finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock,
     else:
         delta = len(countable(after, mid)) - len(countable(base["data"], mid))
         log("plan of %s revised: %+d steps" % (mid, delta))
+        if mst["check_fails"] and mst["planned"]:     # a repair of a red check is not growth; its attempts are counted already
+            mst["planned"] += max(0, min(REPAIR_STEPS, len(scope(after, mid)) - len(scope(base["data"], mid))))
     m.save_state(st)
     commit_bookkeeping(m, "[%s] mission: %s accepted" % (m.slug, session_step))
     return growth_pause(m, after, st, b, mid, log)

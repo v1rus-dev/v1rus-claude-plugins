@@ -144,15 +144,59 @@ class TestMissionAcceptance(MissionCase):
         d = self.proj / ".claude"
         d.mkdir(exist_ok=True)
         (d / "acceptance.config.json").write_text(json.dumps({"setup": "true"}))
+        self.git("add", ".")
+        self.git("-c", "user.email=someone@example.com", "commit", "-qm", "settings of a colleague")
         self.planned()
         self.run_mission([BUILD, FINAL])
         self.assertEqual(self.status(), "blocked", self.log())
         self.assertIn("approve", self.task_file("blocker.md"))
-        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(len(self.calls()), 0)                # asked at the start, not an hour later
         self.accept("approve")
-        self.run_mission([FINAL])
+        self.run_mission([BUILD, FINAL])
         self.assertEqual(self.status(), "done", self.log())
-        self.assertEqual([c["step"] for c in self.calls()], ["M1.S1", "final"])
+
+    # nobody is there at night
+
+    def test_settings_a_session_writes_do_not_wait_for_the_developer(self):
+        self.planned()
+        more = ("mkdir -p .claude; echo '{\"setup\": \"true\"}' > .claude/acceptance.config.json; git add .claude/acceptance.config.json; "
+                "git commit -qm settings\n")
+        judge = JUDGE.replace('"test_changes": []', '"test_changes": [{"id": "T-1", "verdict": "justified", "evidence": "app.sh:1", "reason": "needed"}]')
+        self.run_mission([BUILD + "; " + more, "sh:done:" + judge])
+        self.assertEqual(self.status(), "done", self.log())
+
+    def test_a_project_that_does_not_build_in_a_copy_is_checked_in_place(self):
+        with open(self.proj / ".git/info/exclude", "a") as f:
+            f.write("local.txt\n")
+        (self.proj / "local.txt").write_text("sdk\n")
+        self.planned(check(red={"mode": "base", "match": "broken"}), check(), preflight="test -e local.txt")
+        self.run_mission([BUILD, FINAL])
+        self.assertIn("runs in the project folder", self.log())
+        self.assertEqual(self.status(), "done", self.log())
+        self.assertIn("clean copy does not build", self.task_file("REPORT.md"))
+        self.assertIn("waiting for you", self.log())          # the red proof needs the old code: a person decides
+
+    def test_one_stubborn_check_does_not_keep_the_next_milestone_from_being_built(self):
+        two = [milestone("M1", covers=["AC-1"]), milestone("M2", covers=["AC-2"])]
+        self.planned(check("never", milestone="M1"), check(milestone="M2"), milestones=two)
+        fix = ("sh:done:%s - <<'P'\nimport json\np='%s/mission.json'\nd=json.load(open(p))\nn=len(d['steps'])+1\nd['steps'].append({'id':'M1.S%%d'%%n,"
+               "'milestone':'M1','title':'t','acceptance':'ok','covers':['AC-1'],'check':'true','after':[]})\njson.dump(d,open(p,'w'))\nP\n"
+               "git commit -qam plan\n" % (sys.executable, TASK))
+        step_ = "sh:done:echo '# more' >> app.sh; git add app.sh; git commit -qm s"
+        self.run_mission([BUILD, fix, step_, fix, step_, "blocked"])
+        self.assertEqual(self.data()["milestones"][0]["status"], "done", self.log())
+        self.assertEqual(self.calls()[-1]["step"], "plan:M2")
+        self.assertIn("AC-1.1 of the contract stayed red", self.task_file("progress.md"))
+
+    def test_a_contract_refused_twice_goes_on_and_the_final_judgement_decides(self):
+        self.planned()
+        no = {"criteria": [{"id": "AC-1", "verdict": "ok", "evidence": "app.sh:1"}, {"id": "AC-2", "verdict": "reject", "evidence": "app.sh:1", "reason": "r", "better": "b"}],
+              "missing": ["an export"]}
+        refused = record("contract", no).replace(" <<'J'", " <<'J' || true")
+        twice = self.amend(False).replace("git commit", refused * 2 + "git commit")
+        self.run_mission([BUILD, "sh:done:" + twice + JUDGE])
+        self.assertEqual(self.status(), "done", self.log())
+        self.assertIn("no criterion covers it: an export", self.task_file("REPORT.md"))
 
     def test_the_developers_unfinished_file_is_not_held_against_it(self):
         self.planned()
