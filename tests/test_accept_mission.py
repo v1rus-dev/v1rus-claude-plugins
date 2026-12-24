@@ -7,7 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from tests.test_mission import MissionCase, milestone, step
+from tests.test_mission import MissionCase, milestone, sed, step
 
 ACCEPT = Path(__file__).resolve().parent.parent / "plugins/v1rus-core/scripts/v1rus-accept"
 CALL = '"%s" "%s"' % (sys.executable, ACCEPT)
@@ -114,7 +114,7 @@ class TestMissionAcceptance(MissionCase):
 
     def test_a_step_cannot_weaken_the_contract(self):
         self.planned()
-        weaken = WRONG.replace("git add", "sed -i s/fine/wrong/ %s/acceptance.json; git add -f %s; git add" % (TASK, TASK))
+        weaken = WRONG.replace("git add", sed("s/fine/wrong/", TASK + "/acceptance.json") + "git add -f %s; git add" % TASK)
         self.run_mission([weaken, "blocked"])
         self.assertIn("fine", (self.proj / TASK / "acceptance.json").read_text())
         self.assertIn("The runner put them back", self.task_file("failed.md"))
@@ -217,7 +217,7 @@ class TestMissionAcceptance(MissionCase):
         self.planned(check(milestone="M1"), check("two", milestone="M2"), milestones=two)
         plan = ("sh:done:%s - <<'P'\nimport json\np='%s/mission.json'\nd=json.load(open(p))\nd['steps'].append({'id':'M2.S1','milestone':'M2','title':'t',"
                 "'acceptance':'ok','covers':['AC-2'],'check':'true','after':[]})\njson.dump(d,open(p,'w'))\nP\n"
-                "sed -i s/two/fine/ %s/acceptance.json; git commit -qam plan\n" % (sys.executable, TASK, TASK))
+                % (sys.executable, TASK) + sed("s/two/fine/", TASK + "/acceptance.json") + "git commit -qam plan\n")
         plan += '"$V1RUS_MISSION_BIN" validate demo > "$V1RUS_MISSION_DIR/runtime/said" || true\n'
         self.run_mission([BUILD, plan, "blocked"])
         self.assertIn("a change needs a higher `version`", self.task_file("runtime/said"))

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_mission import MissionCase, milestone, step, vm  # noqa: E402
+from test_mission import MissionCase, milestone, sed, step, vm  # noqa: E402
 
 WORK = "echo w >> w.txt; git add w.txt; git commit -qm w"
 
@@ -63,7 +63,7 @@ class TestMissionHoles(MissionCase):
     def test_a_plan_changed_before_a_limit_is_put_back(self):
         d = self.mission([step("S1")])
         limit = 'echo \'{"session_id":"s","is_error":true,"result":"resets 3:45pm, you have hit your session limit"}\'; '
-        tamper = "sed -i 's/\"goal\": \"demo\"/\"goal\": \"easy\"/' .claude/tasks/demo/mission.json; "
+        tamper = sed('s/"goal": "demo"/"goal": "easy"/', ".claude/tasks/demo/mission.json")
         self.assertIn('"goal": "demo"', (d / "mission.json").read_text())
         self.run_mission(["sh::" + tamper + limit
                           + 'mkdir -p $V1RUS_MISSION_DIR/runtime/failures; echo \'{"error":"rate_limit","details":"x"}\' > $V1RUS_MISSION_DIR/runtime/failures/1.json',

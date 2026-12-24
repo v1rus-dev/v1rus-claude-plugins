@@ -167,9 +167,12 @@ class TestRuntime(CleanCase):
     def test_odd_names_and_other_spellings_of_a_tracked_file_are_kept(self):
         rt = self.task("a", 90)
         odd = [os.fsencode(str(rt)) + b"/" + n for n in (b"a\rb", b"\xff.txt", b"new\nline", b"[x]*")]
-        for n in odd:
-            with open(n, "w"):
-                pass
+        for n in list(odd):
+            try:
+                open(n, "w").close()
+            except OSError:                                             # macOS takes only valid UTF-8 names
+                odd.remove(n)
+        self.assertGreaterEqual(len(odd), 3)
         self.git("add", "-f", ".claude")
         self.git("commit", "-qm", "tracked")
         upper = self.put(rt / "NOTE.TXT")                               # note.txt on a case-insensitive disk
