@@ -41,7 +41,7 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/cargo-hooks.py\"",
-            "timeout": 90
+            "timeout": 10
           }
         ]
       }

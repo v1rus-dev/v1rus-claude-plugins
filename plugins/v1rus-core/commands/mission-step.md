@@ -67,8 +67,8 @@ Confirm you are on the mission branch.
    verification you ran and its result. Append any choice you made with a defensible default to
    `decisions.md` as `ASSUMPTION: <choice> — <why> — <how to reverse it>`, and every dependency,
    contract or schema choice as `DECISION: <choice> — <alternatives> — <how to reverse it>`. A hook
-   refuses Write/Edit on `mission.json`, `requirements.md` and `architecture-plan.md` here; do not
-   route around it through the shell.
+   refuses Write/Edit on `mission.json`, `requirements.md`, `architecture-plan.md` and `acceptance.json` here; do not
+   route around it through the shell. A check of the contract that cannot be met as written is a `replan` with the reason.
 6. **Commit** code, tests and the notes: `git add` each file of the step by path (never `git add -A` or
    `-u`: they sweep up stray files and the developer's own unfinished edits, and the runner pushes them), then `git commit -m "[<slug>] <step id>: <title>"`.
 7. **Mark** the outcome and end the session with one line:
@@ -208,16 +208,19 @@ preflight changes, or if a step outside `<M>` changes.
    that milestone's `notes`. The `check` of `<M>` never changes; that of a later milestone some `proved_in` names may
    only be extended (`<check> && <more>`). The `check` of a finished step with `late_check` is wrong or obsolete: you cannot
    change it, mark `blocked` and say what it should be.
+   **The contract** (`acceptance.json`, when the task has one): the checks marked `pending` with milestone `<M>` are written now, and a
+   check a red milestone shows to be wrong is corrected now, never made weaker to pass. Follow *A wrong check is corrected* in the
+   `v1rus-core:acceptance` skill: higher `version`, an entry in `amendments`, the acceptor in mode `contract`. The runner rejects any other change.
 6. **Update `architecture-plan.md`**: the section of `<M>` (and the outline, if milestones changed).
 7. **Record** each change in `decisions.md`: `PLAN: <plan|replan> <M> — <what changed> — <why>`.
 8. Every criterion covered before must still be covered by some step or milestone: the runner rejects a
    plan that drops one. `"$V1RUS_MISSION_BIN" validate <slug>` until OK, commit `[<slug>] mission: <plan|replan> <M>`, then
    `"$V1RUS_MISSION_BIN" mark <slug> "$V1RUS_MISSION_STEP" done`.
 
-The runner pauses the mission for a person when a milestone grows past twice its planned steps, the
-milestone count doubles, or a milestone needs more than three replans in a row without a step done.
+The runner pauses the mission for a person when for the second time a milestone grows past twice its planned steps or the
+milestone count doubles (the first time it goes on and logs it), or when a milestone needs more than three replans in a row without a step done.
 Sub-steps of a split count as their parent, and steps whose `from` names a found entry with
-`"by": "developer"` (work the developer added) are not growth. That is not a failure: plan what the
+`"by": "developer"` (work the developer added) are not growth; neither are up to two steps that repair a red milestone check. That is not a failure: plan what the
 work needs, not what fits the limit. A developer entry is the developer's request: plan it unless it
 says otherwise; never mark it `followup` on your own.
 
@@ -230,7 +233,8 @@ All steps of `<M>` are done and its check is green. Review the milestone diff wi
    input, plus the `ASSUMPTION: done in <step>` lines of `decisions.md` (work a step did beyond its
    plan: check it is right and in scope). Judge also the proof: does the milestone's `check` really exercise the
    steps marked `later` or `late_check`, what earlier milestones left to it (`proved_in: <M>`), and is its own `unproved` part
-   honest? A gap is a finding: add the missing test. Receipt `finalize-<M>.md`. Its fixes are new commits.
+   honest? A gap is a finding: add the missing test. With a contract the runner has run the checks due by `<M>`; whether the criteria
+   are met is judged by the acceptor in the final session, not here. Receipt `finalize-<M>.md`. Its fixes are new commits.
 2. Commit the receipt: `[<slug>] <M>: review`. It is written anew in every close session; the runner
    accepts `done` only when its last `Exit:` line says `PASS`.
 3. `"$V1RUS_MISSION_BIN" mark <slug> close:<M> done`. On ESCALATE: `retry --note "<the unresolved BLOCKs>"`
@@ -247,8 +251,8 @@ usually the full gate: do not open with another full build. Verify the whole mis
 independent reviewer would, each tool once:
 
 1. **One milestone:** the `finalize` skill with `architecture-plan.md` and `test-plan.md` as context
-   artifacts and `requirements.md` as acceptance input (Phase A's `reviewer` checks every acceptance
-   criterion with evidence). **Several milestones:** each was already reviewed by its close session;
+   artifacts and, when the task has no `acceptance.json`, `requirements.md` as acceptance input (Phase A's `reviewer` checks every
+   acceptance criterion with evidence; with a contract the acceptor does that in step 3). **Several milestones:** each was already reviewed by its close session;
    run `finalize --profile final --ranges <ranges>` where `<ranges>` are the `start..end` commits of the
    milestones marked `"review": "final"` (never reviewed: too small for a close session) and of those
    whose diff exceeds 150 lines or 6 files (`git diff --shortstat`) or that carry `"model": "session"`;
@@ -258,13 +262,20 @@ independent reviewer would, each tool once:
    --note "<the unresolved BLOCKs>"` and stop.
 2. One full gate through `v1rus-core:verifier` (band from `STATE.md`) after finalize's last fix: the
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
-3. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
-   `feature-pipeline` skill. Then write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
+3. First *Storage* (step 4, first sentence), so that nothing is committed after the judgement. **With a contract:** stages 7–8 of the `v1rus-core:acceptance` skill, as in its full flow; its searches (stage 6) started with the first `reviewer` of 1. Not accepted → fix it here as new commits, one
+   `reviewer` pass over all fixes together, then the script's runs and one new `final` (the searches are not repeated after a small fix); still not → `retry` with the
+   reasons. Never a third round here. Criteria that wait for the developer do not stop anything. Checks of the contract that `progress.md` lists as `Not proved yet` stayed red
+   at their milestone: settle them first (fix the product, or amend a wrong check with a review).
+4. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
+   `feature-pipeline` skill. **With a contract** write only `narrative.json`: `how` — what was built per milestone and every screen accepted
+   without the developer (its picture belongs to the `screenshot` check of the criterion it serves); `technical` — modules, how the plan changed and what became of the
+   found work, deviations. Put follow-ups into `followups.md`. The runner itself then runs every check, writes `REPORT.md` and decides with
+   `finish`. Commit what you wrote and go to 5. **Without a contract** write `REPORT.md` in the task folder: assumptions and decisions first (from `requirements.md` and
    `decisions.md`), then every screen accepted without the developer (`ASSUMPTION: design of` lines) with its PNG, every `Not verified:` line from `progress.md` and `history/` (`Not proved yet:` lines are settled: the milestone checks they waited for are green), what was built
    per milestone, files and modules, verification run, how the plan changed (the `PLAN:` entries and
    the found work, with what became of each), deviations from the plan, `followups.md`, anything left
    for the developer. Commit it, with the storage settings if you changed them: `[<slug>] docs: mission report`.
-4. `"$V1RUS_MISSION_BIN" mark <slug> final done`, or `blocked` with a note when a criterion cannot be met.
+5. `"$V1RUS_MISSION_BIN" mark <slug> final done`, or `blocked` with a note when a criterion cannot be met.
 
 The runner then runs every distinct milestone check itself. A red one means another final session: its
-output is in `failed.md`; fix the cause, repeat only what the fix touches, update `REPORT.md`, commit.
+output is in `failed.md`; fix the cause, repeat only what the fix touches (after a product commit the acceptance of step 3 starts again), update what you wrote in step 4, commit.

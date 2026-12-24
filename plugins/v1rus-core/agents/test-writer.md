@@ -44,7 +44,9 @@ your summary. Contract:
 4. A regression test for a bug asserts what `debug.md` names as the red assertion and fails on it today, with the
    wrong value recorded there. A test that fails because it does not compile proves nothing: when it needs a
    symbol the fix will add, say which signature-only stub is needed instead of adding behaviour.
-5. Do not run the full suite — that's the `verifier`'s job. A quick compile check is fine.
+5. Assert the behaviour a user or caller sees, on the real code: never a mock of the thing under test, a value copied from the current output, or
+   a condition that cannot fail. An existing test is not loosened, skipped or deleted; name it in the summary when the requirements make it wrong.
+6. Do not run the full suite — that's the `verifier`'s job. A quick compile check is fine.
 
 **Do NOT commit.** Leave the test files (and any new fakes) in the working tree — the orchestrator
 owns every commit and folds your work into its milestone. Do not run `git add`, `git commit`, or

@@ -33,9 +33,12 @@ done: review → fix → simplify until nothing above Minor remains, or ESCALATE
 run does not close it, except at tier T1, where one `reviewer` pass plus one fix round is the gate. Skip only for docs-only edits, config without logic, and single-line
 mechanical changes.
 
-**Acceptance — it does what it should.** After the quality gate. Verified against the source of
-truth by an automated run (the `check` skill or the `verifier` agent: build + the relevant tests),
-never by assertion. Quality checks how the code is written, acceptance checks what it does; both
+**Acceptance — it does what it should.** After the quality gate. The author's word is not evidence. `/feature` (T1 and up),
+`/bugfix` and missions close it by the `acceptance` skill: a contract of checks agreed before the code, a script that runs them on
+the committed code, an independent acceptor, a search for what broke nearby, a generated report; without `v1rus-accept finish` the
+task is not finished. Work outside a pipeline is verified against the source of truth by an automated run (the `check` skill or the
+`verifier` agent: build + the relevant tests), and closes with a short report in chat: what changed for the user, what was run and what it
+showed, what was **not** verified. A medium change first gets one look by a fresh acceptor (`acceptance` skill, *Medium changes*). Quality checks how the code is written, acceptance checks what it does; both
 are mandatory. Same exceptions as the quality gate.
 
 **PR promotion.** Never open a PR or promote a draft unless asked. When work is ready, offer a
@@ -74,8 +77,8 @@ state transitions and error paths — the default shape.
 **Author fixes broken tests in the same run — non-negotiable.** `@Ignore`/`xit`/`t.Skip` only with
 a tracked-issue link in the annotation. No "merge red", no "fix later".
 
-**Disposable tests** are fine: write, run green, delete — for a one-off check of a migration or
-temporary behaviour. Different from the rule above: that one is about others' tests you broke.
+**Disposable checks** are fine below complexity 7 and for a one-off check of a migration or
+temporary behaviour: they prove the criterion once and never enter the repository (`acceptance` skill). "No tests written" never means "not proved". Different from the rule above: that one is about others' tests you broke.
 
 **Re-run scope.** Logic, behaviour or signature change → the affected module's tests.
 No-logic change (annotations, rename/move, imports, dead code, comments, string resources) → a

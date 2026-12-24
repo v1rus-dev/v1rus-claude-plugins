@@ -32,13 +32,17 @@ conflict, say so once and follow the project.
 - Minimal diff: touch only what the task needs; refactors are a separate, agreed change.
 - Object to workarounds, security holes and tech debt, with an alternative. If the developer
   insists, state the risk once and proceed.
-- Feasibility and "it works" are claims to test with the smallest real run, not to argue.
+- Feasibility and "it works" are claims to test with the smallest real run, not to argue. What was not run is reported as
+  **not verified**, never as done; a test is never weakened to pass.
 
 ## Workflow and agents
 
 - Gates (`v1rus-workflow` skill): source of truth before code, `finalize` after it, acceptance by a
-  real build and tests (written from complexity 7; a bug fix always gets a regression test).
-- Small and medium changes in the main session; `/feature` or `/bugfix` for large work. Delegate to
+  real build and tests (written from complexity 7; a bug fix always gets a regression test). A pipeline task is
+  finished only when `v1rus-accept finish` says so (`acceptance` skill): its author never judges it.
+- Small and medium changes in the main session, closed with a short report: what changed for the user, what was run, what was not verified; a medium one
+  first gets an independent look (`acceptance` skill, *Medium changes*; a hook measures the size, not you); `/feature` or `/bugfix` for large work; "night mission" («ночная миссия») means `/feature` as a mission
+  that needs nobody until the report. Delegate to
   isolate noise or for an independent view: `v1rus-core:explorer` and `v1rus-core:planner` instead
   of the built-in Explore and Plan; `verifier` for long builds; `reviewer`, `expert-reviewer`,
   `challenger` for review.

@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""An independent look at a medium change made in an ordinary session, without a pipeline.
+
+The agent is not asked how big its change is: this script measures it. At the start of a session the working tree is
+remembered; when the agent wants to stop, everything changed since then in this session is measured. A medium change needs one
+look by a fresh acceptor before the agent closes with its report.
+
+    v1rus-look measure          medium or small, and why
+    v1rus-look brief            for the acceptor: the developer's words, the diff, the files
+    v1rus-look record           the acceptor's JSON on stdin (acceptor only)
+    v1rus-look hook             SessionStart and Stop events on stdin
+
+The session is $CLAUDE_CODE_SESSION_ID or --session. State lives in the git directory of the worktree, objects of snapshots too, apart
+from the repository's own. V1RUS_LOOK=0 or `"look": false` in .claude/acceptance.config.json turns it off; a mission has its
+runner. Standard library only; in a hook any trouble means: say nothing.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MEDIUM_LINES, MEDIUM_FILES, RISKY_LINES = 25, 3, 5     # product lines, more files than, lines with a risky word among them
+SMALL_FIX = 20                                         # lines after a look that need no second one
+LOOKS = 2                                              # looks at one change, then the developer decides
+KEEP_DAYS = 3
+PRIVATE = (".env", ".env.*", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.key", "id_rsa*", "id_ed25519*", "local.properties", "credentials*",
+           "secrets*")
+NOTE_RX = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def load_accept():
+    loader = importlib.machinery.SourceFileLoader("v1rus_accept", os.path.join(HERE, "v1rus-accept"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+class Look:
+    def __init__(self, cwd, session):
+        self.top = self.git("rev-parse", "--show-toplevel", cwd=cwd).strip()
+        self.dir = os.path.join(self.git("rev-parse", "--absolute-git-dir", cwd=cwd).strip(), "v1rus-look")
+        self.session = re.sub(r"[^\w.-]", "_", session or "none")
+        self.path = os.path.join(self.dir, self.session + ".json")
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                self.state = json.load(f)
+        except (OSError, ValueError):
+            self.state = {}
+
+    def git(self, *args, cwd=None, index=None):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        if cwd is None:
+            own = os.path.join(self.dir, "objects")
+            env.update(GIT_OBJECT_DIRECTORY=own, GIT_ALTERNATE_OBJECT_DIRECTORIES=self.objects())
+            if index:
+                env["GIT_INDEX_FILE"] = index
+        r = subprocess.run(["git", "-C", cwd or self.top] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=20)
+        if r.returncode:
+            raise OSError("git %s: %s" % (args[0], r.stderr.decode("utf-8", "replace").strip()[:300]))
+        return r.stdout.decode("utf-8", "surrogateescape")
+
+    def objects(self):
+        if not hasattr(self, "store"):
+            self.store = os.path.join(self.git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.top).strip(), "objects")
+        return self.store
+
+    def save(self):
+        os.makedirs(self.dir, exist_ok=True)
+        with open(self.path + ".new", "w", encoding="utf-8") as f:
+            json.dump(self.state, f)
+        os.replace(self.path + ".new", self.path)
+
+    def snapshot(self):
+        """The working tree as a tree object: tracked and new files, without ignored and private ones."""
+        os.makedirs(os.path.join(self.dir, "objects"), exist_ok=True)
+        fd, index = tempfile.mkstemp(dir=self.dir, prefix="index-")
+        os.close(fd)
+        try:
+            real = os.path.join(os.path.dirname(self.dir), "index")
+            if os.path.exists(real):
+                shutil.copyfile(real, index)      # keeps the file times git compares, so only changed files are read
+            else:
+                os.remove(index)
+            self.git("add", "-A", "--", ".", *[":(exclude,glob)**/" + p for p in PRIVATE], index=index)
+            return self.git("write-tree", index=index).strip()
+        finally:
+            for p in (index, index + ".lock"):
+                if os.path.exists(p):
+                    os.remove(p)
+
+    def begin(self, tree=None):
+        self.state.update(base=tree or self.snapshot(), log=len(self.head_log()), looks=[], said="")
+
+    def head_log(self):
+        """[(commit, action)]: the log of HEAD in this worktree, oldest first."""
+        try:
+            with open(os.path.join(os.path.dirname(self.dir), "logs", "HEAD"), encoding="utf-8", errors="replace") as f:
+                return [(row.split(" ", 2)[1], row.partition("\t")[2]) for row in f]
+        except (OSError, IndexError):
+            return []
+
+    def own_paths(self, tree):
+        """What this worktree changed itself since the start: not committed, or in commits made here. A pull or another branch is not."""
+        log = self.head_log()
+        old = "HEAD" if log else self.state["base"]           # no commit yet: everything new is its own
+        paths = set(self.git("diff", "--name-only", "--no-renames", "-z", old, tree).split("\0"))
+        for sha, what in log[self.state.get("log", 0):][-200:]:
+            if re.match(r"commit(?! \(merge\))|cherry-pick|revert", what):
+                paths |= set(self.git("diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", sha).split("\0"))
+        return paths - {""}
+
+    def numstat(self, old, new, own):
+        out = []
+        for row in self.git("diff", "-w", "--no-renames", "--numstat", "-z", old, new).split("\0"):
+            added, removed, path = (row.split("\t", 2) + ["", ""])[:3]
+            if path in own and not path.startswith(".claude/") and "/.claude/" not in path:
+                out.append((path, 50 if added == "-" else int(added) + int(removed)))
+        return out
+
+    def measure(self, tree=None):
+        """(why the change is medium or None, changed paths)."""
+        accept, tree = load_accept(), tree or self.snapshot()
+        changed = self.numstat(self.state["base"], tree, self.own_paths(tree)) if tree != self.state["base"] else []
+        with open(os.path.join(HERE, "accept-patterns.json"), encoding="utf-8") as f:
+            rules = json.load(f)
+        aside = [accept.glob_rx(g) for g in rules["tests"] + rules["snapshots"] + rules["prose"] + rules["locks"]]
+        product = [(p, n) for p, n in changed if n and not any(rx.fullmatch(p) for rx in aside)]
+        lines, why = sum(n for _, n in product), None
+        if lines >= MEDIUM_LINES or len(product) > MEDIUM_FILES:
+            why = "%d changed lines in %d files" % (lines, len(product))
+        elif lines >= RISKY_LINES:
+            for path, _ in product:
+                diff = self.git("diff", "-w", "--no-renames", "-U0", self.state["base"], tree, "--", ":(top,literal)" + path)
+                hit = accept.risky(path, diff, rules)
+                if hit:
+                    why = "%s in %s" % (", ".join(hit[:3]), path)
+                    break
+        return why, [p for p, _ in changed]
+
+    def off(self):
+        if os.environ.get("V1RUS_MISSION") or os.environ.get("V1RUS_LOOK", "1").strip().lower() in ("0", "off", "false", "no"):
+            return True
+        try:
+            with open(os.path.join(self.top, ".claude", "acceptance.config.json"), encoding="utf-8") as f:
+                return json.load(f).get("look") is False
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def pipeline(self):
+        """A task of /feature or /bugfix on this branch: its own acceptance looks at everything."""
+        branch, tasks = self.git("branch", "--show-current").strip(), os.path.join(self.top, ".claude", "tasks")
+        for slug in os.listdir(tasks) if os.path.isdir(tasks) else []:
+            try:
+                with open(os.path.join(tasks, slug, "STATE.md"), encoding="utf-8") as f:
+                    own = re.search(r"^- Branch:\s*`?([^\s`]+)", f.read(), re.M)
+            except OSError:
+                continue
+            if branch and own and own.group(1) == branch:
+                return True
+        return False
+
+    def request(self):
+        """The developer's own words since the change began, from the session's log and not from the author."""
+        out = []
+        try:
+            with open(self.state.get("transcript") or "", encoding="utf-8") as f:
+                rows = f.readlines()
+        except OSError:
+            return out
+        for row in rows:
+            if '"user"' not in row:
+                continue
+            try:
+                e = json.loads(row)
+            except ValueError:
+                continue
+            if e.get("type") != "user" or any(e.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")):
+                continue
+            c = (e.get("message") or {}).get("content")
+            text = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
+            text = NOTE_RX.sub("", text).strip()
+            if text and not text.startswith(("<", "[Request interrupted")):
+                out.append(text[:3000])
+        return out[-8:]
+
+
+def cmd_measure(look, args):
+    if "base" not in look.state:
+        look.begin()
+        look.save()
+    why, paths = look.measure()
+    print("medium: %s. Start the acceptor in mode look before you close." % why if why else "small: %d changed files, no look is needed" % len(paths))
+
+
+def cmd_brief(look, args):
+    if "base" not in look.state:
+        raise SystemExit("INVALID: nothing is remembered about this session")
+    tree = look.snapshot()
+    why, paths = look.measure(tree)
+    diff = os.path.join(look.dir, look.session + ".diff")
+    text = look.git("diff", "-M", look.state["base"], tree, "--", *[":(top,literal)" + p for p in paths]) if paths else ""
+    with open(diff, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(text)
+    scratch = os.path.join(look.dir, look.session + ".try")
+    os.makedirs(scratch, exist_ok=True)
+    look.state["briefed"] = tree
+    look.save()
+    print(json.dumps({"mode": "look", "project": look.top, "request": look.request(), "why": why, "diff": diff, "files": paths,
+                      "write_only_into": scratch, "earlier_look": (look.state.get("looks") or [None])[-1]}, ensure_ascii=False, indent=2))
+
+
+def cmd_record(look, args):
+    def need(cond, text):
+        if not cond:
+            raise SystemExit("INVALID: " + text)
+    try:
+        data = json.load(sys.stdin)
+    except ValueError as e:
+        raise SystemExit("INVALID: stdin is not JSON: %s" % e)
+    need(isinstance(data, dict) and data.get("verdict") in ("ok", "problems"), "verdict is ok or problems")
+    for k in ("checked", "problems", "not_checked"):
+        need(isinstance(data.get(k, []), list), "%s is a list" % k)
+    need(data.get("checked") and all(isinstance(x, str) and re.search(r"`[^`\n]{2,}`|[\w./-]+:\d+", x) for x in data["checked"]),
+         "checked: what you tried, each with a `command` or a file:line")
+    need(bool(data.get("problems")) == (data["verdict"] == "problems"), "problems are listed exactly when the verdict is `problems`")
+    tree = look.snapshot()
+    need(look.state.get("briefed") == tree, "the files changed while you looked (or `brief` was not called): call `brief` again")
+    look.state.setdefault("looks", []).append({"tree": tree, "verdict": data["verdict"], "checked": data["checked"], "problems": data.get("problems", []),
+                                               "not_checked": data.get("not_checked", [])})
+    look.save()
+    print("recorded: " + data["verdict"])
+
+
+def due(look, tree):
+    """Why the agent should not stop yet, or None. Moves the starting point on when a change is settled."""
+    if tree == look.state["base"]:
+        return None
+    looks = look.state.get("looks", [])
+    if looks:
+        after = sum(n for _, n in look.numstat(looks[-1]["tree"], tree, look.own_paths(tree))) if looks[-1]["tree"] != tree else 0
+        if looks[-1]["verdict"] == "ok" and after <= SMALL_FIX or len(looks) >= LOOKS:
+            look.begin(tree)
+            return None
+        if after == 0:
+            return "The acceptor found problems and nothing was changed since: fix them, or tell the developer plainly what stays open."
+        if after <= SMALL_FIX:
+            look.begin(tree)
+            return None
+    why, paths = look.measure(tree)
+    if not why:
+        return None
+    return ("This change is medium (%s: %s) and nobody but its author has looked at it. Start the agent v1rus-core:acceptor as *Medium changes* of "
+            "the v1rus-core:acceptance skill says, fix what it finds, then close with the short report. If the work is not finished yet, you wait for the "
+            "developer or a background job, the changes are not yours, or the developer wanted no check: say so in one line and stop."
+            % (why, ", ".join(paths[:5]) + (", ..." if len(paths) > 5 else "")))
+
+
+def cmd_hook(look, event):
+    name = event.get("hook_event_name")
+    if look.off():
+        return
+    if event.get("transcript_path"):
+        look.state["transcript"] = event["transcript_path"]
+    if name == "SessionStart":
+        if "base" not in look.state:
+            old = time.time() - KEEP_DAYS * 86400
+            rows = [os.path.join(look.dir, n) for n in os.listdir(look.dir)] if os.path.isdir(look.dir) else []
+            if rows and all(os.path.getmtime(p) < old for p in rows if p.endswith(".json")):
+                shutil.rmtree(look.dir)           # its own folder: snapshots of sessions that are long over
+            look.begin()
+        look.save()
+    elif name == "Stop":
+        if "base" not in look.state:              # the plugin was updated in the middle of a session
+            look.begin()
+            return look.save()
+        if look.pipeline():
+            look.begin()
+            return look.save()
+        tree = look.snapshot()
+        reason = None if event.get("stop_hook_active") and look.state.get("said") else due(look, tree)
+        if reason and look.state.get("said") != tree:
+            look.state["said"] = tree
+            print(json.dumps({"decision": "block", "reason": reason}))
+        look.save()
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="v1rus-look", description=__doc__.split("\n")[0])
+    ap.add_argument("--project", default=None)
+    ap.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    ap.add_argument("cmd", choices=("measure", "brief", "record", "hook"))
+    args = ap.parse_args()
+    if args.cmd == "hook":
+        try:
+            event = json.load(sys.stdin)
+            cmd_hook(Look(event.get("cwd") or os.getcwd(), event.get("session_id")), event)
+        except Exception:
+            pass                                  # a reminder must never break a session
+        return 0
+    try:
+        {"measure": cmd_measure, "brief": cmd_brief, "record": cmd_record}[args.cmd](Look(args.project or os.getcwd(), args.session), args)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise SystemExit("INVALID: %s" % e)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

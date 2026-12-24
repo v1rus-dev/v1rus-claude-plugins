@@ -44,12 +44,14 @@ project's `.claude/settings.json` `enabledPlugins`, which `/mvp-init` writes).
 |---|---|
 | SessionStart | path-rules overrides report; the crate-profile report above |
 | PreToolUse | path-scoped rules before a write |
-| PostToolUse (Write/Edit of `.rs` or `Cargo.toml`) | `cargo check --message-format=short` for the owning package; errors come back as context, silent when clean, on timeout or without cargo |
+| PostToolUse (Write/Edit of `.rs` or `Cargo.toml`) | marks the owning package as changed; runs nothing, so an edit never waits for the compiler |
 | Stop | for packages changed in the session: `cargo clippy -- -D warnings`, then `cargo nextest run` (fallback `cargo test`; no tests for embedded crates). Failure blocks the stop once with the output; it re-runs only after the packages change again (file fingerprint, so shell writes count), at most 3 times, and releases when the model stops again without changing them (an intended red step). No clippy component: lint skipped |
 
 A package written only through shell commands is not marked changed: PostToolUse sees Write/Edit.
-`V1RUS_RUST_HOOKS=0` turns the check and the gate off; `V1RUS_RUST_CHECK_TIMEOUT` (default 60 s) and
-`V1RUS_RUST_GATE_TIMEOUT` (default 300 s) bound them. A timeout gives no verdict and never blocks.
+The gate is off in the sessions of a mission: the runner checks each step, and the milestone's check
+runs clippy and all tests. `V1RUS_RUST_HOOKS=0` turns it off everywhere; `V1RUS_RUST_GATE_TIMEOUT`
+(default 300 s) bounds it. A timeout gives no verdict and never blocks. Cargo runs a project's
+`build.rs` and proc macros in any build, this gate included: turn it off in a repository you do not trust.
 
 `.lsp.json` registers `rust-analyzer` (from `PATH`; `rustup component add rust-analyzer`) for Claude
 Code's code intelligence.
