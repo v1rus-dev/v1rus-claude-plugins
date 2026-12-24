@@ -184,8 +184,13 @@ class Tree:
             self.put(dest, src.read_bytes())
 
     def write(self, out):
+        mark = out.with_name(".%s.v1rus-generated" % out.name)      # next to the folder, so its content stays as built
         if out.exists():
+            if any(out.iterdir()) and not mark.exists() and ROOT / "dist" not in out.resolve().parents:
+                raise BuildError("%s was not made by this script; it would be deleted. Choose an empty folder" % out)
             shutil.rmtree(out)
+        out.mkdir(parents=True)
+        mark.touch()
         for path in sorted(self.files):
             target = out / path
             target.parent.mkdir(parents=True, exist_ok=True)

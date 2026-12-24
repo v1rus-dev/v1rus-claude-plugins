@@ -464,6 +464,8 @@ files and ignore rules):
 {"storage": {"rebuildable": ["build", "app/build"]}}
 ```
 
+The cleaner follows an entry only once the main branch has it: a task branch alone cannot name what gets deleted.
+
 An entry is a folder ignored by git, inside the project; one that holds a repository, keys or a database is refused. Never record settings, keys, local databases, downloaded data
 or anything you are unsure about: name them in the report with their size. Every new entry is named in the report
 and committed with it. From then on the script removes it once it has been untouched for 3 days and no mission

@@ -327,8 +327,8 @@ def tester(f, unproved, home):
             continue
         spent += size
         shown.append(comparison(len(shown), item[:3] + (shots, False), t, inline, tabs=False))
-    facts = [(t["build"], x.get("build")), (t["where"], x.get("where")), (t["data"], bullets(x.get("data") or []) if isinstance(x.get("data"), list) else x.get("data"))]
-    table = "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), v if str(v).startswith("<ul>") else e(v)) for k, v in facts if v)
+    facts = [(t["build"], x.get("build")), (t["where"], x.get("where")), (t["data"], x.get("data"))]
+    table = "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), bullets(v) if isinstance(v, list) else e(v)) for k, v in facts if v)
     steps = "".join("<tr><td>%d</td><td>%s</td><td>%s</td></tr>" % (i + 1, e(s["do"]), e(s["expect"])) for i, s in enumerate(x["steps"]))
     done = '<ul class="rows">%s</ul>' % "".join('<li><div class="row"><div>%s</div>%s</div></li>' % (e(c["text"]), chip(c["verdict"], t)) for c in f["e"]["criteria"])
     out = [header(f, t).replace('<p class="over">', '<p class="over">%s · ' % e(t["for_tester"]), 1), section(t["where"], "<table>%s</table>" % table if table else ""),

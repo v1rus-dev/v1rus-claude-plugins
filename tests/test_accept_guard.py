@@ -28,7 +28,9 @@ class TestAcceptGuard(AcceptCase):
     def test_only_the_acceptor_records(self):
         for cmd in ('python3 "/p/scripts/v1rus-accept" record demo final <<J\n{}\nJ', "$ACCEPT record demo nearby < x.json",
                     'ACCEPT="python3 /p/v1rus-accept"; $ACCEPT record demo full', "/p/v1rus-accept --project /x record demo final",
-                    "python3 '/p/v1rus-accept' 'record' demo final"):
+                    "python3 '/p/v1rus-accept' 'record' demo final", "/p/v1rus-accept --project=/x record demo final",
+                    '/p/v1rus-accept --project "/a b" record demo final', "/p/v1rus-accept --project $(pwd) record demo final",
+                    "/p/v1rus-accept \\\n  record demo final", 'A=/p/v1rus-accept; "$A" record demo final'):
             with self.subTest(cmd):
                 self.assertEqual(self.decision(cmd), "deny")
                 self.assertEqual(self.decision(cmd, agent="v1rus-core:implementer"), "deny")
@@ -45,7 +47,7 @@ class TestAcceptGuard(AcceptCase):
     def test_other_commands_pass(self):
         for cmd in ("/p/v1rus-accept run demo", "/p/v1rus-accept report demo --blocked 'no approve yet'", "git commit -m 'accept record changes'",
                     "cat .claude/reports/demo/reviews/final.json", "ls .claude/reports/demo/runs/ 2>/dev/null",
-                    "cp t.sh .claude/reports/demo/disposable/t.sh"):
+                    "cp t.sh .claude/reports/demo/disposable/t.sh", "cp .claude/reports/demo/runs/x/a.log /tmp/a.log"):
             with self.subTest(cmd):
                 self.assertIsNone(self.decision(cmd))
 

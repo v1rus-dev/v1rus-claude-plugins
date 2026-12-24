@@ -1,10 +1,14 @@
 """Ways to pass acceptance without earning it, or to be stopped for no reason, that an independent review found by running them."""
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import struct
 import unittest
+import zlib
 
-from tests.test_accept import AcceptCase, command, scenario, write_junit
+from tests.test_accept import ACCEPT, AcceptCase, command, scenario, write_junit
 
 
 class TestHoles(AcceptCase):
@@ -214,6 +218,102 @@ class TestHoles(AcceptCase):
         self.accept("run", code=0)
         self.assertIn("Status: in progress", (self.task / "STATE.md").read_text())
 
+
+
+class TestAttacks(AcceptCase):
+    """What three attacking agents got through, or lost, in the acceptance."""
+
+    def ready(self, *checks, **kw):
+        self.start(*(checks or (command(),)), **kw)
+        self.work()
+
+    def test_an_answer_to_a_look_does_not_clear_a_refused_criterion(self):
+        self.ready([command(), {"type": "manual", "ask": "Look at it", "why": "taste"}])
+        self.accept("run")
+        self.search()
+        self.search(kind="explore")
+        self.judge(AC_1={"verdict": "broken", "reason": "the total is wrong"}, code=0)
+        self.accept("answer", "AC-1.2", "ok", "--note", "looks fine", code=1)
+        self.assertNotEqual(self.accept("finish").returncode, 0)
+        self.accept("answer", "AC-1", "accept-risk", "--note", "known, fixed next week", code=3)
+        self.accept("report", code=0)
+        self.accept("finish", code=3)
+        self.assertIn("known, fixed next week", self.report())
+
+    def test_the_text_of_a_criterion_is_part_of_the_version(self):
+        self.ready()
+        self.put(".claude/tasks/demo/requirements.md", "# Demo task\n\n- **AC-1** — it starts\n")
+        self.commit("easier")
+        self.assertIn("the text of a criterion changed", self.accept("run", code=4).stderr)
+
+    def test_the_starting_point_stays(self):
+        self.start(command(), freeze=False)
+        self.commit("work before the freeze")
+        c = self.contract()
+        c["base"] = self.git("rev-parse", "HEAD")
+        self.save(c)
+        self.assertIn("is not the commit `init` wrote", self.accept("freeze", code=4).stderr)
+
+    def test_a_command_that_cannot_fail_or_reads_the_records(self):
+        for run in ("./app.sh; echo fine", "cd %s && ./app.sh" % self.proj, "bash .claude/tasks/demo/check.sh"):
+            with self.subTest(run):
+                self.start(command(run), freeze=False)
+                self.accept("freeze", code=4)
+                self.git("clean", "-qfdx", ".claude")
+        self.start(command("rm -f x || true; ./app.sh"), freeze=False)
+        self.accept("freeze", code=0)
+
+    def test_a_check_that_failed_once_on_this_code_stays_flaky(self):
+        flag = self.root / "flag"
+        self.ready(command("test ! -e %s && ./app.sh" % flag))
+        self.accept("run", code=0)
+        flag.write_text("")
+        self.accept("run")
+        flag.unlink()
+        self.search()
+        self.search(kind="explore")
+        self.judge()
+        self.assertNotEqual(self.accept("finish").returncode, 0)
+
+    def test_an_earlier_refusal_is_in_the_report(self):
+        self.ready()
+        self.accept("run", code=0)
+        self.search()
+        self.search(kind="explore")
+        self.judge(AC_1={"verdict": "not_proved", "reason": "only the start was tried"})
+        self.accepted()
+        self.assertIn("only the start was tried", self.report())
+
+    def test_a_task_folder_that_is_a_link_is_refused(self):
+        away = self.root / "away"
+        away.mkdir()
+        (self.proj / ".claude/tasks").mkdir(parents=True)
+        os.symlink(away, self.proj / ".claude/tasks/demo")
+        (away / "requirements.md").write_text("- **AC-1** — a\n")
+        self.accept("init", "--kind", "feature", "--flow", "light", "--language", "en", code=4)
+        self.assertEqual([p.name for p in away.iterdir()], ["requirements.md"])
+
+    def test_an_empty_screen_is_not_a_picture(self):
+        accept = load_accept()
+        def png(rows):
+            part = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+            return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 200, 200, 8, 2, 0, 0, 0))
+                    + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+        self.assertTrue(accept.plain(png((b"\0" + b"\xff\xff\xff" * 200) * 200)))
+        self.assertFalse(accept.plain(png(b"".join(b"\0" + bytes((x * y) % 256 for x in range(600)) for y in range(200)))))
+
+    def test_character_classes_in_globs(self):
+        rx = load_accept().glob_rx("src/[ab]/*.[!c]s")
+        self.assertTrue(rx.match("src/a/x.rs"))
+        self.assertFalse(rx.match("src/c/x.rs"))
+        self.assertFalse(rx.match("src/a/x.cs"))
+
+
+def load_accept():
+    loader = importlib.machinery.SourceFileLoader("v1rus_accept_mod", str(ACCEPT))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
 
 if __name__ == "__main__":
     unittest.main()

@@ -414,7 +414,7 @@ class TestRed(AcceptCase):
         self.assertIn("another reason", self.accept("run", code=2).stdout)
 
     def test_a_test_that_passes_without_the_fix_is_no_proof(self):
-        self.bug({"mode": "base", "overlay": ["t.sh"], "match": "expected"}, check="./app.sh; echo fine")
+        self.bug({"mode": "base", "overlay": ["t.sh"], "match": "expected"}, check="./app.sh && echo fine")
         self.assertIn("passes too", self.accept("run", code=2).stdout)
 
     def test_revert_by_files(self):

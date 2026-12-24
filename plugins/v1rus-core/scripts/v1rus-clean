@@ -122,6 +122,7 @@ class Repo:
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
                     raise Unsure("storage.%s in %s is not a number" % (k, CONFIG))
             out[k] = max(values)
+        out["build_days"] = max(out["build_days"], DEFAULTS["build_days"])   # settings may only make it more careful
         return out
 
     def open_log(self):
@@ -144,7 +145,11 @@ class Repo:
             state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
             home = os.path.join(state, "v1rus", "reports", os.path.basename(self.common.rstrip("/")))
         os.makedirs(home, exist_ok=True)
-        return open(os.path.join(home, "clean.log"), "a", encoding="utf-8", errors="backslashreplace")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            return os.fdopen(os.open(os.path.join(home, "clean.log"), flags, 0o644), "a", encoding="utf-8", errors="backslashreplace")
+        except OSError as e:                    # a link planted there would send the log into another file
+            raise Unsure("clean.log cannot be opened: %s" % e.strerror)
 
 
 def storage(tree):
@@ -319,14 +324,35 @@ def check_tree(path, entry, days, now):
     return None if empty or now - newest <= days * DAY else size
 
 
+def agreed_entries(tree):
+    """The list as the main branch has it: a branch from somebody else must not name what is deleted here."""
+    for ref in ("refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/remotes/origin/develop",
+                "refs/heads/main", "refs/heads/master", "refs/heads/develop"):
+        code, commit = git(tree, "rev-parse", "--verify", "-q", ref + "^{commit}")
+        if code:
+            continue
+        top = git(tree, "rev-parse", "--show-prefix")[1].strip()
+        code, text = git(tree, "show", "%s:%s%s" % (commit.strip(), top, CONFIG))
+        try:
+            found = json.loads(text)["storage"]["rebuildable"] if not code else []
+        except (ValueError, KeyError, TypeError):
+            found = []
+        if isinstance(found, list) and found or ref.startswith("refs/heads/"):
+            return found if isinstance(found, list) else []
+    return []
+
+
 def rebuildable(tree, days, now):
     """([(entry, path, size)], [refused entries with the reason]) from the project's recorded list."""
     entries = storage(tree).get("rebuildable", [])
     out, refused = [], []
     if not isinstance(entries, list):
         return [], ["storage.rebuildable: not a list"]
+    agreed = agreed_entries(tree) if entries else []
     for entry in entries:
         try:
+            if entry not in agreed:
+                raise Unsure("%s: waits until the main branch lists it" % (entry,))
             hit = check_entry(tree, entry, days, now)
             if hit:
                 out.append((entry,) + hit)

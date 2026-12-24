@@ -37,7 +37,8 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
   command that shows the behaviour; the full suite belongs to the quality gate.
 - `output`: a Python `re.search` over stdout and stderr together, case-sensitive, `.` stops at a line end; the exit code must be 0 as well.
   `match` of `red`: the same, or the literal text. A text that also appears when nothing ran ("OK" of an empty suite) proves nothing: match the count or the value.
-- `|| true`, a trailing `; true` or `exit 0`, background commands and commands the guards refuse are rejected.
+- A command that ends in `|| true`, `; true`, `; exit 0` or `; echo …`, background commands and commands the guards refuse are rejected; so is one
+  with the project's absolute path or a path in `.claude/tasks` or `.claude/reports`, because it would not test the clean copy.
 - `tests`: reports matching the glob are deleted before the run, so an old one cannot pass. Zero tests is an error.
 - **Below complexity 7 no permanent test is needed.** Put a disposable check into
   `<main checkout>/.claude/reports/<slug>/disposable/<path in the project>` and list the path in `"disposable": ["…"]`. The script lays it
@@ -70,6 +71,8 @@ opening interview; never invent a command. `setup`, `copy` and `capture` need th
 
 ## Limits worth knowing
 
+- The text of a criterion belongs to the version: another wording needs a higher `version` and an amendment, like another check. `base` and `kind` never change.
+- An equal picture for two states, the design attached as the result, and a picture of one plain colour prove nothing.
 - A result belongs to the exact code, contract and disposable files. Any product commit needs a new `run` and a new judgement; changes in the task folder do not.
 - A check that failed and then passed on the same code is flaky and not proved. Make it stable, by a commit or an amendment of the command. A
   service or device that was down is the usual cause: check that it answers inside the command, before the test.

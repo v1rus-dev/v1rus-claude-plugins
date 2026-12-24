@@ -691,6 +691,22 @@ Where this list and the text above differ, this list holds.
 - **Deleting** is limited to untracked JUnit files inside the project; the script removes only its own worktree entry.
 - **A refused mission plan** takes its contract amendment with it (`v1rus-accept restored`).
 
+### Refined after three attacking agents (2026-12-24)
+
+Tests: `test_accept_holes.py` (`TestAttacks`), `test_mission_holes.py`, `test_guard_cases.py`, `test_clean.py`.
+
+- **A refused criterion** can be accepted only by an answer to the criterion itself, not to one of its checks.
+- **The criterion texts, `base` and `kind`** are part of the frozen contract; `freeze` compares `base` with what `init` wrote.
+- **Disposable files** are remembered at the review of the contract; the judge is told which changed since.
+- **Flaky** works in both directions, also when a single check failed later. An earlier refusal on the same code is in the report.
+- **Links** as a task or report folder are refused, and so is a report folder that git tracks.
+- **Approval** of commands is bound to the content of the project's scripts they name.
+- **Missions.** After every session HEAD must be on the mission's branch with all earlier commits in it, else the work does not count
+  or the mission stops. A rejected plan resets nothing when the open files could not be put aside. What a session changed in the plan
+  files is put back also when a usage limit or a stop interrupted it. One mission per working tree. A git-ignored task folder is
+  refused at the start.
+- **Cleaning** follows `rebuildable` only from the main branch, and never deletes a build younger than three days.
+
 ## Out of Scope
 
 - Object storage, a database index and retention classes for artifacts.

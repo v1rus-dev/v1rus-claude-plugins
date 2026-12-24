@@ -65,6 +65,8 @@ class CleanCase(unittest.TestCase):
     def config(self, **storage):
         (self.proj / ".claude").mkdir(exist_ok=True)
         (self.proj / ".claude" / "acceptance.config.json").write_text(json.dumps({"storage": storage}))
+        self.git("add", "-f", ".claude/acceptance.config.json")
+        self.git("commit", "-qm", "settings", "--allow-empty", "--", ".claude/acceptance.config.json")
 
     def clean(self, *args, cwd=None, now=NOW, **env):
         r = subprocess.run([sys.executable, str(CLEAN)] + list(args) + ["--project", str(cwd or self.proj)],
@@ -307,6 +309,27 @@ class TestReports(CleanCase):
 
 
 class TestRebuildable(CleanCase):
+    def test_a_branch_of_somebody_else_names_nothing_to_delete(self):
+        self.git("checkout", "-qb", "theirs")
+        self.put(self.proj / "build/diary.md", days=100)
+        self.config(rebuildable=["build"], build_days=0)
+        self.assertIn("waits until the main branch lists it", self.clean())
+        self.assertTrue((self.proj / "build/diary.md").exists())
+        self.git("branch", "-f", "main", "HEAD")
+        self.put(self.proj / "build/new.md", days=1)
+        self.clean()                                                     # agreed, but 0 days are not
+        self.assertTrue((self.proj / "build/new.md").exists())
+
+    def test_a_planted_log_link_is_not_followed(self):
+        target = self.put(self.base / "zshrc")
+        (self.proj / ".claude/reports").mkdir(parents=True)
+        os.symlink(target, self.proj / ".claude/reports/clean.log")
+        self.put(self.proj / "build/out.bin")
+        self.config(rebuildable=["build"])
+        subprocess.run([sys.executable, str(CLEAN), "--project", str(self.proj)], capture_output=True,
+                       env=dict(os.environ, V1RUS_CLEAN_NOW=str(NOW)))
+        self.assertEqual(target.stat().st_size, 10)
+
     def test_an_idle_recorded_output_goes(self):
         self.put(self.proj / "build/out.bin", 100, days=10)
         self.put(self.proj / "app/build/out.bin", 100, days=1)

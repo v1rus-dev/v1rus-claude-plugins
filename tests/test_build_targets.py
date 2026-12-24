@@ -29,6 +29,17 @@ def source_hash(bt):
     return bt.tree_hash(ROOT / "plugins") + bt.tree_hash(ROOT / ".claude-plugin")
 
 
+class OutputFolderTest(unittest.TestCase):
+    def test_a_folder_it_did_not_make_is_never_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mine = pathlib.Path(tmp) / "out" / "codex"
+            mine.mkdir(parents=True)
+            (mine / "work.txt").write_text("mine")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--out", str(mine.parent)], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual((mine / "work.txt").read_text(), "mine")
+
+
 class BuildTargetsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

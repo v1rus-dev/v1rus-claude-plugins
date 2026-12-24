@@ -19,8 +19,11 @@ import subprocess
 import sys
 
 ACCEPTOR = "v1rus-core:acceptor"
-CALL_RX = re.compile(r"v1rus-accept['\"]?\s+(?:--\S+\s+\S+\s+)*['\"]?(record|answer|approve)\b")
-VAR_RX = re.compile(r"(?:\$\{?\w*accept\w*\}?|(?:^|[;&|(\n])\s*accept)['\"]?\s+['\"]?(record|answer|approve)\b", re.I)
+OPTIONS = r"['\"]?\s+(?:--project(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|\$\([^)]*\)|\S+)\s+)*['\"]?(record|answer|approve)\b"
+CALL_RX = re.compile(r"v1rus-accept" + OPTIONS)
+VAR_RX = re.compile(r"(?:\$\{?\w*accept\w*\}?|(?:^|[;&|(\n])\s*accept)" + OPTIONS, re.I)
+ANY_VAR_RX = re.compile(r"\$\{?\w+\}?" + OPTIONS + r"\s+[a-z0-9]")         # A=".../v1rus-accept"; $A answer demo
+COPY_RX = re.compile(r"\bcp\s[^;&|\n]*?(\S+)(?=\s*(?:$|[;&|\n]))")           # copying a log out: only the target counts
 OWN_RX = re.compile(r"\.claude/reports/[^/\s'\"]+/(?:reviews|runs|contracts)/|\.claude/reports/[^/\s'\"]+/(?:answers|finish|report|evidence)\.json"
                     r"|v1rus/approved\.json")
 WRITES_RX = re.compile(r"\btee\b|\bsed\s+-\w*i|\b(?:cp|mv|rm|install|truncate|dd|ln)\b|\bopen\([^)]*,\s*['\"][wax+]|write_text|writeFile")
@@ -37,10 +40,12 @@ def pre_tool(event):
         if OWN_RX.search(str(data.get("file_path") or "").replace("\\", "/")):
             deny("The records of acceptance are written by v1rus-accept only.")
         return
-    command = str(data.get("command") or "")
+    command = str(data.get("command") or "").replace("\\\n", " ")
     if not re.search(r"accept|\.claude/reports|v1rus/approved", command, re.I):
         return
-    hit = CALL_RX.search(command) or VAR_RX.search(command) if "accept" in command.lower() else None
+    hit = None
+    if "accept" in command.lower():
+        hit = CALL_RX.search(command) or VAR_RX.search(command) or ("v1rus-accept" in command and ANY_VAR_RX.search(command)) or None
     if hit and hit.group(1) == "record":
         if agent != ACCEPTOR:
             deny("Only the %s agent records a judgement: the author never judges its own work. Start it as the v1rus-core:acceptance "
@@ -51,7 +56,7 @@ def pre_tool(event):
     elif hit:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason":
                           "This records your own decision (%s). Allow it only if you made it." % hit.group(1)}}))
-    elif OWN_RX.search(command) and (WRITES_RX.search(command) or
+    elif OWN_RX.search(COPY_RX.sub(r"cp \1", command)) and (WRITES_RX.search(command) or
                                      ">" in re.sub(r"\d?>&\d|[\d&]?>\s*/dev/null|'[^']*'|\"[^\"]*\"", "", command)):
         deny("The records of acceptance are written by v1rus-accept only.")
 
