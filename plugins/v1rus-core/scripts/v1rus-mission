@@ -29,8 +29,8 @@ otherwise it is a commit of its own. A step may split itself
 into sub-steps or report found work the plan missed; found work and failing checks queue a
 `replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
 a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
-outages, takes turns with the other missions on this computer (see Gate: a cap on how many work at once, enough
-memory and disk before each session; Linux, macOS, Windows), resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
+outages, shares the computer with the other missions (see Gate: admitted by the memory and processor each was measured
+to need, with enough memory and disk before each session; Linux, macOS, Windows), resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
 or by work the developer added) or the cost cap is reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
 a person when nothing else in the milestone can run (or at once for `blocked --halt`). Standard library
 only; Linux and macOS, Windows best effort (no desktop notification).
@@ -60,6 +60,7 @@ import subprocess
 import sys
 import secrets
 import tempfile
+import threading
 import time
 import uuid
 
@@ -100,6 +101,13 @@ RESET_MARGIN = 120
 GATE_POLL = 5                     # seconds between looks at the machine while a mission waits for its turn
 GATE_SETTLE = 60                  # a mission joins the working ones this long after another did: its memory shows first
 GATE_NOTIFY = 1800                # tell the person once when a mission waits for the machine this long
+GATE_PASSES = 3                   # so many turns light missions may take from memory the first in the queue waits for
+METER_POLL = 2                    # seconds between looks at what this mission uses
+METER_WINDOW = 30                 # processor use is averaged over this long: a short burst is no load
+METER_TURN = 60                   # a turn shorter than this says nothing about the mission
+METER_TURNS = 2                   # after so many measured turns the weight is known; until then the mission is heavy
+METER_KEEP = 5                    # the weight is the peak of so many last turns
+HEAVY_SHARE = 0.25                # a mission is heavy when it uses this share of the processor
 GATE_PATIENCE = 3600              # with no other mission at work, low memory is not waited out longer than this
 GATE_ERRORS = 5                   # so many failures in a row to use the queue file turn the gate off
 STARVED_RERUNS = 2                # so often a check the machine stopped (memory, disk) runs again by itself
@@ -942,10 +950,11 @@ def memory():
 
 def machine_limits():
     """How much of this computer missions may use: defaults from its size, changed by ~/.config/v1rus/limits.json
-    {"missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024, "max_memory_mb": 17600, "max_swap_mb": 6400}.
+    {"missions": 6, "heavy_missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024, "max_memory_mb": 17600,
+    "max_swap_mb": 6400}. "missions" caps how many work at once whatever they weigh; without it only the load counts.
     The two max_ values cap all missions together (Linux user services); "max_memory_mb": 0 means no cap."""
     total = (memory() or {}).get("total") or 16384
-    out = {"missions": max(1, round(total / 16384)), "min_memory_mb": min(4096, total * 0.15), "min_disk_mb": 1024,
+    out = {"missions": None, "heavy_missions": max(1, round(total / 16384)), "min_memory_mb": min(4096, total * 0.15), "min_disk_mb": 1024,
            "max_memory_mb": total * 0.55, "max_swap_mb": total * 0.2}
     path = os.environ.get("V1RUS_LIMITS") or os.path.join(os.path.expanduser("~"), ".config", "v1rus", "limits.json")
     try:
@@ -953,20 +962,22 @@ def machine_limits():
             mine = json.load(f)
         for k in out:
             v = mine.get(k)
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and (1 if k == "missions" else 0) <= v < 2**40:
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and (1 if k in ("missions", "heavy_missions") else 0) <= v < 2**40:
                 out[k] = v
     except (OSError, ValueError, AttributeError):
         pass
     return out
 
 
-def memory_short(limits):
-    """Why there is too little memory for another build, or None (also where it cannot be read)."""
+def memory_short(limits, need=0, promised=0):
+    """Why there is too little memory for another build, or None (also where it cannot be read). `need`: what the
+    build is known to take; `promised`: what the missions at work are still expected to take of the free memory."""
     mem = memory()
     if not mem:
         return None
-    if mem["free"] < limits["min_memory_mb"]:
-        return "%.1f GB of memory free" % (mem["free"] / 1024)
+    if mem["free"] - promised < max(limits["min_memory_mb"], need):
+        return "%.1f GB of memory free%s" % (
+            mem["free"] / 1024, ", %.1f GB of it for the missions at work" % (promised / 1024) if promised >= 100 else "")
     if mem.get("pressure"):
         return "the system reports memory pressure"
     if mem.get("swap") and mem["swap_free"] < mem["swap"] * 0.12 and mem["free"] < mem["total"] * 0.2:
@@ -1034,23 +1045,119 @@ def disk_short(m, limits):
     return None
 
 
-def oom_kills():
-    """Processes the kernel has killed for memory in this runner's own unit so far; None outside a unit."""
+def own_group():
+    """The cgroup of this runner's own unit, which holds the mission alone; None outside a unit."""
     if not os.environ.get("V1RUS_MISSION_UNIT"):
         return None
     try:
         with open("/proc/self/cgroup", encoding="utf-8") as f:
-            group = next(l.strip()[3:] for l in f if l.startswith("0::"))
-        with open("/sys/fs/cgroup%s/memory.events" % group, encoding="utf-8") as f:
-            return int(dict(l.split() for l in f)["oom_kill"])
-    except (OSError, ValueError, KeyError, StopIteration):
+            return next(l.strip()[3:] for l in f if l.startswith("0::"))
+    except (OSError, StopIteration):
         return None
 
 
+def group_stat(group, name):
+    with open("/sys/fs/cgroup%s/%s" % (group, name), encoding="utf-8") as f:
+        return {k: int(v) for k, v in (l.split() for l in f)}
+
+
+def oom_kills():
+    """Processes the kernel has killed for memory in this runner's own unit so far; None outside a unit."""
+    try:
+        return group_stat(own_group(), "memory.events")["oom_kill"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def group_memory(group):
+    """MB a mission really holds, or None. Without the file cache, which the system takes back when it needs it
+    (memory.current and memory.peak count it: gigabytes after a build)."""
+    try:
+        st = group_stat(group, "memory.stat")
+        with open("/sys/fs/cgroup%s/memory.swap.current" % group, encoding="utf-8") as f:
+            return (st["anon"] + st["shmem"] + int(f.read())) / 2**20
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+class Meter:
+    """What this mission takes of the computer: the peak memory and processor use of its last turns, kept in
+    runtime/weight.json. Works for a runner in a unit of its own (Linux); elsewhere the weight stays unknown."""
+
+    def __init__(self, m, group):
+        self.path, self.group = m.r("weight.json"), group
+        self.lock = threading.Lock()
+        self.turns, self.live, self.since, self.cpu = [], None, None, []
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                old = json.load(f)
+            self.turns = [{"mb": float(x["mb"]), "cores": float(x["cores"])}
+                          for x in old["turns"] + [old["live"]] if x and x["mb"]][-METER_KEEP:]     # live: the runner was killed
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        self.told = self.peak()["mb"]
+
+    def begin(self, now):
+        if not self.group:                        # nothing is measured here: no turn may look like a light one
+            return
+        with self.lock:
+            if not self.live:                     # too short a turn goes on into this one
+                self.live, self.since = {"mb": 0.0, "cores": 0.0}, now
+            self.cpu = []
+            self.save()
+
+    def end(self, now):
+        with self.lock:
+            if self.live and self.live["mb"] and now - self.since >= METER_TURN:
+                self.turns, self.live = (self.turns + [self.live])[-METER_KEEP:], None
+                self.save()
+
+    def save(self):
+        try:
+            write_json(self.path, {"turns": self.turns, "live": self.live})
+        except OSError:
+            pass
+
+    def sample(self, now, mb, cpu_s):
+        """-> True when the weight grew enough for the others to know."""
+        with self.lock:
+            if not self.live:
+                return False
+            was = heavy(self.peak())
+            self.live["mb"] = max(self.live["mb"], mb)
+            self.cpu = [x for x in self.cpu if now - x[0] <= METER_WINDOW + METER_POLL] + [(now, cpu_s)]
+            t, c = self.cpu[0]
+            if now - t >= METER_WINDOW:
+                self.live["cores"] = max(self.live["cores"], (cpu_s - c) / (now - t))
+            after = self.peak()
+            if after["mb"] - self.told < 256 and heavy(after) == was:
+                return False
+            self.told = after["mb"]
+            self.save()
+            return True
+
+    def peak(self):
+        seen = self.turns + ([self.live] if self.live else [])
+        return {k: max([x[k] for x in seen] or [0.0]) for k in ("mb", "cores")}
+
+    def weight(self):
+        """{mb, cores}, or {} while too little was measured."""
+        with self.lock:
+            return {k: round(v, 1) for k, v in self.peak().items()} if len(self.turns) >= METER_TURNS else {}
+
+
+def heavy(entry):
+    """Whether a mission loads the processor; one of unknown weight does."""
+    return entry.get("cores") is None or entry["cores"] >= (os.cpu_count() or 1) * HEAVY_SHARE
+
+
 class Gate:
-    """Missions of one user take turns on the computer: at most `missions` work at once, each turn starts with enough
-    memory and disk. A turn is one session with its checks. gate.json, under a file lock, holds who works and who
-    waits (first come, first served); a dead runner drops out by itself. Waiting costs no tokens."""
+    """Missions of one user share the computer by load: a turn (one session with its checks) starts when the peaks
+    measured for the missions at work and for this one fit into the missions' memory, at most `heavy_missions` load
+    the processor, and memory and disk are free. An unmeasured mission counts as heavy. gate.json, under a file lock,
+    holds who works and who waits: first come, first served, but a light mission passes a heavy one that waits, freely
+    while that leaves the memory it needs, else GATE_PASSES times. A dead runner drops out by itself. Waiting costs no
+    tokens."""
 
     def __init__(self, m, clock, log):
         self.m, self.clock, self.log = m, clock, log
@@ -1059,26 +1166,33 @@ class Gate:
         self.dir = os.environ.get("V1RUS_GATE_DIR")               # set but empty: no gate (tests)
         if self.dir is None and not clock.fake:
             self.dir = os.path.join(os.path.expanduser("~"), ".cache", "v1rus", "gate")
+        self.meter = Meter(m, None if clock.fake else own_group())
+        self.said = None
+        if self.dir and self.meter.group:
+            threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        """Measure this mission while it works; tell the others when it turns out to need more than expected."""
+        while self.dir:
+            time.sleep(METER_POLL)
+            try:
+                mb, cpu = group_memory(self.meter.group), group_stat(self.meter.group, "cpu.stat")["usage_usec"] / 1e6
+                if mb is not None and self.meter.sample(time.monotonic(), mb, cpu):
+                    self.locked(self.reweigh)
+            except (OSError, ValueError, KeyError):
+                pass
+
+    def reweigh(self, st):
+        for x in st["working"]:
+            if x["pid"] == os.getpid():
+                x.update(self.meter.weight())
 
     def update(self, change):
-        """Run change(state) on gate.json under the lock. The gate is a courtesy: when it cannot work, nobody waits."""
+        """locked(change). The gate is a courtesy: when it cannot work, nobody waits."""
         try:
-            os.makedirs(self.dir, exist_ok=True)
-            with open(os.path.join(self.dir, "gate.lock"), "a") as lock:
-                lock_file(lock)
-                path = os.path.join(self.dir, "gate.json")
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        old = json.load(f)
-                    st = {k: [x for x in old[k] if pid_alive(x["pid"]) and process_id(x["pid"]) == x["start"]]
-                          for k in ("working", "waiting")}
-                    st["joined"] = float(old["joined"])
-                except (OSError, ValueError, KeyError, TypeError):
-                    st = {"working": [], "waiting": [], "joined": 0.0}
-                out = change(st)
-                write_json(path, st)
-                self.errors = 0
-                return out
+            out = self.locked(change)
+            self.errors = 0
+            return out
         except OSError as e:                      # another program may hold the file for a moment
             self.errors += 1
             if self.errors < GATE_ERRORS:
@@ -1087,35 +1201,86 @@ class Gate:
             self.dir = None
             return None
 
+    def locked(self, change):
+        """Run change(state) on gate.json under the lock."""
+        folder = self.dir
+        if not folder:                            # turned off meanwhile
+            return None
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "gate.lock"), "a") as lock:
+            lock_file(lock)
+            path = os.path.join(folder, "gate.json")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    old = json.load(f)
+                st = {k: [x for x in old[k] if pid_alive(x["pid"]) and process_id(x["pid"]) == x["start"]]
+                      for k in ("working", "waiting")}
+                st["joined"] = float(old["joined"])
+            except (OSError, ValueError, KeyError, TypeError):
+                st = {"working": [], "waiting": [], "joined": 0.0}
+            out = change(st)
+            write_json(path, st)
+            return out
+
+    def expected(self, entry):
+        """MB a mission takes at its peak; an unmeasured one, what a build is given."""
+        return entry["mb"] if entry.get("mb") is not None else self.limits["min_memory_mb"]
+
+    def crowded(self, st, me, extra=0):
+        """Why the memory does not hold this mission beside those at work, or None. `extra`: MB to leave for another."""
+        mine, cap = self.expected(me) + extra, self.limits["max_memory_mb"]
+        if not st["working"]:                     # alone: what it needs is no reason to wait, only a full computer is
+            return memory_short(self.limits, need=extra and mine)
+        total = sum(map(self.expected, st["working"])) + mine
+        if cap and total > cap:
+            return "the missions at work (%s) and this one may need %.1f GB of memory, the limit is %.1f" % (
+                ", ".join(x["slug"] for x in st["working"]), total / 1024, cap / 1024)
+        promised = sum(max(0, self.expected(x) - (x.get("group") and group_memory(x["group"]) or 0)) for x in st["working"])
+        return memory_short(self.limits, mine, promised)
+
     def step(self, st, waited):
         """-> why this mission has to wait, or None when its turn starts."""
         pid = os.getpid()
-        me = {"pid": pid, "start": process_id(pid), "slug": self.m.slug}
         mine = [x for x in st["working"] if x["pid"] == pid]
         st["working"] = [x for x in st["working"] if x["pid"] != pid]
         keeps = bool(mine) and not st["waiting"]                 # nobody else wants the turn
         if not any(x["pid"] == pid for x in st["waiting"]):
-            st["waiting"].append(me)
+            st["waiting"].append({"pid": pid, "start": process_id(pid), "slug": self.m.slug})
+        me = next(x for x in st["waiting"] if x["pid"] == pid)
+        me.update(self.meter.weight(), group=self.meter.group)
         now = self.clock.now()
         why = disk_short(self.m, self.limits)
-        entry = next(x for x in st["waiting"] if x["pid"] == pid)
-        self.no_disk = entry["disk"] = bool(why)                                # may be this project's disk alone: others pass by
-        place = [x["pid"] for x in st["waiting"] if x is entry or not x.get("disk")].index(pid)
-        if not why and place:                                    # else who works on takes the memory the first waits for
-            why = "%s is next" % next(x["slug"] for x in st["waiting"] if not x.get("disk"))
-        if not why and len(st["working"]) >= self.limits["missions"]:
+        self.no_disk = me["disk"] = bool(why)                    # may be this project's disk alone: others pass by
+        first = next((x for x in st["waiting"] if x is me or not x.get("disk")), me)
+        if not why and first is not me and heavy(me):            # else who works on takes what the first waits for
+            why = "%s is next" % first["slug"]
+        if not why and self.limits["missions"] and len(st["working"]) >= self.limits["missions"]:
             why = "%d missions at work (%s), the limit is %d" % (
                 len(st["working"]), ", ".join(x["slug"] for x in st["working"]), self.limits["missions"])
-        if not why and not keeps and st["working"] and 0 <= now - st["joined"] < GATE_SETTLE:
+        busy = [x["slug"] for x in st["working"] if heavy(x)]
+        if not why and heavy(me) and len(busy) >= self.limits["heavy_missions"]:
+            why = "%d heavy missions at work (%s), the limit is %d" % (
+                len(busy), ", ".join(busy), self.limits["heavy_missions"])
+        if not why and not keeps and st["working"] and 0 <= now - st["joined"] < GATE_SETTLE and any(
+                x.get("mb") is None for x in st["working"] + [me]):          # known weights need no look at the memory
             why = "another mission has just started"
         if not why:
-            why = memory_short(self.limits)
+            why = self.crowded(st, me)
             self.used_to_it = bool(why) and (self.used_to_it or waited >= GATE_PATIENCE)
             if self.used_to_it and not st["working"]:            # it is always like this here: wait once, not every turn
                 why = None
+        if not why and first is not me:
+            # An entry without "group" is of a runner that still counts missions: any other at work may keep it waiting.
+            if self.limits["missions"] or "group" not in first or self.crowded(st, me, self.expected(first)):
+                if first.get("passed", 0) >= GATE_PASSES:
+                    why = "%s is next" % first["slug"]
+                else:
+                    first["passed"] = first.get("passed", 0) + 1
         if why:
             return why
-        st["waiting"] = [x for x in st["waiting"] if x["pid"] != pid]
+        st["waiting"].remove(me)
+        for k in ("disk", "passed"):
+            me.pop(k, None)
         st["working"].append(me)
         if not keeps:
             st["joined"] = now
@@ -1125,6 +1290,7 @@ class Gate:
         """Start a turn, waiting for it when needed. A turn already held goes on, unless others wait: then they are
         first. False when a stop was requested meanwhile; Cut when the disk stays full."""
         started, logged, told, waited = self.clock.now(), None, False, False
+        self.meter.end(time.monotonic())
         while self.dir:
             if STOPPING or os.path.exists(self.m.r("stop.request")):
                 self.release()
@@ -1145,10 +1311,17 @@ class Gate:
             self.clock.sleep(GATE_POLL)
         if waited:
             self.log("the computer is free after %d min; going on" % ((self.clock.now() - started) // 60))
+        self.meter.begin(time.monotonic())
+        w = self.meter.weight()
+        if w and heavy(w) != self.said:
+            self.said = heavy(w)
+            self.log("this mission is %s: up to %.1f GB of memory and %.1f processor cores" % (
+                "heavy" if self.said else "light", w["mb"] / 1024, w["cores"]))
         return True
 
     def release(self):
         """End the turn, or leave the queue."""
+        self.meter.end(time.monotonic())
         def leave(st):
             for k in ("working", "waiting"):
                 st[k] = [x for x in st[k] if x["pid"] != os.getpid()]
