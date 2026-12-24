@@ -22,6 +22,7 @@
     ".github/workflows/**", ".gitlab-ci.yml"
   ],
   "prose": ["**/*.md", "**/*.mdx", "**/*.txt", "**/*.rst", "**/*.adoc", "**/LICENSE*", "**/.gitignore"],
+  "locks": ["**/*.lock", "**/package-lock.json", "**/pnpm-lock.yaml", "**/go.sum", "**/*.min.js", "**/*.svg"],
   "risk_words": [
     "auth", "login", "logout", "password", "passwd", "credential", "credentials", "secret", "secrets", "token", "tokens", "session", "sessions",
     "permission", "permissions", "encrypt", "decrypt", "crypto", "payment", "payments", "pay", "price", "prices", "money", "amount", "refund", "refunds",

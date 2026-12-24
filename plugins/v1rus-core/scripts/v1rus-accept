@@ -1445,6 +1445,12 @@ def print_run(result):
 
 # --------------------------------------------------------------------------- nearby
 
+def risky(path, diff, rules):
+    """Words of login, money, storage and the like in a changed path or its changed lines."""
+    text = path + "\n" + "\n".join(x[1:] for x in diff.splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---"))
+    return sorted(set(rules["risk_words"]) & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)})
+
+
 def explore_wanted(task, contract):
     """(why the search for non-obvious breakage is needed or None, changed product lines). The diff decides, not the author; the
     acceptor of the obvious search can ask for it too."""
@@ -1455,7 +1461,7 @@ def explore_wanted(task, contract):
         return "the obvious search asks for it: " + one_line(asked), 0
     rules, base = read_json(os.path.join(HERE, "accept-patterns.json"), {}), task.base(contract)[0]
     aside = [glob_rx(g) for g in rules["tests"] + rules["snapshots"] + rules["prose"]]
-    builds, words_ = [glob_rx(g) for g in rules["build_files"]], set(rules["risk_words"])
+    builds = [glob_rx(g) for g in rules["build_files"]]
     lines, files = 0, []
     for row in git(task.top, "diff", "--no-renames", "--numstat", "-z", base, "HEAD").split("\0"):
         added, removed, path = (row.split("\t") + ["", ""])[:3]
@@ -1469,8 +1475,7 @@ def explore_wanted(task, contract):
         return "%d changed lines in %d files" % (lines, len(files)), lines
     for path in files:
         diff = git(task.top, "diff", "--no-renames", "-U0", base, "HEAD", "--", ":(top,literal)" + path)
-        text = path + "\n" + "\n".join(x[1:] for x in diff.splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---"))
-        hit = sorted(words_ & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)})
+        hit = risky(path, diff, rules)
         if hit:
             return "%s in %s" % (", ".join(hit[:3]), path), lines
     return None, lines

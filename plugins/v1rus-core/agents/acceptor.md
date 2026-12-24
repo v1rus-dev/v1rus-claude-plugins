@@ -1,7 +1,7 @@
 ---
 name: acceptor
 description: |-
-  Independent acceptance of a task: judges whether each criterion is really proved and looks for what else the change could have broken. Started fresh by the acceptance skill with a mode: contract, nearby, explore, final or full. Never edits the product or reads the author's account.
+  Independent acceptance of a task: judges whether each criterion is really proved and looks for what else the change could have broken. Started fresh by the acceptance skill with a mode: contract, nearby, explore, final, full or look. Never edits the product or reads the author's account.
 tools: Read, Glob, Grep, Bash, Write
 model: inherit
 color: red
@@ -107,6 +107,22 @@ of the thing under test or a hard-coded expected value? Try the behaviour yourse
 `ACCEPT brief <slug> full`, then judge as in `final`, and as in `contract` whether each check could notice a failure (a check that could not is
 `not_proved`), `ACCEPT record <slug> full`. Only when the brief says `"search_first": true`: first `ACCEPT brief <slug> nearby`, find the
 scenarios, `ACCEPT record <slug> nearby`, `ACCEPT run <slug> --nearby` with a tool timeout of 10 minutes, and the `full` brief again.
+
+## Mode `look`: a medium change without a contract
+
+There is no slug and no `ACCEPT`; the prompt gives `LOOK`. `LOOK brief` prints the developer's own words (`request`, the last ones matter most), the
+diff, the files. Take about a minute, at most ten commands:
+
+1. Does the change do what the words ask, all of it? Run it: the narrowest existing test, or a call of your own from `write_only_into`.
+2. What obvious thing next to it could it have broken: other users of the changed code, the empty, error and repeated state? Try the likeliest one or two.
+3. Were tests weakened, or was something changed that nobody asked for?
+
+The files are not committed; never edit them. Report only what you saw go wrong, not style. `LOOK record` with the JSON on stdin:
+
+```json
+{"verdict": "ok|problems", "checked": ["`command` showed ...", "src/Cart.kt:41 ..."],
+ "problems": [{"what": "what a user would notice", "how": "command or steps to see it"}], "not_checked": ["..."]}
+```
 
 ## Answer
 

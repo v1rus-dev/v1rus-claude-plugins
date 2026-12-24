@@ -21,6 +21,7 @@ import sys
 ACCEPTOR = "v1rus-core:acceptor"
 OPTIONS = r"['\"]?\s+(?:--project(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|\$\([^)]*\)|\S+)\s+)*['\"]?(record|answer|approve)\b"
 CALL_RX = re.compile(r"v1rus-accept" + OPTIONS)
+LOOK_RX = re.compile(r"v1rus-look\b[^;&|\n]*\brecord\b|\$\{?\w*look\w*\}?[^;&|\n]*\srecord\b", re.I)
 VAR_RX = re.compile(r"(?:\$\{?\w*accept\w*\}?|(?:^|[;&|(\n])\s*accept)" + OPTIONS, re.I)
 ANY_VAR_RX = re.compile(r"\$\{?\w+\}?" + OPTIONS + r"\s+[a-z0-9]")         # A=".../v1rus-accept"; $A answer demo
 COPY_RX = re.compile(r"\bcp\s[^;&|\n]*?(\S+)(?=\s*(?:$|[;&|\n]))")           # copying a log out: only the target counts
@@ -41,6 +42,9 @@ def pre_tool(event):
             deny("The records of acceptance are written by v1rus-accept only.")
         return
     command = str(data.get("command") or "").replace("\\\n", " ")
+    if LOOK_RX.search(command.partition("<<")[0]) and agent != ACCEPTOR:
+        return deny("Only the %s agent records a look: the author never judges its own work. See *Medium changes* of the v1rus-core:acceptance skill."
+                    % ACCEPTOR)
     if not re.search(r"accept|\.claude/reports|v1rus/approved", command, re.I):
         return
     hit = None

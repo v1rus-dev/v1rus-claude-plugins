@@ -56,6 +56,22 @@ device tool: [`references/adapters.md`](references/adapters.md); without them ev
 - `freeze` names what the developer still has to allow; when it names nothing, everything is allowed. `run` says `approve` is needed → the commands come from settings, or from someone else's files. Show them to the developer
   and let them allow it. Never work around it.
 
+## Medium changes
+
+Work in the main session without a pipeline. How big it is you do not decide: a Stop hook measures what this session changed (from 25 product lines,
+more than 3 files, or 5 lines around login, money, storage, …; tests, docs and lock files do not count). Small → your short report is enough. Medium →
+one independent look, about a minute, no contract and no pages:
+
+1. The change is ready and self-checked. `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-look" measure` says medium (or the hook did) → start a new
+   `v1rus-core:acceptor`, wait for it and touch no file meanwhile. The prompt, nothing added:
+   > Mode: `look`. LOOK: `python3 "<plugin root>/scripts/v1rus-look" --project "<absolute path>" --session "<$CLAUDE_CODE_SESSION_ID>"`.
+   > Follow your instructions for this mode. Your answer to me is at most five lines.
+2. Fix what it found. A fix up to 20 lines needs no second look; a bigger one gets one more, never a third.
+3. Close with the short report and one line in it: what the independent check tried, what it found, what nobody checked.
+
+Nothing is committed for it. A task that grows (several criteria, a migration, a new screen flow) belongs in `/feature`: say so.
+`"look": false` in `.claude/acceptance.config.json` turns it off for a project.
+
 ## Starting the acceptor
 
 Always a new `v1rus-core:acceptor`, never a continued one, never you in its place: if the agent cannot run, the task is blocked. The

@@ -725,6 +725,15 @@ Where this section and an earlier one differ, this one holds.
 | Reviews bound to what was read | a record is refused when code or contract changed since its `brief` | needed once work runs side by side |
 | Rust | no `cargo check` after an edit; clippy and tests before the session stops, in a mission at the milestone | 765 real edits waited 45 minutes |
 
+### Medium changes without a pipeline (2026-12-24, owner's decision)
+
+Changes AC-35 for medium work. A developer who just writes "do this" gets no question and no process, but the author's word is not enough either.
+- **The script decides, not the agent.** `v1rus-look` remembers the working tree at the start of the session and measures at Stop what the session changed:
+  25 product lines, more than 3 files, or 5 lines with a risky word make it medium. Pulled commits and switched branches do not count.
+- **One look.** A fresh acceptor reads the developer's words from the session log (not the author's retelling) and the diff, runs the change, tries the
+  likeliest breakage. No contract, no commit, no page; the result goes into the closing chat report.
+- **A reminder, not a lock.** The hook speaks once per state; unfinished work, a wait or the developer's "no check" pass. Two looks at most.
+
 ## Out of Scope
 
 - Object storage, a database index and retention classes for artifacts.

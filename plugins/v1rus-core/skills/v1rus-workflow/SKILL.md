@@ -38,7 +38,7 @@ mechanical changes.
 the committed code, an independent acceptor, a search for what broke nearby, a generated report; without `v1rus-accept finish` the
 task is not finished. Work outside a pipeline is verified against the source of truth by an automated run (the `check` skill or the
 `verifier` agent: build + the relevant tests), and closes with a short report in chat: what changed for the user, what was run and what it
-showed, what was **not** verified. Quality checks how the code is written, acceptance checks what it does; both
+showed, what was **not** verified. A medium change first gets one look by a fresh acceptor (`acceptance` skill, *Medium changes*). Quality checks how the code is written, acceptance checks what it does; both
 are mandatory. Same exceptions as the quality gate.
 
 **PR promotion.** Never open a PR or promote a draft unless asked. When work is ready, offer a

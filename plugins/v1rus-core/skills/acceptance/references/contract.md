@@ -62,7 +62,7 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 
 ```json
 {"setup": "<prepare a fresh copy>", "copy": ["local.properties"], "capture": "<writes one PNG to $V1RUS_OUT>", "workspace": "clean", "timeout_min": 30,
- "tests": {"globs": [], "skip_markers": []}, "nearby": {"obvious": 5, "explore": 5}}
+ "tests": {"globs": [], "skip_markers": []}, "nearby": {"obvious": 5, "explore": 5}, "look": true}
 ```
 
 `run` works in a new worktree of the commit, so ignored files are absent there: `copy` names those the build needs (never keys or
