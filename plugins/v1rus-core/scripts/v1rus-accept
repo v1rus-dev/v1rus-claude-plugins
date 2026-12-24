@@ -1973,7 +1973,7 @@ def refused_before(task, subject, final):
     """What an acceptor refused on this very code before another one accepted it."""
     now_ok = {r["id"] for r in (final or {}).get("criteria", []) if r["verdict"] == "confirmed"}
     return list(dict.fromkeys((r["id"], one_line(r.get("reason"))) for kind in ("final", "full") for rec in task.records(kind)
-                              if rec.get("for") == subject and rec.get("at") != (final or {}).get("at") for r in rec.get("criteria", [])
+                              if rec.get("for") == subject and rec != final for r in rec.get("criteria", [])
                               if r["verdict"] in ("not_proved", "broken") and r["id"] in now_ok))
 
 
