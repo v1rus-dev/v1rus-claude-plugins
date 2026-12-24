@@ -105,6 +105,7 @@ GATE_PASSES = 3                   # so many turns light missions may take from m
 METER_POLL = 2                    # seconds between looks at what this mission uses
 METER_TURN = 60                   # a turn shorter than this says nothing about the mission
 METER_TURNS = 2                   # after so many measured turns the weight is known; until then the mission is heavy
+METER_SAVE = 60                   # the running turn reaches the disk this often, for the case the runner is killed
 METER_KEEP = 5                    # the weight is the peak memory and the average processor use of so many last turns
 HEAVY_SHARE = 0.25                # a mission is heavy when it uses this share of the processor on average
 GATE_PATIENCE = 3600              # with no other mission at work, low memory is not waited out longer than this
@@ -1095,7 +1096,6 @@ class Meter:
                           for x in old["turns"] + [old["live"]] if x and x["mb"]][-METER_KEEP:]
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        self.told = self.peak()
 
     def begin(self):
         if not self.group:                        # nothing is measured here: no turn may look like a light one
@@ -1104,6 +1104,7 @@ class Meter:
             if not self.live:                     # too short a turn goes on into this one
                 self.live = {"mb": 0.0, "cpu_s": 0.0, "s": 0.0}
             self.on, self.last = True, None       # the wait between two turns is no part of them
+            self.told = self.peak()               # the turn started with it; old peaks may have left the last turns
             self.save()
 
     def end(self):
@@ -1124,13 +1125,15 @@ class Meter:
         with self.lock:
             if not self.on:
                 return False
-            was = heavy(self.known())
+            was, minute = heavy(self.known()), self.live["s"] // METER_SAVE
             self.live["mb"] = max(self.live["mb"], mb)
             if self.last:
                 self.live["s"] += now - self.last[0]
                 self.live["cpu_s"] += cpu_s - self.last[1]
             self.last = now, cpu_s
             if self.peak() - self.told < 256 and heavy(self.known()) == was:
+                if self.live["s"] // METER_SAVE > minute:
+                    self.save()
                 return False
             self.told = self.peak()
             self.save()

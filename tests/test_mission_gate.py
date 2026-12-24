@@ -335,8 +335,7 @@ class GateCase(MissionCase):
         meter.begin()
         self.assertTrue(meter.sample(self.now, 3000, self.cpu))     # more than expected: the others learn it at once
         self.assertFalse(meter.sample(self.now, 3100, self.cpu))
-        m = mock.Mock(r=lambda name: meter.path)
-        self.assertEqual(vm.Meter(m, "/x").weight(), {"mb": 3000, "cores": 3})  # the runner was killed: the turn counts
+        self.assertEqual(self.restarted(meter).weight(), {"mb": 3000, "cores": 3})     # killed: its memory still counts
         meter.end()
         for _ in range(vm.METER_KEEP + 1):
             self.work(meter, (80, 0), mb=10)
@@ -383,6 +382,44 @@ class GateCase(MissionCase):
         self.now += 1000
         self.work(meter, (30, 2))
         self.assertEqual(meter.turns, [self.turn(1000, 4, 60)])
+
+    def restarted(self, meter):
+        """The meter of a runner that starts after this one was killed."""
+        return vm.Meter(mock.Mock(r=lambda name: meter.path), "/x")
+
+    def test_memory_that_grows_again_after_old_peaks_are_forgotten_is_told(self):
+        g, self.now, self.cpu = self.weighed(), 0, 0
+        meter = g.meter
+        meter.turns, meter.group = [], "/x"
+        for mb in (6000,) * vm.METER_TURNS + (500,) * vm.METER_KEEP:
+            self.work(meter, (80, 1), mb=mb)
+        self.assertIsNone(self.step_now(g))
+        self.assertEqual(self.saved()["working"][0]["mb"], 500)
+        meter.begin()
+        self.assertEqual(self.run_parts(meter, (40, 8), mb=5800), 1)
+        g.locked(g.reweigh)
+        self.assertEqual(self.saved()["working"][0]["mb"], 5800)
+
+    def test_a_killed_runner_keeps_the_load_of_its_turn(self):
+        meter = self.new_meter()
+        self.work(meter, (600, 1))
+        meter.begin()
+        self.run_parts(meter, (28 * 60 + 30, 8))
+        got = self.restarted(meter).turns[-1]
+        self.assertGreaterEqual(got["s"], 28 * 60 - vm.METER_POLL)
+        self.assertEqual(got["cpu_s"], got["s"] * 8)
+
+    def test_a_short_turn_of_a_killed_runner_says_nothing_about_the_load(self):
+        meter = self.new_meter()
+        self.work(meter, (600, 1))
+        meter.begin()
+        self.run_parts(meter, (30, 16))
+        self.run_parts(meter, (0, 0), mb=3000)      # the memory grows: the turn so far is saved
+        meter = self.restarted(meter)
+        self.assertEqual(meter.turns[-1], self.turn(3000, 16, 30))
+        self.assertEqual(meter.weight(), {"mb": 3000})              # one turn is measured, not two
+        self.work(meter, (600, 1))
+        self.assertEqual(meter.weight(), {"mb": 3000, "cores": 1})
 
     def test_peaks_kept_by_an_older_runner_are_no_averages(self):
         old = self.new_meter()

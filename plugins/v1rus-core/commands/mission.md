@@ -31,8 +31,9 @@ measures the peak memory and the average processor use of its last five turns (`
 starts when the memory peaks of the missions at work and its own fit into the missions' memory, enough memory and disk
 are free, and at most one heavy mission per 16 GB of memory works at once. Heavy means a quarter of the processor or
 more on average, the processor time of those turns divided by their length: a build now and then does not make a
-mission heavy, hours of them do. A mission is also heavy until two turns are measured (again after an update from 6.30,
-which kept peaks), and always on macOS, Windows and without a user service, where nothing is measured.
+mission heavy, a lasting load does, but only once it outweighs the light time in those turns: after long light turns
+that can take hours. A mission is also heavy until two turns are measured (again after an update from 6.30, which kept
+peaks), and always on macOS, Windows and without a user service, where nothing is measured.
 A light mission passes a heavy one that waits, but may take the memory it waits for only three times. Waiting costs
 no tokens and wakes no watcher; `runner.log` says `waiting for the computer: <why>`, a desktop notification comes after
 half an hour. On Linux as a user service all missions together also have a memory cap (55 % of the memory and 20 % as
