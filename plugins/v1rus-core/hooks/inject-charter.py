@@ -20,6 +20,7 @@ plugin's own path-rules.py, the only script that can see that plugin's skills.)
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -75,7 +76,7 @@ def undiscoverable_skills(cwd: str) -> list[str]:
             skills = os.path.join(root, ".claude", "skills")
             if not os.path.isdir(skills):
                 continue
-            for name in sorted(os.listdir(skills)):
+            for name in sorted(n for n in os.listdir(skills) if re.fullmatch(r"[\w. -]{1,64}", n)):
                 if os.path.isdir(os.path.join(skills, name)) and not os.path.isfile(os.path.join(skills, name, "SKILL.md")):
                     lines.append(f"v1rus: .claude/skills/{name}/ has no SKILL.md, so it is not loaded as a skill; "
                                  "tell the developer.")

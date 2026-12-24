@@ -112,7 +112,7 @@ def profiles_of(manifest_text, manifest_dir):
 
 
 def package_name(text):
-    match = re.search(r"^\[package\][^\[]*?^name\s*=\s*\"([^\"]+)\"", text, re.M | re.S)
+    match = re.search(r"^\[package\][^\[]*?^name\s*=\s*\"([\w-]{1,64})\"", text, re.M | re.S)
     return match.group(1) if match else "?"
 
 

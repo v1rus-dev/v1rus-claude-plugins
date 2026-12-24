@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-typescript",
   "displayName": "v1rus TypeScript",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "TypeScript language layer shared by backend and web: strict tsconfig and ESM, type modelling, schema validation at I/O boundaries, errors with cause, async and AbortSignal, package exports, type-aware ESLint. No agents and no stack profile; the pipeline uses the v1rus-core workers.",
   "author": {
     "name": "v1rus"

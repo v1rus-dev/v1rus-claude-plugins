@@ -135,39 +135,60 @@ def project_missions(cwd):
     guide = os.path.join(plugin, "commands", "mission.md")
     lines = []
     for slug in sorted(os.listdir(tasks)):
-        mdir = os.path.join(tasks, slug)
-        data = read_json(os.path.join(mdir, "mission.json"))
-        st = read_json(os.path.join(mdir, "runtime", "runner.json"))
-        if not isinstance(data, dict) or not isinstance(st, dict):
-            continue
-        steps = [s for s in data.get("steps") or [] if s.get("status") != "split"]
-        done = sum(1 for s in steps if s.get("status") == "done")
-        ms = data.get("milestones") or []
-        mdone = sum(1 for x in ms if x.get("status") == "done")
-        where = "%s%d/%d steps done, current %s" % ("%d/%d milestones, " % (mdone, len(ms)) if ms else "", done,
-                                                   len(steps), st.get("current", "-"))
-        status = st.get("status")
-        if status == "running" and (runner_alive(os.path.join(mdir, "runtime"), st) or unit_restarting(st)):
-            owner = (read_json(os.path.join(mdir, "runtime", "watch.owner.json")) or {}).get("pid")
-            if owner and pid_alive(owner):
-                continue                                   # an open session (maybe this one) reports on it
-            lines.append("v1rus mission `%s` is running (%s) and no session watches it. Start watching now, "
-                         "without asking: run `%s watch %s --project \"%s\"` as a background command and follow "
-                         "*Watching a mission* in %s. Tell the developer in one line." % (slug, where, runner, slug, root, guide))
-        elif status == "running":
-            lines.append("v1rus mission `%s` was interrupted: its runner died (%s). Tell the developer once, in "
-                         "one line, that it can be continued with `/v1rus-core:mission resume %s` (or dropped with `/v1rus-core:mission stop %s`). Do not ask a question "
-                         "and do not resume it yourself." % (slug, where, slug, slug))
-        elif status == "blocked":
-            lines.append("v1rus mission `%s` is blocked (%s); details in %s. Mention it once, in one line, with "
-                         "`/v1rus-core:mission status %s` (`stop %s` drops it); do not act on it unasked." % (
-                             slug, where, os.path.join(mdir, "blocker.md"), slug, slug))
-        elif status == "paused":
-            reason = (st.get("pause") or {}).get("reason", "?")
-            lines.append("v1rus mission `%s` is paused for a look (%s; reason: %s). Mention it once, in one line: "
-                         "`/v1rus-core:mission status %s` shows why, `/v1rus-core:mission resume %s` continues it. Do "
-                         "not act on it unasked." % (slug, where, reason, slug, slug))
+        if not re.fullmatch(r"[A-Za-z0-9][\w.-]{0,80}", slug):
+            continue                                       # the name goes into a command: nothing the runner made looks like this
+        try:
+            line = mission_line(root, tasks, slug, runner, guide)
+        except (AttributeError, TypeError, ValueError, OSError):
+            continue                                       # a damaged mission does not hide the others
+        if line:
+            lines.append(line)
     return lines
+
+
+def plain_word(value):
+    """A value of a state file as it may appear in the context: an id, never a sentence."""
+    return value if isinstance(value, str) and re.fullmatch(r"[\w.:-]{1,64}", value) else "?"
+
+
+def mission_line(root, tasks, slug, runner, guide):
+    lines = []
+    mdir = os.path.join(tasks, slug)
+    data = read_json(os.path.join(mdir, "mission.json"))
+    st = read_json(os.path.join(mdir, "runtime", "runner.json"))
+    if not isinstance(data, dict) or not isinstance(st, dict):
+        return None
+    if subprocess.run(["git", "-C", root, "ls-files", "--error-unmatch", "--", os.path.join(mdir, "runtime", "runner.json")],
+                      capture_output=True).returncode == 0:
+        return None                                    # state of a runner comes from this machine, never from the repository
+    steps = [s for s in data.get("steps") or [] if s.get("status") != "split"]
+    done = sum(1 for s in steps if s.get("status") == "done")
+    ms = data.get("milestones") or []
+    mdone = sum(1 for x in ms if x.get("status") == "done")
+    where = "%s%d/%d steps done, current %s" % ("%d/%d milestones, " % (mdone, len(ms)) if ms else "", done,
+                                               len(steps), plain_word(st.get("current", "-")))
+    status = st.get("status")
+    if status == "running" and (runner_alive(os.path.join(mdir, "runtime"), st) or unit_restarting(st)):
+        owner = (read_json(os.path.join(mdir, "runtime", "watch.owner.json")) or {}).get("pid")
+        if owner and pid_alive(owner):
+            return None                                # an open session (maybe this one) reports on it
+        lines.append("v1rus mission `%s` is running (%s) and no session watches it. Start watching now, "
+                     "without asking: run `%s watch %s --project \"%s\"` as a background command and follow "
+                     "*Watching a mission* in %s. Tell the developer in one line." % (slug, where, runner, slug, root, guide))
+    elif status == "running":
+        lines.append("v1rus mission `%s` was interrupted: its runner died (%s). Tell the developer once, in "
+                     "one line, that it can be continued with `/v1rus-core:mission resume %s` (or dropped with `/v1rus-core:mission stop %s`). Do not ask a question "
+                     "and do not resume it yourself." % (slug, where, slug, slug))
+    elif status == "blocked":
+        lines.append("v1rus mission `%s` is blocked (%s); details in %s. Mention it once, in one line, with "
+                     "`/v1rus-core:mission status %s` (`stop %s` drops it); do not act on it unasked." % (
+                         slug, where, os.path.join(mdir, "blocker.md"), slug, slug))
+    elif status == "paused":
+        reason = re.sub(r"[^\w .,:;()/%-]+", " ", str((st.get("pause") or {}).get("reason", "?")))[:120]
+        lines.append("v1rus mission `%s` is paused for a look (%s; reason: %s). Mention it once, in one line: "
+                     "`/v1rus-core:mission status %s` shows why, `/v1rus-core:mission resume %s` continues it. Do "
+                     "not act on it unasked." % (slug, where, reason, slug, slug))
+    return lines[0] if lines else None
 
 
 def main():
