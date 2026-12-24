@@ -803,6 +803,29 @@ def unit_argv(m, unit):
             "--env-file", m.r("runner.env")]
 
 
+def cap_missions():
+    """Before a mission starts as a user service: one memory cap for all missions, and the processor to the person's
+    programs first. Both caps are needed: with MemoryMax alone the excess moves to swap and the system kills whole
+    missions. Lasts until the computer restarts; a slice the person configured is left alone. -> what failed, or None"""
+    limits = machine_limits()
+    size = lambda k: "%dM" % limits[k] if limits["max_memory_mb"] else "infinity"
+    for name, props in (("v1rus.slice", ["CPUWeight=30"]),
+                        ("v1rus-mission.slice", ["MemoryMax=" + size("max_memory_mb"), "MemorySwapMax=" + size("max_swap_mb")])):
+        try:
+            show = subprocess.run(["systemctl", "--user", "show", name, "-p", "FragmentPath", "-p", "DropInPaths"],
+                                  capture_output=True, text=True, timeout=10).stdout
+            files = [x for line in show.splitlines() for x in line.partition("=")[2].split()]
+            if any(name in x and not x.startswith("/run/") for x in files):
+                continue
+            r = subprocess.run(["systemctl", "--user", "set-property", "--runtime", name] + props,
+                               capture_output=True, text=True, timeout=10)
+            if r.returncode:
+                return (r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[-1]
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+    return None
+
+
 def unit_restarting(st):
     """systemd is about to restart the runner of this unit (it died by a signal; RestartSec not over yet)."""
     unit = st.get("unit")
@@ -919,16 +942,18 @@ def memory():
 
 def machine_limits():
     """How much of this computer missions may use: defaults from its size, changed by ~/.config/v1rus/limits.json
-    {"missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024}."""
+    {"missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024, "max_memory_mb": 17600, "max_swap_mb": 6400}.
+    The two max_ values cap all missions together (Linux user services); "max_memory_mb": 0 means no cap."""
     total = (memory() or {}).get("total") or 16384
-    out = {"missions": max(1, round(total / 16384)), "min_memory_mb": min(4096, total * 0.15), "min_disk_mb": 1024}
+    out = {"missions": max(1, round(total / 16384)), "min_memory_mb": min(4096, total * 0.15), "min_disk_mb": 1024,
+           "max_memory_mb": total * 0.55, "max_swap_mb": total * 0.2}
     path = os.environ.get("V1RUS_LIMITS") or os.path.join(os.path.expanduser("~"), ".config", "v1rus", "limits.json")
     try:
         with open(path, encoding="utf-8") as f:
             mine = json.load(f)
         for k in out:
             v = mine.get(k)
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= (1 if k == "missions" else 0):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and (1 if k == "missions" else 0) <= v < 2**40:
                 out[k] = v
     except (OSError, ValueError, AttributeError):
         pass
@@ -1131,6 +1156,7 @@ class Gate:
             self.update(leave)
 
 
+CAP_HINT = " or raise max_memory_mb in ~/.config/v1rus/limits.json"   # the missions' cap may be what was hit
 GATE = None                       # this runner's Gate, set by run()
 
 
@@ -1152,7 +1178,7 @@ def count_death(st, step, sha):
 def pause_killed(m, st, log):
     d = st["died"]
     return pause(m, st, "killed", None, log, "killed %d times in a row on %s without a new commit, probably for memory; "
-                 "free some memory, then resume" % (d["n"], step_label(d["step"]) if d["step"] else "the start"))
+                 "free some memory%s, then resume" % (d["n"], step_label(d["step"]) if d["step"] else "the start", CAP_HINT))
 
 
 def interrupt_group(pid):
@@ -1464,7 +1490,8 @@ def with_room(m, check, verdicts=()):
             GATE.log("the check failed because the computer ran out of %s; it runs again" % (why or "disk space"))
             if not GATE.take():
                 raise Cut("stop")
-    raise Cut("a check failed %d times because the computer ran out of %s; free some, then resume" % (STARVED_RERUNS + 1, why))
+    raise Cut("a check failed %d times because the computer ran out of %s; free some%s, then resume" % (
+        STARVED_RERUNS + 1, why, CAP_HINT if why == "memory" else ""))
 
 
 def says_disk_full(text):
@@ -3403,6 +3430,9 @@ def cmd_run(args):
         if systemd_user_usable():
             unit = unit_name(args.slug)
             write_env_snapshot(m, os.environ)
+            problem = cap_missions()
+            if problem:
+                append(m.r("runner.log"), "[%s] no memory cap for the missions: %s" % (stamp(clock), problem))
             r = subprocess.run(unit_argv(m, unit), capture_output=True, text=True, stdin=subprocess.DEVNULL)
             if r.returncode == 0:
                 note = ""
