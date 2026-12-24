@@ -26,14 +26,19 @@ from the terminal and ends with the launching session's cgroup or process tree; 
 way it started. A network outage is checked every minute and the session resumes once it is back; a
 request blocked by region or VPN (HTTP 403) blocks the mission instead of waiting.
 
-Several missions share the computer by turns (Linux, macOS, Windows): one session with its checks is a turn, at most
-one mission per 16 GB of memory works at once, and a turn starts only with enough free memory and disk. Waiting costs
+Several missions share the computer by load (Linux, macOS, Windows). One session with its checks is a turn. The runner
+measures the peak memory and processor use of its last turns (`runtime/weight.json`), and a turn starts when the peaks
+of the missions at work and its own fit into the missions' memory, enough memory and disk are free, and at most one
+heavy mission per 16 GB of memory works at once. Heavy means a quarter of the processor or more; a mission is also
+heavy until two turns are measured, and always on macOS, Windows and without a user service, where nothing is measured.
+A light mission passes a heavy one that waits, but may take the memory it waits for only three times. Waiting costs
 no tokens and wakes no watcher; `runner.log` says `waiting for the computer: <why>`, a desktop notification comes after
 half an hour. On Linux as a user service all missions together also have a memory cap (55 % of the memory and 20 % as
 swap) and give way when the processor is busy; a build the kernel kills for memory does not end the mission: the check
-runs again, the session goes on. `~/.config/v1rus/limits.json` changes the numbers: `{"missions": 2, "min_memory_mb":
-4096, "min_disk_mb": 1024, "max_memory_mb": 16384, "max_swap_mb": 6144}` (`"max_memory_mb": 0`: no cap; the next
-start of any mission sets the caps, also for those already running). A `v1rus-mission.slice` the person configured in systemd is left alone;
+runs again, the session goes on. `~/.config/v1rus/limits.json` changes the numbers: `{"heavy_missions": 2,
+"min_memory_mb": 4096, "min_disk_mb": 1024, "max_memory_mb": 16384, "max_swap_mb": 6144}` (`"max_memory_mb": 0`: no
+cap; the next start of any mission sets the caps, also for those already running); `"missions": 4` there caps how many
+work at once whatever they weigh. A `v1rus-mission.slice` the person configured in systemd is left alone;
 macOS and Windows have the turns only.
 
 History on the branch: after a session that committed, the runner amends its status update into that

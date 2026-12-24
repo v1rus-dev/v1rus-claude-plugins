@@ -37,7 +37,7 @@ class GateCase(MissionCase):
         m.ensure_runtime()
         return vm.Gate(m, vm.Clock(), self.lines.append)
 
-    def other(self, where="working", joined=0.0):
+    def other(self, where="working", joined=0.0, **more):
         """Another live process takes a place in the gate."""
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.addCleanup(p.wait)
@@ -45,7 +45,7 @@ class GateCase(MissionCase):
         self.gate_dir.mkdir(exist_ok=True)
         path = self.gate_dir / "gate.json"
         st = json.loads(path.read_text()) if path.exists() else {"working": [], "waiting": [], "joined": joined}
-        st[where].append({"pid": p.pid, "start": vm.process_id(p.pid), "slug": "other"})
+        st[where].append({"pid": p.pid, "start": vm.process_id(p.pid), "slug": "other", **more})
         path.write_text(json.dumps(st))
         return p
 
@@ -202,7 +202,7 @@ class GateCase(MissionCase):
                 mock.patch.object(vm, "tool_output", return_value=""):
             os.environ.pop("V1RUS_MEMINFO")
             self.assertIsNone(vm.memory())          # unreadable: no reason to wait
-            self.assertGreaterEqual(vm.machine_limits()["missions"], 1)
+            self.assertGreaterEqual(vm.machine_limits()["heavy_missions"], 1)
 
     def test_windows_memory_counts_the_commit_limit(self):
         import ctypes
@@ -222,6 +222,133 @@ class GateCase(MissionCase):
             self.assertTrue(mine)
             self.assertEqual(mine, vm.process_id(os.getpid()))
             self.assertIsNone(vm.process_id(999999999))
+
+    LIGHT, HEAVY = {"mb": 100, "cores": 0.1, "group": None}, {"mb": 5000, "cores": 99, "group": None}
+
+    def weighed(self, mb=100, cores=0.1, **limits):
+        """A gate without a cap on the number of missions, for a mission of known weight."""
+        self.limits.write_text(json.dumps(dict({"min_disk_mb": 0}, **limits)))
+        g = self.gate()
+        g.meter.turns = [{"mb": mb, "cores": cores}] * vm.METER_TURNS
+        return g
+
+    def test_light_missions_work_beside_the_heavy_ones(self):
+        g = self.weighed()
+        self.other(**self.HEAVY)
+        self.other(**self.HEAVY)
+        self.assertIsNone(self.step_now(g))
+        g.meter.turns = [self.HEAVY] * vm.METER_TURNS
+        self.assertEqual(self.step_now(g), "2 heavy missions at work (other, other), the limit is 2")
+
+    def test_an_unmeasured_mission_is_heavy(self):
+        g = self.weighed()
+        self.other()
+        self.other()                                # as written by a runner that does not measure
+        self.assertIsNone(self.step_now(g))
+        g.meter.turns.pop()
+        self.assertIn("2 heavy missions", self.step_now(g))
+
+    def test_expected_peaks_must_fit_into_the_missions_memory(self):
+        g = self.weighed(mb=6000, max_memory_mb=10000)
+        self.other(**self.HEAVY)
+        self.assertIn("may need 10.7 GB of memory, the limit is 9.8", self.step_now(g))
+        g.limits["max_memory_mb"] = 0
+        self.assertIsNone(self.step_now(g))
+
+    def test_free_memory_counts_what_the_others_have_not_taken_yet(self):
+        g = self.weighed(mb=6000)
+        self.other(**dict(self.HEAVY, group="/x"))
+        self.memory(8, 30)
+        for held, waits in ((0, True), (5000, False)):
+            with mock.patch.object(vm, "group_memory", return_value=held):
+                self.assertEqual(bool(self.step_now(g)), waits)
+
+    def test_a_light_mission_passes_a_waiting_heavy_one(self):
+        g = self.weighed()
+        self.other(**self.HEAVY)
+        self.other(**self.HEAVY)
+        self.other("waiting", **self.HEAVY)
+        for _ in range(vm.GATE_PASSES + 2):         # memory for both is left: it delays nobody
+            self.assertIsNone(self.step_now(g))
+        self.assertNotIn("passed", self.saved()["waiting"][0])
+
+    def test_passing_is_limited_when_it_takes_what_the_first_waits_for(self):
+        g = self.weighed(max_memory_mb=10050)
+        self.other(**self.HEAVY)
+        self.other("waiting", **self.HEAVY)
+        for _ in range(vm.GATE_PASSES):
+            self.assertIsNone(self.step_now(g))
+        self.assertEqual(self.step_now(g), "other is next")
+
+    def test_a_runner_that_counts_missions_is_not_passed_for_ever(self):
+        g = self.weighed()
+        self.other("waiting")                       # its entry has no "group"
+        for _ in range(vm.GATE_PASSES):
+            self.assertIsNone(self.step_now(g))
+        self.assertEqual(self.step_now(g), "other is next")
+
+    def test_known_weights_need_no_minute_between_them(self):
+        g = self.weighed()
+        self.other(joined=g.clock.now() - 5, **self.LIGHT)
+        self.assertIsNone(self.step_now(g))
+
+    def test_the_number_of_missions_can_still_be_capped(self):
+        g = self.weighed(missions=1)
+        self.other(**self.LIGHT)
+        self.assertIn("the limit is 1", self.step_now(g))
+
+    def test_the_meter_learns_the_weight_from_the_last_turns(self):
+        m = self.weighed().m
+        meter = vm.Meter(m, "/x")
+        now = 0
+        for turn in range(vm.METER_TURNS):
+            self.assertEqual(meter.weight(), {})
+            meter.begin(now)
+            for i in range(41):                     # 80 s at 3 processors
+                meter.sample(now + i * 2, 1000 + turn, (now + i * 2) * 3)
+            now += 100
+            meter.end(now)
+        self.assertEqual(meter.weight(), {"mb": 1001, "cores": 3})
+        meter.begin(now)
+        self.assertTrue(meter.sample(now + 2, 3000, 0))         # more than expected: the others learn it at once
+        self.assertFalse(meter.sample(now + 4, 3100, 0))
+        self.assertEqual(vm.Meter(m, "/x").weight()["mb"], 3000)    # the runner was killed: the turn still counts
+        for _ in range(vm.METER_KEEP + 1):
+            now += 100
+            meter.end(now)
+            meter.begin(now)
+            meter.sample(now, 10, 0)
+        self.assertEqual(meter.weight()["mb"], 10)  # old peaks are forgotten
+
+    def test_a_short_burst_is_no_load_and_a_short_turn_no_measurement(self):
+        meter = vm.Meter(self.weighed().m, "/x")
+        meter.turns = []
+        meter.begin(0)
+        for i in range(16):
+            meter.sample(i * 2, 10, 0 if i < 14 else 30)       # 2 s at 15 processors
+        meter.end(30)
+        self.assertEqual((meter.turns, meter.live["cores"]), ([], 1))
+        meter.begin(40)
+        meter.end(70)
+        self.assertEqual(len(meter.turns), 1)
+
+    def test_what_cannot_be_measured_stays_heavy(self):
+        m = self.weighed().m
+        for group in (None, "/x"):                  # no unit of its own; a unit whose numbers cannot be read
+            meter = vm.Meter(m, group)
+            for now in range(0, 1000, 100):
+                meter.end(now)
+                meter.begin(now)
+            self.assertEqual((meter.weight(), vm.Meter(m, group).turns), ({}, []))
+
+    def test_a_growing_mission_tells_the_others(self):
+        g = self.weighed()
+        self.assertIsNone(self.step_now(g))
+        g.meter.group = "/x"
+        g.meter.begin(0)
+        self.assertTrue(g.meter.sample(2, 9000, 0))
+        g.locked(g.reweigh)
+        self.assertEqual(self.saved()["working"][0]["mb"], 9000)
 
     def cap(self, show="", code=0):
         calls = []
@@ -252,7 +379,8 @@ class GateCase(MissionCase):
     def test_limits_file_is_checked(self):
         self.limits.write_text('{"missions": 0, "min_memory_mb": "x", "min_disk_mb": 5, "max_memory_mb": Infinity}')
         got = vm.machine_limits()
-        self.assertGreaterEqual(got["missions"], 1)
+        self.assertIsNone(got["missions"])
+        self.assertEqual(got["heavy_missions"], 2)
         self.assertGreater(got["min_memory_mb"], 0)
         self.assertEqual(got["min_disk_mb"], 5)
         self.assertLess(got["max_memory_mb"], 2**40)
