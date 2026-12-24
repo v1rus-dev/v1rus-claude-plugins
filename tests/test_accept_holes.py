@@ -284,6 +284,44 @@ class TestAttacks(AcceptCase):
         self.accepted()
         self.assertIn("only the start was tried", self.report())
 
+    def test_a_small_fix_keeps_the_search_and_runs_its_scenarios_again(self):
+        self.ready()
+        self.accept("run", code=0)
+        self.search(scenario("N-1", "./app.sh | grep -c twice", "1"))
+        self.search(kind="explore")
+        self.accept("run", "--nearby")
+        self.judge(nearby=[{"id": "N-1", "verdict": "confirmed", "evidence": "ran `./app.sh`"}])
+        self.assertNotEqual(self.accept("finish").returncode, 0)
+        self.work("echo fine\necho twice\n")
+        self.assertIn("no new search is needed", self.accept("brief", "explore", code=4).stderr)
+        self.assertIn("not finished", self.accept("finish").stdout + self.accept("finish").stderr)      # nothing ran on the new code yet
+        self.accept("run", code=0)
+        self.accept("run", "--nearby", code=0)
+        self.judge(nearby=[{"id": "N-1", "verdict": "confirmed", "evidence": "ran `./app.sh`"}])
+        self.accept("report", code=0)
+        self.accept("finish", code=0)
+        self.assertIn("nobody searched anew", self.report())
+
+    def test_more_than_a_small_fix_needs_a_new_search(self):
+        self.ready()
+        self.search()
+        self.put("more.sh", "echo x\n" * 40)
+        self.commit("much more")
+        self.accept("brief", "nearby", code=0)
+        self.accept("run", code=0)
+        self.assertIn("search for what else could have broken", self.accept("finish").stdout)
+
+    def test_another_criterion_needs_a_new_search(self):
+        self.ready()
+        self.search()
+        self.put(".claude/tasks/demo/requirements.md", "# Demo task\n\n- **AC-1** — something new\n")
+        c = self.contract()
+        c["version"] = 2
+        c["amendments"].append({"version": 2, "criterion": "AC-1", "reason": "reworded"})
+        self.save(c)
+        self.commit("amend")
+        self.accept("brief", "nearby", code=0)
+
     def test_a_task_folder_that_is_a_link_is_refused(self):
         away = self.root / "away"
         away.mkdir()

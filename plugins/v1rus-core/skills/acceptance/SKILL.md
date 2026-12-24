@@ -35,8 +35,10 @@ device tool: [`references/adapters.md`](references/adapters.md); without them ev
 - The task is finished only when `finish` says so. Push is never blocked by acceptance: an unfinished branch may be
   pushed, and its status says "not finished".
 - **Not accepted** (exit 1 or 2 of `run`, `finish` or the acceptor's refusal) → back to the author with the reasons, one `reviewer`
-  pass over the fix, then stages 6–9 again. **After two failed rounds** stop: `ACCEPT report <slug> --blocked "<reason>"
+  pass over the fix, then stages 6, 8 and 9 again, with `run --nearby` before 8. **Searches run once.** After a small fix (up to 150 changed lines in all) the
+  script keeps their scenarios and only runs them again; it says so when a new search is needed. **After two failed rounds** stop: `ACCEPT report <slug> --blocked "<reason>"
   --tried "<what>" --question "<one question>"`, commit, push, tell the developer.
+- Fix what a scenario shows this change broke. A rare case the change did not break and no criterion names goes to the report as a follow-up, not into the code.
 - A wrong check is corrected, not bypassed: raise `version`, add `{"version": 2, "criterion": "AC-1", "reason": "…"}` to `amendments`, commit,
   acceptor `contract` (light flow: the next `full` covers it). Filling a `pending` check or red proof has the reason `planned`.
   The report shows the first and the current form.

@@ -263,7 +263,8 @@ independent reviewer would, each tool once:
 2. One full gate through `v1rus-core:verifier` (band from `STATE.md`) after finalize's last fix: the
    only full build of this session; finalize's own `/check` runs stay on the touched modules.
 3. First *Storage* (step 4, first sentence), so that nothing is committed after the judgement. **With a contract:** stages 6–8 of the `v1rus-core:acceptance` skill, as in its full flow. Not accepted → fix it here as new commits, one
-   `reviewer` pass over the fix, once more; still not → `retry` with the reasons. Criteria that wait for the developer do not stop anything.
+   `reviewer` pass over all fixes together, then the script's runs and one new `final` (the searches are not repeated after a small fix); still not → `retry` with the
+   reasons. Never a third round here. Criteria that wait for the developer do not stop anything.
 4. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-clean" --survey`; over the limit → *Storage* in the
    `feature-pipeline` skill. **With a contract** write only `narrative.json`: `how` — what was built per milestone and every screen accepted
    without the developer (its picture belongs to the `screenshot` check of the criterion it serves); `technical` — modules, how the plan changed and what became of the

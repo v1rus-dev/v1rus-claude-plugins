@@ -94,7 +94,8 @@ of the thing under test or a hard-coded expected value? Try the behaviour yourse
 
 ## Mode `full`: a small task in one call
 
-1. `ACCEPT brief <slug> nearby`, find the scenarios, `ACCEPT record <slug> nearby`.
+1. `ACCEPT brief <slug> nearby`, find the scenarios, `ACCEPT record <slug> nearby`. It says that no new search is needed (a small fix after an
+   earlier one) → go on with step 2.
 2. `ACCEPT run <slug> --nearby --wait` with a tool timeout of 10 minutes: it waits up to five minutes for the scenarios of the `explore`
    acceptor, then runs both lists. Still missing → say so in your answer.
 3. `ACCEPT brief <slug> full`, judge as in `final`, and as in `contract` whether each check could notice a failure

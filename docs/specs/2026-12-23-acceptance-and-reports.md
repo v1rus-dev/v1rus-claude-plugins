@@ -705,6 +705,9 @@ Tests: `test_accept_holes.py` (`TestAttacks`), `test_mission_holes.py`, `test_gu
   or the mission stops. A rejected plan resets nothing when the open files could not be put aside. What a session changed in the plan
   files is put back also when a usage limit or a stop interrupted it. One mission per working tree. A git-ignored task folder is
   refused at the start.
+- **Searches run once.** A live mission spent 18 minutes on seven searches: every fix cancelled the last one, and the next found one more rare
+  case. Now a search holds while the later changes stay under 150 lines and half of what it covered (at least 20), the criteria stay the
+  same and history was not rewritten. Its scenarios are run again on every state; the report says that nobody searched anew.
 - **Cleaning** follows `rebuildable` only from the main branch, and never deletes a build younger than three days.
 
 ## Out of Scope
