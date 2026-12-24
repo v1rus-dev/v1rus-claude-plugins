@@ -27,10 +27,12 @@ way it started. A network outage is checked every minute and the session resumes
 request blocked by region or VPN (HTTP 403) blocks the mission instead of waiting.
 
 Several missions share the computer by load (Linux, macOS, Windows). One session with its checks is a turn. The runner
-measures the peak memory and processor use of its last turns (`runtime/weight.json`), and a turn starts when the peaks
-of the missions at work and its own fit into the missions' memory, enough memory and disk are free, and at most one
-heavy mission per 16 GB of memory works at once. Heavy means a quarter of the processor or more; a mission is also
-heavy until two turns are measured, and always on macOS, Windows and without a user service, where nothing is measured.
+measures the peak memory and the average processor use of its last five turns (`runtime/weight.json`), and a turn
+starts when the memory peaks of the missions at work and its own fit into the missions' memory, enough memory and disk
+are free, and at most one heavy mission per 16 GB of memory works at once. Heavy means a quarter of the processor or
+more on average, the processor time of those turns divided by their length: a build now and then does not make a
+mission heavy, hours of them do. A mission is also heavy until two turns are measured (again after an update from 6.30,
+which kept peaks), and always on macOS, Windows and without a user service, where nothing is measured.
 A light mission passes a heavy one that waits, but may take the memory it waits for only three times. Waiting costs
 no tokens and wakes no watcher; `runner.log` says `waiting for the computer: <why>`, a desktop notification comes after
 half an hour. On Linux as a user service all missions together also have a memory cap (55 % of the memory and 20 % as

@@ -225,11 +225,15 @@ class GateCase(MissionCase):
 
     LIGHT, HEAVY = {"mb": 100, "cores": 0.1, "group": None}, {"mb": 5000, "cores": 99, "group": None}
 
+    @staticmethod
+    def turn(mb, cores, s=600):
+        return {"mb": mb, "cpu_s": cores * s, "s": s}
+
     def weighed(self, mb=100, cores=0.1, **limits):
         """A gate without a cap on the number of missions, for a mission of known weight."""
         self.limits.write_text(json.dumps(dict({"min_disk_mb": 0}, **limits)))
         g = self.gate()
-        g.meter.turns = [{"mb": mb, "cores": cores}] * vm.METER_TURNS
+        g.meter.turns = [self.turn(mb, cores)] * vm.METER_TURNS
         return g
 
     def test_light_missions_work_beside_the_heavy_ones(self):
@@ -237,7 +241,7 @@ class GateCase(MissionCase):
         self.other(**self.HEAVY)
         self.other(**self.HEAVY)
         self.assertIsNone(self.step_now(g))
-        g.meter.turns = [self.HEAVY] * vm.METER_TURNS
+        g.meter.turns = [self.turn(5000, 99)] * vm.METER_TURNS
         self.assertEqual(self.step_now(g), "2 heavy missions at work (other, other), the limit is 2")
 
     def test_an_unmeasured_mission_is_heavy(self):
@@ -297,55 +301,130 @@ class GateCase(MissionCase):
         self.other(**self.LIGHT)
         self.assertIn("the limit is 1", self.step_now(g))
 
+    def work(self, meter, *parts, mb=1000):
+        """One turn of `parts`: (seconds, processors in use)."""
+        meter.begin()
+        self.run_parts(meter, *parts, mb=mb)
+        meter.end()
+
+    def run_parts(self, meter, *parts, mb=1000):
+        """-> how often the others were told."""
+        told = 0
+        for seconds, cores in parts:
+            for _ in range(0, seconds, vm.METER_POLL):
+                told += meter.sample(self.now, mb, self.cpu)
+                self.now += vm.METER_POLL
+                self.cpu += vm.METER_POLL * cores
+        return told + meter.sample(self.now, mb, self.cpu)
+
+    def new_meter(self):
+        self.now, self.cpu = 1000, 500              # the clock and the unit's counter do not start at 0
+        patch = mock.patch.object(vm.os, "cpu_count", return_value=16)
+        patch.start()
+        self.addCleanup(patch.stop)
+        meter = vm.Meter(self.weighed().m, "/x")
+        self.assertEqual(meter.turns, [])
+        return meter
+
     def test_the_meter_learns_the_weight_from_the_last_turns(self):
-        m = self.weighed().m
-        meter = vm.Meter(m, "/x")
-        now = 0
+        meter = self.new_meter()
         for turn in range(vm.METER_TURNS):
             self.assertEqual(meter.weight(), {})
-            meter.begin(now)
-            for i in range(41):                     # 80 s at 3 processors
-                meter.sample(now + i * 2, 1000 + turn, (now + i * 2) * 3)
-            now += 100
-            meter.end(now)
+            self.work(meter, (80, 3), mb=1000 + turn)
         self.assertEqual(meter.weight(), {"mb": 1001, "cores": 3})
-        meter.begin(now)
-        self.assertTrue(meter.sample(now + 2, 3000, 0))         # more than expected: the others learn it at once
-        self.assertFalse(meter.sample(now + 4, 3100, 0))
-        self.assertEqual(vm.Meter(m, "/x").weight()["mb"], 3000)    # the runner was killed: the turn still counts
+        meter.begin()
+        self.assertTrue(meter.sample(self.now, 3000, self.cpu))     # more than expected: the others learn it at once
+        self.assertFalse(meter.sample(self.now, 3100, self.cpu))
+        m = mock.Mock(r=lambda name: meter.path)
+        self.assertEqual(vm.Meter(m, "/x").weight(), {"mb": 3000, "cores": 3})  # the runner was killed: the turn counts
+        meter.end()
         for _ in range(vm.METER_KEEP + 1):
-            now += 100
-            meter.end(now)
-            meter.begin(now)
-            meter.sample(now, 10, 0)
-        self.assertEqual(meter.weight()["mb"], 10)  # old peaks are forgotten
+            self.work(meter, (80, 0), mb=10)
+        self.assertEqual(meter.weight(), {"mb": 10, "cores": 0})    # old turns are forgotten
 
-    def test_a_short_burst_is_no_load_and_a_short_turn_no_measurement(self):
-        meter = vm.Meter(self.weighed().m, "/x")
-        meter.turns = []
-        meter.begin(0)
-        for i in range(16):
-            meter.sample(i * 2, 10, 0 if i < 14 else 30)       # 2 s at 15 processors
-        meter.end(30)
-        self.assertEqual((meter.turns, meter.live["cores"]), ([], 1))
-        meter.begin(40)
-        meter.end(70)
-        self.assertEqual(len(meter.turns), 1)
+    def test_builds_in_bursts_are_light_and_a_sustained_load_is_heavy(self):
+        meter = self.new_meter()
+        for _ in range(vm.METER_TURNS):
+            self.work(meter, (900, 0.3), (180, 10), (600, 0.3))
+        self.assertEqual((meter.weight()["cores"], vm.heavy(meter.weight())), (1.3, False))
+        for _ in range(vm.METER_KEEP):
+            self.work(meter, (900, 6))
+        self.assertTrue(vm.heavy(meter.weight()))
+
+    def test_one_short_turn_of_builds_does_not_make_a_mission_heavy(self):
+        meter = self.new_meter()
+        for _ in range(3):
+            self.work(meter, (900, 1))
+        self.work(meter, (120, 14))
+        self.assertFalse(vm.heavy(meter.weight()))
+
+    def test_the_running_turn_counts_by_its_length(self):
+        meter = self.new_meter()
+        for _ in range(vm.METER_TURNS):
+            self.work(meter, (600, 1))
+        meter.begin()
+        self.assertEqual(self.run_parts(meter, (300, 8), (300, 0), (300, 8), (300, 0)), 0)      # bursts: no flips
+        self.assertEqual(self.run_parts(meter, (3000, 8)), 1)       # it goes on and on: told once
+        self.assertTrue(vm.heavy(meter.weight()))
+
+    def test_the_first_seconds_of_a_turn_say_nothing(self):
+        meter = self.new_meter()
+        for _ in range(vm.METER_TURNS):
+            self.work(meter, (60, 1))
+        meter.begin()
+        self.assertEqual(self.run_parts(meter, (40, 16)), 0)
+        self.assertEqual(meter.weight()["cores"], 1)
+
+    def test_a_short_turn_is_no_measurement_and_the_wait_after_it_does_not_count(self):
+        meter = self.new_meter()
+        self.work(meter, (30, 6))
+        self.assertEqual(meter.turns, [])
+        self.assertFalse(meter.sample(self.now + 500, 9000, self.cpu))      # it waits for its turn
+        self.now += 1000
+        self.work(meter, (30, 2))
+        self.assertEqual(meter.turns, [self.turn(1000, 4, 60)])
+
+    def test_peaks_kept_by_an_older_runner_are_no_averages(self):
+        old = self.new_meter()
+        Path(old.path).write_text(json.dumps({"turns": [{"mb": 5337.6, "cores": 9.7}, {"mb": 97.7, "cores": 0.4}],
+                                              "live": {"mb": 6000, "cores": 8.0}}))
+        meter = vm.Meter(mock.Mock(r=lambda name: old.path), "/x")
+        self.assertEqual(meter.weight(), {"mb": 6000})              # the memory is known, the load is not
+        self.assertTrue(vm.heavy(meter.weight()))
+        for _ in range(vm.METER_TURNS):
+            self.assertNotIn("cores", meter.weight())
+            self.work(meter, (600, 1))
+        self.assertEqual(meter.weight(), {"mb": 6000, "cores": 1})
+
+    def test_runners_of_three_versions_share_the_gate(self):
+        g = self.weighed(cores=99)
+        with mock.patch.object(vm.os, "cpu_count", return_value=16):
+            self.other()                                            # 6.29: no weight
+            self.other(mb=100, cores=2.0, group=None)               # 6.30, a peak below the limit: light for certain
+            self.other(mb=100, cores=1.3, group=None)               # this version, an average
+            self.assertIsNone(self.step_now(g))
+            g.release()
+            g.clock.sleep(vm.GATE_SETTLE)
+            self.other(mb=100, cores=9.7, group=None)               # 6.30, a peak: heavy, as it is for itself
+            self.assertIn("2 heavy missions", self.step_now(g))
+            g.meter.turns = [self.turn(100, 1.3)] * vm.METER_TURNS
+            self.assertIsNone(self.step_now(g))
+        self.assertEqual(self.saved()["working"][-1]["cores"], 1.3)     # where a 6.30 runner looks for it
 
     def test_what_cannot_be_measured_stays_heavy(self):
         m = self.weighed().m
         for group in (None, "/x"):                  # no unit of its own; a unit whose numbers cannot be read
             meter = vm.Meter(m, group)
-            for now in range(0, 1000, 100):
-                meter.end(now)
-                meter.begin(now)
+            for _ in range(10):
+                meter.end()
+                meter.begin()
             self.assertEqual((meter.weight(), vm.Meter(m, group).turns), ({}, []))
 
     def test_a_growing_mission_tells_the_others(self):
         g = self.weighed()
         self.assertIsNone(self.step_now(g))
         g.meter.group = "/x"
-        g.meter.begin(0)
+        g.meter.begin()
         self.assertTrue(g.meter.sample(2, 9000, 0))
         g.locked(g.reweigh)
         self.assertEqual(self.saved()["working"][0]["mb"], 9000)

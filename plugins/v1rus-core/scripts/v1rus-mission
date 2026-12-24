@@ -103,11 +103,10 @@ GATE_SETTLE = 60                  # a mission joins the working ones this long a
 GATE_NOTIFY = 1800                # tell the person once when a mission waits for the machine this long
 GATE_PASSES = 3                   # so many turns light missions may take from memory the first in the queue waits for
 METER_POLL = 2                    # seconds between looks at what this mission uses
-METER_WINDOW = 30                 # processor use is averaged over this long: a short burst is no load
 METER_TURN = 60                   # a turn shorter than this says nothing about the mission
 METER_TURNS = 2                   # after so many measured turns the weight is known; until then the mission is heavy
-METER_KEEP = 5                    # the weight is the peak of so many last turns
-HEAVY_SHARE = 0.25                # a mission is heavy when it uses this share of the processor
+METER_KEEP = 5                    # the weight is the peak memory and the average processor use of so many last turns
+HEAVY_SHARE = 0.25                # a mission is heavy when it uses this share of the processor on average
 GATE_PATIENCE = 3600              # with no other mission at work, low memory is not waited out longer than this
 GATE_ERRORS = 5                   # so many failures in a row to use the queue file turn the gate off
 STARVED_RERUNS = 2                # so often a check the machine stopped (memory, disk) runs again by itself
@@ -1081,34 +1080,36 @@ def group_memory(group):
 
 
 class Meter:
-    """What this mission takes of the computer: the peak memory and processor use of its last turns, kept in
-    runtime/weight.json. Works for a runner in a unit of its own (Linux); elsewhere the weight stays unknown."""
+    """What this mission takes of the computer: the peak memory and the average processor use of its last turns, kept
+    in runtime/weight.json. Works for a runner in a unit of its own (Linux); elsewhere the weight stays unknown."""
 
     def __init__(self, m, group):
         self.path, self.group = m.r("weight.json"), group
         self.lock = threading.Lock()
-        self.turns, self.live, self.since, self.cpu = [], None, None, []
+        self.turns, self.live, self.on, self.last = [], None, False, None
         try:
             with open(self.path, encoding="utf-8") as f:
                 old = json.load(f)
-            self.turns = [{"mb": float(x["mb"]), "cores": float(x["cores"])}
-                          for x in old["turns"] + [old["live"]] if x and x["mb"]][-METER_KEEP:]     # live: the runner was killed
+            # live: the runner was killed. Runners before 6.31 kept a peak under "cores": only their memory counts.
+            self.turns = [{"mb": float(x["mb"]), "cpu_s": float(x.get("cpu_s", 0)), "s": float(x.get("s", 0))}
+                          for x in old["turns"] + [old["live"]] if x and x["mb"]][-METER_KEEP:]
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        self.told = self.peak()["mb"]
+        self.told = self.peak()
 
-    def begin(self, now):
+    def begin(self):
         if not self.group:                        # nothing is measured here: no turn may look like a light one
             return
         with self.lock:
             if not self.live:                     # too short a turn goes on into this one
-                self.live, self.since = {"mb": 0.0, "cores": 0.0}, now
-            self.cpu = []
+                self.live = {"mb": 0.0, "cpu_s": 0.0, "s": 0.0}
+            self.on, self.last = True, None       # the wait between two turns is no part of them
             self.save()
 
-    def end(self, now):
+    def end(self):
         with self.lock:
-            if self.live and self.live["mb"] and now - self.since >= METER_TURN:
+            self.on = False
+            if self.live and self.live["mb"] and self.live["s"] >= METER_TURN:
                 self.turns, self.live = (self.turns + [self.live])[-METER_KEEP:], None
                 self.save()
 
@@ -1119,43 +1120,54 @@ class Meter:
             pass
 
     def sample(self, now, mb, cpu_s):
-        """-> True when the weight grew enough for the others to know."""
+        """-> True when the weight changed enough for the others to know."""
         with self.lock:
-            if not self.live:
+            if not self.on:
                 return False
-            was = heavy(self.peak())
+            was = heavy(self.known())
             self.live["mb"] = max(self.live["mb"], mb)
-            self.cpu = [x for x in self.cpu if now - x[0] <= METER_WINDOW + METER_POLL] + [(now, cpu_s)]
-            t, c = self.cpu[0]
-            if now - t >= METER_WINDOW:
-                self.live["cores"] = max(self.live["cores"], (cpu_s - c) / (now - t))
-            after = self.peak()
-            if after["mb"] - self.told < 256 and heavy(after) == was:
+            if self.last:
+                self.live["s"] += now - self.last[0]
+                self.live["cpu_s"] += cpu_s - self.last[1]
+            self.last = now, cpu_s
+            if self.peak() - self.told < 256 and heavy(self.known()) == was:
                 return False
-            self.told = after["mb"]
+            self.told = self.peak()
             self.save()
             return True
 
     def peak(self):
-        seen = self.turns + ([self.live] if self.live else [])
-        return {k: max([x[k] for x in seen] or [0.0]) for k in ("mb", "cores")}
+        return max([x["mb"] for x in self.turns + ([self.live] if self.live else [])] or [0.0])
+
+    def known(self):
+        if len(self.turns) < METER_TURNS:
+            return {}
+        out = {"mb": round(self.peak(), 1)}
+        timed = [x for x in self.turns if x["s"] >= METER_TURN]
+        if len(timed) >= METER_TURNS:
+            if self.live and self.live["s"] >= METER_TURN:
+                timed.append(self.live)
+            # All the time of these turns together: a short turn, or the start of the running one, changes little.
+            out["cores"] = round(sum(x["cpu_s"] for x in timed) / sum(x["s"] for x in timed), 1)
+        return out
 
     def weight(self):
-        """{mb, cores}, or {} while too little was measured."""
+        """{mb, cores}; without what too few turns were measured for."""
         with self.lock:
-            return {k: round(v, 1) for k, v in self.peak().items()} if len(self.turns) >= METER_TURNS else {}
+            return self.known()
 
 
 def heavy(entry):
-    """Whether a mission loads the processor; one of unknown weight does."""
+    """Whether a mission loads the processor; one of unknown weight does. In gate.json the "cores" of a 6.30 runner are
+    a peak: it may count as heavy without need, as it does for itself, but never as light by mistake."""
     return entry.get("cores") is None or entry["cores"] >= (os.cpu_count() or 1) * HEAVY_SHARE
 
 
 class Gate:
-    """Missions of one user share the computer by load: a turn (one session with its checks) starts when the peaks
-    measured for the missions at work and for this one fit into the missions' memory, at most `heavy_missions` load
-    the processor, and memory and disk are free. An unmeasured mission counts as heavy. gate.json, under a file lock,
-    holds who works and who waits: first come, first served, but a light mission passes a heavy one that waits, freely
+    """Missions of one user share the computer by load: a turn (one session with its checks) starts when the memory
+    peaks measured for the missions at work and for this one fit into the missions' memory, at most `heavy_missions`
+    keep the processor loaded, and memory and disk are free. An unmeasured mission counts as heavy. gate.json, under a
+    file lock, holds who works and who waits: first come, first served, but a light mission passes a heavy one that waits, freely
     while that leaves the memory it needs, else GATE_PASSES times. A dead runner drops out by itself. Waiting costs no
     tokens."""
 
@@ -1172,7 +1184,7 @@ class Gate:
             threading.Thread(target=self.watch, daemon=True).start()
 
     def watch(self):
-        """Measure this mission while it works; tell the others when it turns out to need more than expected."""
+        """Measure this mission while it works; tell the others when it needs more memory or its load changed."""
         while self.dir:
             time.sleep(METER_POLL)
             try:
@@ -1290,7 +1302,7 @@ class Gate:
         """Start a turn, waiting for it when needed. A turn already held goes on, unless others wait: then they are
         first. False when a stop was requested meanwhile; Cut when the disk stays full."""
         started, logged, told, waited = self.clock.now(), None, False, False
-        self.meter.end(time.monotonic())
+        self.meter.end()
         while self.dir:
             if STOPPING or os.path.exists(self.m.r("stop.request")):
                 self.release()
@@ -1311,17 +1323,17 @@ class Gate:
             self.clock.sleep(GATE_POLL)
         if waited:
             self.log("the computer is free after %d min; going on" % ((self.clock.now() - started) // 60))
-        self.meter.begin(time.monotonic())
+        self.meter.begin()
         w = self.meter.weight()
-        if w and heavy(w) != self.said:
+        if "cores" in w and heavy(w) != self.said:
             self.said = heavy(w)
-            self.log("this mission is %s: up to %.1f GB of memory and %.1f processor cores" % (
+            self.log("this mission is %s: up to %.1f GB of memory, %.1f processor cores on average" % (
                 "heavy" if self.said else "light", w["mb"] / 1024, w["cores"]))
         return True
 
     def release(self):
         """End the turn, or leave the queue."""
-        self.meter.end(time.monotonic())
+        self.meter.end()
         def leave(st):
             for k in ("working", "waiting"):
                 st[k] = [x for x in st[k] if x["pid"] != os.getpid()]
