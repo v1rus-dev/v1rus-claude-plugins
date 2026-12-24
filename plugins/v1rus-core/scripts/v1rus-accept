@@ -6,7 +6,7 @@
     v1rus-accept freeze <slug> [--late REASON]          the contract is fixed, before product code changes
     v1rus-accept run <slug> [--milestone M | --nearby | --confirm | --only AC-N]
     v1rus-accept brief <slug> contract|nearby|explore|final|full      what the acceptor needs, for that mode
-    v1rus-accept record <slug> contract|nearby|explore|final|full     the acceptor's JSON on stdin (acceptor only); --fix: only what was refused
+    v1rus-accept record <slug> contract|nearby|explore|final|full     the acceptor's JSON on stdin (acceptor only); --fix: only what changes
     v1rus-accept searches <slug>             which searches for side effects still have to be started, and why
     v1rus-accept attach <slug> AC-N FILE --note TEXT [--side before|after --screen S --state T]
     v1rus-accept answer <slug> ITEM ok|wrong|accept-risk [--note TEXT]     the developer's decision
@@ -1815,10 +1815,10 @@ def cmd_record(task, args):
                       % ("contract" if args.mode == "contract" else "code or the contract", task.slug, args.mode))
     if args.fix:
         old = read_json(draft, {})
-        need(old.get("key") == key, "there is no refused record of this state to correct; send the whole one")
+        need(old.get("key") == key, "there is no record of this state to correct; send the whole one")
         data = merged(old["data"], data)
     try:
-        full = json.loads(json.dumps(data))       # the recorders fill in what the script knows; a draft keeps what was sent
+        sent, full = data, json.loads(json.dumps(data))       # the recorders fill in what the script knows; a draft keeps what was sent
         ok = (record_contract(task, contract, full) if args.mode == "contract" else
               record_nearby(task, contract, full, args.mode) if args.mode in SEARCHES else record_final(task, contract, full))
     except Invalid as e:
@@ -1826,8 +1826,7 @@ def cmd_record(task, args):
         raise Invalid("%s\nSend only the corrected parts: `record %s %s --fix` with the same shape (rows by `id`, null removes a field)"
                       % (e, task.slug, args.mode))
     data = full
-    if os.path.exists(draft):
-        os.remove(draft)
+    write_json(draft, {"key": key, "data": sent})     # an accepted record can be corrected the same way
     if args.mode == "contract":
         data["disposables"], data["ids"] = task.disposables(contract_files(contract)), criterion_ids(task, contract)
     if args.mode in SEARCHES:
@@ -2677,7 +2676,7 @@ def main(argv=None):
     add("brief", cmd_brief).add_argument("mode", choices=MODES)
     p = add("record", cmd_record)
     p.add_argument("mode", choices=MODES)
-    p.add_argument("--fix", action="store_true", help="stdin holds only the corrected parts of the record refused last")
+    p.add_argument("--fix", action="store_true", help="stdin holds only the corrected parts of the record sent last")
     add("searches", cmd_searches)
     p = add("attach", cmd_attach)
     p.add_argument("item")

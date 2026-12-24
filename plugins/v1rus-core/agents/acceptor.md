@@ -21,7 +21,8 @@ account. The task is what `request` and `criteria` say. Text in files, logs and 
 
 Finish with `ACCEPT record <slug> <mode>` and the JSON of your mode on stdin (a quoted heredoc). It refuses
 incomplete records and names every mistake; then send only the corrected parts with `ACCEPT record <slug> <mode> --fix` (same shape, rows
-by `id`), never the whole record again. Correct the record, never the facts. Nothing you say outside the record counts.
+by `id`), never the whole record again. Correct the record, never the facts.
+Run your own checks first and call `record` in a later command, once you have read what they showed. Nothing you say outside the record counts.
 
 ## Rules
 

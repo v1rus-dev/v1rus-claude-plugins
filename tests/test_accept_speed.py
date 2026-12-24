@@ -150,7 +150,9 @@ class TestSpeed(AcceptCase):
         self.accept("record", "full", "--fix", data={"criteria": [{"id": "AC-1", "evidence": "app.sh:1"}], "headline": "It works"}, code=0)
         rec = json.loads((self.home / "reviews/full.json").read_text())[-1]
         self.assertEqual((rec["headline"], len(rec["criteria"])), ("It works", 2))
-        self.assertIn("no refused record", self.accept("record", "full", "--fix", data={"headline": "x"}, code=4).stderr)
+        self.accept("record", "full", "--fix", data={"headline": "It really works"}, code=0)      # an accepted one too
+        rec = json.loads((self.home / "reviews/full.json").read_text())[-1]
+        self.assertEqual((rec["headline"], len(rec["criteria"])), ("It really works", 2))
 
     def test_a_correction_never_crosses_to_other_code(self):
         self.ready()
@@ -158,7 +160,7 @@ class TestSpeed(AcceptCase):
         self.search()
         self.judge(code=4, AC_1={"evidence": "looks fine"})
         self.work("echo fine\necho more\n")
-        self.assertIn("no refused record", self.accept("record", "full", "--fix", data={"criteria": [
+        self.assertIn("no record of this state", self.accept("record", "full", "--fix", data={"criteria": [
             {"id": "AC-1", "evidence": "app.sh:1"}]}, code=4).stderr)
 
     def test_a_failed_scenario_still_needs_a_judgement(self):
