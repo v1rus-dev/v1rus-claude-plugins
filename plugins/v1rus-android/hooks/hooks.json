@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-emulator-clean\" --hook",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreToolUse": [

@@ -223,12 +223,39 @@ class GateCase(MissionCase):
             self.assertEqual(mine, vm.process_id(os.getpid()))
             self.assertIsNone(vm.process_id(999999999))
 
+    def cap(self, show="", code=0):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(stdout=show, stderr="no bus\n", returncode=code)
+        with mock.patch.object(vm.subprocess, "run", run):
+            problem = vm.cap_missions()
+        return problem, [c[4:] for c in calls if "set-property" in c]
+
+    def test_the_cap_follows_the_computer_and_the_limits_file(self):
+        self.assertEqual(self.cap(), (None, [["v1rus.slice", "CPUWeight=30"],
+                                             ["v1rus-mission.slice", "MemoryMax=18022M", "MemorySwapMax=6553M"]]))
+        self.limits.write_text('{"max_memory_mb": 8000, "max_swap_mb": 0}')
+        self.assertEqual(self.cap()[1][1][1:], ["MemoryMax=8000M", "MemorySwapMax=0M"])
+        self.limits.write_text('{"max_memory_mb": 0}')
+        self.assertEqual(self.cap()[1][1][1:], ["MemoryMax=infinity", "MemorySwapMax=infinity"])
+
+    def test_the_cap_leaves_a_slice_the_person_configured(self):
+        own = "FragmentPath=/home/x/.config/systemd/user/v1rus-mission.slice\nDropInPaths=\n"
+        self.assertEqual(self.cap(own)[1], [["v1rus.slice", "CPUWeight=30"]])
+        ours = ("FragmentPath=\nDropInPaths=/usr/lib/systemd/user/slice.d/10-defaults.conf "
+                "/run/user/1/systemd/user.control/v1rus-mission.slice.d/50-MemoryMax.conf\n")
+        self.assertEqual(len(self.cap(ours)[1]), 2)
+        self.assertEqual(self.cap(code=1)[0], "no bus")
+
     def test_limits_file_is_checked(self):
-        self.limits.write_text('{"missions": 0, "min_memory_mb": "x", "min_disk_mb": 5}')
+        self.limits.write_text('{"missions": 0, "min_memory_mb": "x", "min_disk_mb": 5, "max_memory_mb": Infinity}')
         got = vm.machine_limits()
         self.assertGreaterEqual(got["missions"], 1)
         self.assertGreater(got["min_memory_mb"], 0)
         self.assertEqual(got["min_disk_mb"], 5)
+        self.assertLess(got["max_memory_mb"], 2**40)
 
     def test_a_check_killed_for_memory_runs_again(self):
         g = self.gate()
