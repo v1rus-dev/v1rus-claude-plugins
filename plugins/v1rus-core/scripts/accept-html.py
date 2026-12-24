@@ -80,6 +80,7 @@ RU = [(re.compile(rx, re.S), text) for rx, text in (
     (r"^expected result \(snapshot or fixture\) changed$", "изменён ожидаемый результат (снимок или данные)"),
     (r"^expected result \(snapshot or fixture\) deleted$", "удалён ожидаемый результат (снимок или данные)"),
     (r"^build file changed$", "изменён файл сборки"), (r"^build file added$", "добавлен файл сборки"), (r"^build file deleted$", "удалён файл сборки"),
+    (r"^existing test changed$", "изменён существующий тест"),
     (r"^changes how checks are run$", "меняет то, как запускаются проверки"),
     (r"^a complete `run` for this state of the code$", "полный запуск проверок на текущем коде"),
     (r"^the acceptor has not reviewed this version of the contract$", "приёмщик не смотрел эту версию контракта"),
@@ -288,6 +289,7 @@ def report(f, unproved, what_to_do):
     out.append(section(t["proved"], criteria(f, t, src)))
     out.append(section(t["nearby"], scenarios(f, t)))
     out.append(section(t["unproved"], open_items(f, t, unproved)))
+    out.append(section(t["tracked"], bullets(["%s — %s" % (a["title"], " ".join(x for x in (a.get("id"), a.get("url")) if x)) for a in f["tracked"]])))
     out.append(section(t["later"], bullets(f["later"])))
     out.append(section(t["details"], details(f, t), wrap=False))
     return page(f["headline"], f["language"], "".join(out), "'self' file:")

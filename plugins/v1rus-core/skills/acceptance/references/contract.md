@@ -40,7 +40,7 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 - **Below complexity 7 no permanent test is needed.** Put a disposable check into
   `<main checkout>/.claude/reports/<slug>/disposable/<path in the project>` and list the path in `"disposable": ["…"]`. The script lays it
   over the clean copy. It cannot replace a tracked file.
-- **Red proof** (`red`, at least one in a `bugfix`): the same check without the fix must fail with output matching `match`.
+- **Red proof** (`red`, at least one in a `bugfix`): the same check without the fix must fail with output matching `match`, a regular expression.
   `{"mode": "base", "overlay": ["<test file>"]}` runs it on the commit where the task started, with these files from the new commit.
   `{"mode": "revert", "restore": ["<fixed file>"]}` takes the new commit and restores the fixed files from the base, for a test that
   needs new API; `"patch": "<file in the task folder>"` instead of `restore` when fix and API share a file. Not known before the
@@ -68,5 +68,7 @@ opening interview; never invent a command. `setup`, `copy` and `capture` need th
 ## Limits worth knowing
 
 - A result belongs to the exact code, contract and disposable files. Any product commit needs a new `run` and a new judgement; changes in the task folder do not.
-- A check that failed and then passed on the same code is flaky and not proved. Make it stable, by a commit or an amendment of the command.
+- A check that failed and then passed on the same code is flaky and not proved. Make it stable, by a commit or an amendment of the command. A
+  service or device that was down is the usual cause: check that it answers inside the command, before the test.
+- Every existing test whose lines were changed or removed is shown to the acceptor and in the report; added tests are not.
 - "Before" pictures belong to the base, all other attachments to the current code.

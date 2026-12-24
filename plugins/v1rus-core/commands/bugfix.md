@@ -86,7 +86,7 @@ Write `debug.md`:
 - **Reproduction steps** — ordered, deterministic.
 - **Observed vs expected.**
 - **Root cause** — the code path with `file:line`, and why it misbehaves.
-- **Acceptance criteria** — `- **AC-1** — <observable behaviour>`: the bug is gone, and whatever else the report asks for.
+- **Acceptance criteria** — `- **AC-1** — <observable behaviour>`: AC-1 is always the bug itself; then whatever else the report asks for.
 - **Affected modules** and the **proposed fix** (one paragraph).
 - **Regression test target** — location per the stack profile, the project command that runs it,
   and the **red assertion**: what is compared, the value expected and the wrong value the bug gives today.
@@ -143,10 +143,10 @@ profile's finalizer checklist): fix only the root cause, minimal diff. Then loop
 Three iterations in a row without a new failure fixed → blocked: report the failing output and what was
 tried. Leave without green otherwise only on a stop condition: ask, record in Notes.
 
-Fill the pending `red` proof by an amendment (reason `planned`): the command, the test file as overlay, and the failing line of
-*Red proof* as `match`.
+Fill the pending `red` proof by an amendment (reason `planned`): the command, the test file as overlay, and a distinctive part of the failing
+line of *Red proof* as `match` (a regular expression: escape `( ) [ ] . * +`, or leave them out).
 
-**→ Milestone `fix`:** commit the production change and the regression test as `[<slug>] fix: <bug
+**→ Milestone `fix`:** commit the production change, the regression test and `acceptance.json` as `[<slug>] fix: <bug
 summary>`. Later fixes are amended into it.
 
 ## Phase 6 — Quality — `finalize` skill

@@ -10,9 +10,10 @@ An agent's statement that its work is done is not evidence. Two barriers, both r
 that a check really ran against the committed code; an independent **acceptor** judges whether the check proves the
 criterion. This catches overconfidence, shortcuts and forgetting, not deliberate forgery: the agent, the script and the evidence share one user.
 
-`ACCEPT` = `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-accept"`. Exit codes: 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL (finished,
+`ACCEPT` = `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-accept" --project "<absolute path of the project>"`. Exit codes: 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL (finished,
 waits for the developer), 4 INVALID (contract, settings, approval or arguments). Schema and examples:
-[`references/contract.md`](references/contract.md) — read it before writing a contract.
+[`references/contract.md`](references/contract.md) — read it before writing a contract. Connecting a tracker, a viewer or a
+device tool: [`references/adapters.md`](references/adapters.md); without them everything works.
 
 ## Flows
 
@@ -38,6 +39,7 @@ waits for the developer), 4 INVALID (contract, settings, approval or arguments).
 - A wrong check is corrected, not bypassed: raise `version`, add `{"version": 2, "criterion": "AC-1", "reason": "…"}` to `amendments`, commit,
   acceptor `contract` (light flow: the next `full` covers it). Filling a `pending` check or red proof has the reason `planned`.
   The report shows the first and the current form.
+- Files the developer had unfinished before `init` are remembered and do not count. Files not added to git stop nothing, but the report names them.
 - The work had to begin before the contract (a T0 that grew): `freeze --late "<reason>"`; the acceptor's `contract` review is then
   needed in the light flow too.
 - `run` says `approve` is needed → the commands come from settings, or from someone else's files. Show them to the developer
@@ -48,7 +50,7 @@ waits for the developer), 4 INVALID (contract, settings, approval or arguments).
 Always a new `v1rus-core:acceptor`, never a continued one, never you in its place: if the agent cannot run, the task is blocked. The
 prompt is fixed; fill in the brackets and **add nothing**, no summary of the work, no opinion, no hint:
 
-> Slug: `<slug>`. Mode: `<mode>`. ACCEPT: `python3 "<plugin root>/scripts/v1rus-accept"`. Project: `<absolute path>`.
+> Slug: `<slug>`. Mode: `<mode>`. ACCEPT: `python3 "<plugin root>/scripts/v1rus-accept" --project "<absolute path of the project>"`.
 > Follow your instructions for this mode. Your answer to me is at most five lines.
 
 Only the acceptor may call `record`; a hook refuses it from anyone else.

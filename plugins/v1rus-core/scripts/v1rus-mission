@@ -612,7 +612,7 @@ def head(project):
 def commit_bookkeeping(m, message):
     files = [os.path.relpath(m.p(n), m.project) for n in
              ("mission.json", "progress.md", "decisions.md", "failed.md", "blocker.md", "followups.md",
-              "history", "REPORT.md", "STATE.md", CONTRACT, "narrative.json")
+              "history", "REPORT.md", "STATE.md", CONTRACT, "narrative.json", "env.sh")
              if os.path.exists(m.p(n))]
     if not files:
         return
@@ -1277,6 +1277,12 @@ def accept_run(m, st, log, *args):
     return code in (0, 3), "\n".join(out.splitlines()[-40:])
 
 
+def contract_restored(m, st):
+    """An older contract is back in place: versions reviewed meanwhile must not count against it."""
+    if contracted(m):
+        accept(m, st, "restored")
+
+
 def contract_refused(m, st, old):
     """Why a session's change of the contract does not count, or None."""
     code, out = accept(m, st, "amendment", data=old or "")
@@ -1614,6 +1620,8 @@ def restore_protected(m, st, snap, session_step, n, clock, log):
         append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\nThe session changed %s; only a planning session "
                "may. The runner put them back. Report a wrong plan with `replan`, missing work with `done --found`.%s\n" % (
                    stamp(clock), session_step, n, ", ".join(changed), " The contract: " + why if why else ""))
+        if CONTRACT in changed:
+            contract_restored(m, st)
         rel = [os.path.relpath(m.p(x), m.project) for x in changed]
         git(m.project, "add", "--", *rel)
         git(m.project, "commit", "-q", "-m", "[%s] mission: restore %s after %s" % (m.slug, ", ".join(changed), session_step),
@@ -2150,6 +2158,7 @@ def restore_plan(m, st, base, session_step, n, errs, note, clock, log):
             git(m.project, "stash", "push", "--include-untracked", "-m", "mission %s: %s" % (m.slug, session_step))
             kept.append("uncommitted changes (including any from before it) are in `git stash list`")
         git(m.project, "reset", "-q", "--hard", base["sha"])
+        contract_restored(m, st)
     else:
         m.save(base["data"])
     what = "rejected" if errs else "blocked"

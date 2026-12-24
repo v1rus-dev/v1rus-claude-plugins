@@ -73,7 +73,8 @@ Read the logs, not only the verdicts. For every criterion: did the check really 
 of the thing under test or a hard-coded expected value? Try the behaviour yourself where you can.
 
 - `criteria`: `confirmed`, `not_proved`, `broken` (with how to reproduce it) or `obstacle` (you confirm the one the contract names).
-- `nearby`: one judgement for each scenario: `confirmed` (the result is what the script says), `not_proved`, or `older` (it failed
+- `nearby`: one judgement for each scenario: `confirmed` (the result is what the script says), `not_proved` (also when the script says "broken before"
+  only because the feature did not exist then: new behaviour that does not work is this task's failure), or `older` (it failed
   here, its base could not run, and you can show the problem is older).
 - `test_changes`: one for each listed change: `justified` or `unjustified`, with a reason. A deleted or weakened test is
   justified only by the request.
@@ -93,8 +94,8 @@ of the thing under test or a hard-coded expected value? Try the behaviour yourse
 ## Mode `full`: a small task in one call
 
 1. `ACCEPT brief <slug> nearby`, find the scenarios, `ACCEPT record <slug> nearby`.
-2. `ACCEPT run <slug> --nearby`. It also runs the scenarios of the `explore` acceptor when those are recorded; wait up to five
-   minutes for `reviews/explore.json` in the report home, then run without it and say so in your answer.
+2. `ACCEPT run <slug> --nearby --wait` with a tool timeout of 10 minutes: it waits up to five minutes for the scenarios of the `explore`
+   acceptor, then runs both lists. Still missing → say so in your answer.
 3. `ACCEPT brief <slug> full`, judge as in `final`, and as in `contract` whether each check could notice a failure
    (a check that could not is `not_proved`), `ACCEPT record <slug> full`.
 

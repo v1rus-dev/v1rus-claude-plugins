@@ -23,7 +23,7 @@ CALL_RX = re.compile(r"v1rus-accept['\"]?\s+(?:--\S+\s+\S+\s+)*['\"]?(record|ans
 VAR_RX = re.compile(r"(?:\$\{?\w*accept\w*\}?|(?:^|[;&|(\n])\s*accept)['\"]?\s+['\"]?(record|answer|approve)\b", re.I)
 OWN_RX = re.compile(r"\.claude/reports/[^/\s'\"]+/(?:reviews|runs|contracts)/|\.claude/reports/[^/\s'\"]+/(?:answers|finish|report|evidence)\.json"
                     r"|v1rus/approved\.json")
-WRITES_RX = re.compile(r">|\btee\b|\bsed\s+-\w*i|\b(?:cp|mv|rm|install|truncate|dd|ln)\b|\bopen\(|write_text|writeFile")
+WRITES_RX = re.compile(r"\btee\b|\bsed\s+-\w*i|\b(?:cp|mv|rm|install|truncate|dd|ln)\b|\bopen\([^)]*,\s*['\"][wax+]|write_text|writeFile")
 
 
 def deny(reason):
@@ -51,16 +51,21 @@ def pre_tool(event):
     elif hit:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason":
                           "This records your own decision (%s). Allow it only if you made it." % hit.group(1)}}))
-    elif OWN_RX.search(command) and WRITES_RX.search(re.sub(r"\d?>&\d|\d?>\s*/dev/null", "", command)):
+    elif OWN_RX.search(command) and (WRITES_RX.search(command) or
+                                     ">" in re.sub(r"\d?>&\d|[\d&]?>\s*/dev/null|'[^']*'|\"[^\"]*\"", "", command)):
         deny("The records of acceptance are written by v1rus-accept only.")
 
 
-def unfinished(cwd):
+def unfinished(cwd, known):
     """[(slug, what `finish --check` says, state)] of the current branch's tasks whose code is written."""
     def git(*args):
         r = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, timeout=5)
         return r.stdout.strip() if r.returncode == 0 else ""
     top, branch = git("rev-parse", "--show-toplevel"), git("rev-parse", "--abbrev-ref", "HEAD")
+    project = os.path.realpath(cwd)               # the project may be a subfolder of the repository
+    while top and project != os.path.realpath(top) and not os.path.isdir(os.path.join(project, ".claude", "tasks")):
+        project = os.path.dirname(project)
+    top = project if top else ""
     tasks = os.path.join(top, ".claude", "tasks")
     out = []
     for slug in sorted(os.listdir(tasks)) if top and os.path.isdir(tasks) else []:
@@ -77,11 +82,15 @@ def unfinished(cwd):
             continue
         if re.search(r"^- Status: blocked", state, re.M):
             continue
+        mark = hashlib.sha256((git("rev-parse", "HEAD") + slug).encode()).hexdigest()[:16]
+        if "ok-" + mark in known:                 # accepted at this commit: nothing to ask again
+            continue
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "v1rus-accept")
         r = subprocess.run([sys.executable, script, "finish", slug, "--check", "--project", top], capture_output=True, text=True, timeout=25)
         if r.returncode in (0, 3):
+            known.append("ok-" + mark)
             continue
-        out.append((slug, (r.stdout or r.stderr).strip(), hashlib.sha256((git("rev-parse", "HEAD") + slug).encode()).hexdigest()[:16]))
+        out.append((slug, (r.stdout or r.stderr).strip(), mark))
     return out
 
 
@@ -98,11 +107,14 @@ def stop(event):
             said = f.read().split()
     except OSError:
         said = []
-    new = [u for u in unfinished(event.get("cwd") or os.getcwd()) if u[2] not in said]
+    before = list(said)
+    new = [u for u in unfinished(event.get("cwd") or os.getcwd(), said) if u[2] not in said]
+    said += [u[2] for u in new]
+    if said != before:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(said[-50:]) + "\n")
     if not new:
         return
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join((said + [u[2] for u in new])[-50:]) + "\n")
     print(json.dumps({"decision": "block", "reason": "\n\n".join(
         "Task `%s` is not finished yet: %s\nContinue at the missing stage of the v1rus-core:acceptance skill, or write the blocked report "
         "(`v1rus-accept report %s --blocked ...`) when it cannot go on. If you are only waiting for the developer or a background job, say so and stop." % (
@@ -114,7 +126,7 @@ def session_start(event):
         return
     lines = ["v1rus task `%s` of this branch has code but is not accepted yet (%s). Mention it once, in one line; `/v1rus-core:feature` or "
              "`/bugfix` with the same task continues it." % (slug, why.splitlines()[1].strip(" -")[:120] if "\n" in why else why[:120])
-             for slug, why, _ in unfinished(event.get("cwd") or os.getcwd())]
+             for slug, why, _ in unfinished(event.get("cwd") or os.getcwd(), [])]
     if lines:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(lines[:3])}}))
 

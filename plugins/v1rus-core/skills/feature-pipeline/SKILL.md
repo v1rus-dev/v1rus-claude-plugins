@@ -452,7 +452,7 @@ PR unless asked). Close with the final message the `acceptance` skill describes.
 v1rus removes its own old files without being asked: `scripts/v1rus-clean` runs in the background at session
 start, at most once a day per repository, and after a finished mission. From `runtime/` of finished missions go
 build outputs over 5 MB after 3 days and the rest after 14; above 500 MB per project the oldest finished ones
-go first. From the report home (`.claude/reports/`) go logs and evidence 14 days after the task ended and the rest after 180. Files tracked by git, repositories and worktrees inside `runtime/`, and tasks that are open, blocked,
+go first. From the report home (`.claude/reports/`) go logs and videos 14 days after the task ended and the rest after 180. Files tracked by git, repositories and worktrees inside `runtime/`, and tasks that are open, blocked,
 paused or stopped are never touched.
 
 What else grows in this project you find yourself. Before the report commit run

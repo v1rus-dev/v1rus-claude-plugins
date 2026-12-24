@@ -56,6 +56,9 @@ class TestMissionAcceptance(MissionCase):
     def planned(self, *checks, steps=None, milestones=None, **extra):
         (self.proj / "app.sh").write_text("echo broken\n")
         (self.proj / ".gitignore").write_text(".claude/tasks/*/runtime/\n")
+        self.git("add", "app.sh", ".gitignore", *([".claude/acceptance.config.json"] if (self.proj / ".claude/acceptance.config.json").exists() else []))
+        self.git("commit", "-qm", "the project before the task")
+        self.git("branch", "-f", "main", "HEAD")
         d = self.mission(steps or [step("M1.S1")], milestones=milestones, **extra)
         self.accept("init", "--kind", "feature", "--flow", "mission", "--language", "en")
         c = json.loads((d / "acceptance.json").read_text())
@@ -176,6 +179,25 @@ class TestMissionAcceptance(MissionCase):
         self.assertIn("a change needs a higher `version`", self.task_file("runtime/said"))
         self.assertIn("a change needs a higher `version`", self.log())
         self.assertIn("two", (self.proj / TASK / "acceptance.json").read_text())
+
+    def test_a_refused_plan_takes_its_reviewed_amendment_with_it(self):
+        two = [milestone("M1", covers=["AC-1"]), milestone("M2", covers=["AC-2"])]
+        self.planned(check(milestone="M1"), check(milestone="M2"), milestones=two)
+        plan = ("sh:done:%s - <<'P'\nimport json\np='%s/mission.json'\nd=json.load(open(p))\nd['steps'].append({'id':'M2.S1','milestone':'M2','title':'t',"
+                "'acceptance':'ok','covers':['AC-2'],'check':'true','after':[]})\njson.dump(d,open(p,'w'))\nP\n" % (sys.executable, TASK))
+        stray = plan + self.amend(True) + "echo x > stray.txt; git add stray.txt; git commit -qm stray\n"
+        self.run_mission([BUILD, stray])
+        self.assertEqual(self.status(), "blocked", self.log())
+        self.run_mission([plan + "git commit -qam plan\n", "sh:done:echo '# more' >> app.sh; git add app.sh; git commit -qm s2", FINAL])
+        self.assertEqual(self.status(), "done", self.log())
+        self.assertEqual(json.loads((self.proj / TASK / "acceptance.json").read_text())["version"], 1)
+
+    def test_cleaning_rules_after_the_report_do_not_undo_it(self):
+        self.planned()
+        rules = ("mkdir -p .claude; echo '{\"storage\":{\"rebuildable\":[\"build\"]}}' > .claude/acceptance.config.json; "
+                 "git add .claude/acceptance.config.json; git commit -qm 'docs: mission report'\n")
+        self.run_mission([BUILD, FINAL + rules])
+        self.assertEqual(self.status(), "done", self.log())
 
     def test_without_a_contract_nothing_changes(self):
         self.mission([step("M1.S1")])

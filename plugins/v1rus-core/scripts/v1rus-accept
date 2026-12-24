@@ -12,6 +12,7 @@
     v1rus-accept approve <slug>                         allow this project's commands on this machine
     v1rus-accept report <slug> [--blocked REASON [--tried TEXT] [--question TEXT]]
     v1rus-accept finish <slug> [--check]
+    v1rus-accept adapters [--test]                      which outside programs are connected, and whether they answer
 
 Every command takes --project DIR (default: the current folder). Exit: 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL (waits for
 the developer), 4 INVALID.
@@ -23,6 +24,7 @@ report home, <main checkout>/.claude/reports/<slug>/, never committed. A result 
 tree without the task folder, the task's env.sh, the contract and its disposable files. A new subject needs new
 results. This catches overconfidence, shortcuts and forgetting; it cannot stop deliberate forgery, because the agent,
 the script and the evidence share one user. Standard library only; never calls a model or the network by itself.
+Outside programs (a tracker, a viewer, a device tool) connect through adapters: skills/acceptance/references/adapters.md.
 """
 
 import argparse
@@ -183,7 +185,7 @@ class Task:
             return os.path.join(state, "v1rus", "reports", name, self.slug)
         exclude = os.path.join(common, "info", "exclude")
         ours = self.prefix + ".claude/reports/"
-        if ours not in read_text(exclude).split():
+        if ours not in read_text(exclude).splitlines():
             os.makedirs(os.path.dirname(exclude), exist_ok=True)
             text = read_text(exclude)
             with open(exclude, "a", encoding="utf-8") as f:
@@ -229,7 +231,7 @@ class Task:
         cfg = read_json(path)
         if not isinstance(cfg, dict):
             raise Invalid("%s is not a JSON object" % CONFIG)
-        for k, kind in (("setup", str), ("capture", str), ("workspace", str), ("copy", list), ("tests", dict), ("nearby", dict)):
+        for k, kind in (("setup", str), ("capture", str), ("workspace", str), ("copy", list), ("tests", dict), ("nearby", dict), ("adapters", dict)):
             if k in cfg and not isinstance(cfg[k], kind):
                 raise Invalid("%s: %s has the wrong type" % (CONFIG, k))
         t = cfg.get("timeout_min", 30)
@@ -242,12 +244,18 @@ class Task:
     def product_id(self, commit="HEAD"):
         """Identity of the product: every file of the commit outside the task folder, and the task's env.sh."""
         out = git(self.top, "ls-tree", "-r", "-z", "--full-tree", commit)
+        cfg = self.prefix + CONFIG                 # what may be cleaned up says nothing about the product
+        out = "\0".join(x if x.partition("\t")[2] != cfg else settings_id(self.show(commit, cfg)) for x in out.split("\0"))
         rows = [x for x in out.split("\0") if x and (not x.partition("\t")[2].startswith(self.rel + "/")
                                                      or x.partition("\t")[2] == self.rel + "/env.sh")]
         return digest("\0".join(rows).encode("utf-8", "surrogateescape"))
 
     def subject(self, contract, commit="HEAD"):
-        return digest([self.product_id(commit), contract_id(contract), self.disposables(contract_files(contract))])[:16]
+        return digest([self.product_id(commit), self.contract_key(contract), self.disposables(contract_files(contract))])[:16]
+
+    def contract_key(self, contract):
+        """What a review of the contract is bound to: its content and the texts of the criteria."""
+        return digest([contract_id(contract), self.criteria(contract)])[:16]
 
     def disposables(self, names):
         out = {}
@@ -256,15 +264,37 @@ class Task:
             out[n] = digest(open(path, "rb").read()) if os.path.isfile(path) and not os.path.islink(path) else None
         return out
 
-    def dirty(self):
-        """Changed or untracked product files: everything but the task folders."""
+    def dirty(self, everything=False):
+        """Changed product files outside the task folders that nobody accounts for: not the developer's own unfinished ones,
+        which were there at `init` or which the mission runner vouches for, as long as they stay as they were. Untracked files
+        stop nothing (the checks run on a clean copy, where they are missing); the report names them."""
         out = git(self.top, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
         skip = self.prefix + ".claude/tasks/"
         try:                                      # the mission runner vouches for the developer's own unfinished files
             known = set(json.loads(os.environ.get("V1RUS_ACCEPT_KNOWN_DIRTY") or "[]"))
         except ValueError:
             known = set()
-        return sorted(x[3:] for x in out.split("\0") if x and not x[3:].startswith(skip) and x[3:] not in known)
+        rows = [(x[:2], x[3:]) for x in out.split("\0") if x and not x[3:].startswith(skip)]
+        if everything:
+            return sorted(p for _, p in rows)
+        known |= {p for p, h in read_json(self.h("dirty.json"), {}).items() if h == self.file_id(p)}
+        return sorted(p for kind, p in rows if kind != "??" and p not in known)
+
+    def untracked(self):
+        mine = read_json(self.h("dirty.json"), {})
+        out = git(self.top, "ls-files", "-z", "--others", "--exclude-standard")
+        return sorted(p for p in out.split("\0") if p and not p.startswith(self.prefix + ".claude/") and p not in mine)
+
+    def is_ancestor(self, a, b):
+        return subprocess.run(["git", "-C", self.top, "merge-base", "--is-ancestor", a, b], env=GIT_ENV,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+    def file_id(self, rel):
+        path = os.path.join(self.top, rel)
+        if os.path.islink(path) or not os.path.isfile(path):
+            return "-"
+        with open(path, "rb") as f:
+            return digest(f.read())
 
     def default_branch(self):
         name = git(self.top, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False)
@@ -279,8 +309,7 @@ class Task:
         """(commit, note): where the task started, or the merge-base after the default branch was merged in or the
         branch was rebased."""
         stored, head, default = contract.get("base") or "", self.head(), self.default_branch()
-        ancestor = lambda a, b: subprocess.run(["git", "-C", self.top, "merge-base", "--is-ancestor", a, b], env=GIT_ENV,
-                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        ancestor = self.is_ancestor
         known = re.fullmatch(r"[0-9a-f]{40,64}", stored) and ancestor(stored, head)
         mb = (git(self.top, "merge-base", head, default, check=False) or "").strip() if default else ""
         if known and (not mb or mb == head or ancestor(mb, stored)):
@@ -322,6 +351,15 @@ class Task:
 
     def mission(self):
         return read_json(self.p("mission.json"))
+
+
+def settings_id(text):
+    """The settings without `storage`; "" when nothing else is in them."""
+    try:
+        cfg = {k: v for k, v in json.loads(text or "{}").items() if k != "storage"}
+    except (ValueError, AttributeError):
+        cfg = text
+    return "settings " + digest(cfg) if cfg else ""
 
 
 def criteria_of(text):
@@ -477,7 +515,7 @@ def validate(contract, criteria, cwd, milestones=None):
         errs.append("%s: in the requirements, not in the contract" % i)
     for i in sorted(set(ids) - set(criteria)):
         errs.append("%s: in the contract, not in the requirements" % i)
-    red = manual = False
+    red = False
     for x in c["criteria"]:
         if not x["checks"]:
             errs.append("%s: has no check" % x["id"])
@@ -499,7 +537,6 @@ def validate(contract, criteria, cwd, milestones=None):
             errs += text_errors(label, x, "screen", "proves", "fails_if") + picture_errors(label, x)
         elif kind == "manual":
             errs += text_errors(label, x, "ask", "why")
-            manual = True
         elif c.get("flow") != "mission":
             errs.append("%s: pending is for missions only" % label)
         elif not x.get("milestone"):
@@ -510,8 +547,14 @@ def validate(contract, criteria, cwd, milestones=None):
             errs.append("%s: obstacle says what prevents the check and what was tried" % label)
         if "milestone" in x and milestones is not None and x["milestone"] not in milestones:
             errs.append("%s: unknown milestone %s" % (label, x["milestone"]))
-    if c.get("kind") == "bugfix" and not red and not manual:
-        errs.append("a bugfix needs a check with `red` (the regression test fails without the fix)")
+    first = [x.get("type") for x in c["criteria"][0]["checks"]] if c["criteria"] else []
+    if c.get("kind") == "bugfix" and not red and ("manual" not in first or "command" in first):
+        errs.append("a bugfix needs a check with `red` (the regression test fails without the fix); only when AC-1, the bug itself, is "
+                    "`manual` because no test can reach it, there is none")
+    if c.get("language") not in L:
+        errs.append("language is one of %s" % ", ".join(L))
+    if not isinstance(c.get("base"), str):
+        errs.append("base is the commit `init` wrote")
     am = c.get("amendments", [])
     if not isinstance(am, list) or not all(isinstance(a, dict) and isinstance(a.get("version"), int)
                                            and str(a.get("reason") or "").strip() for a in am):
@@ -578,15 +621,19 @@ def by_someone_else(task, rel):
     return bool(authors - {me})
 
 
+def unapproved_settings(task):
+    return [x for x in unapproved(task, None) if x[0] in ("setup", "capture", "copy", "adapters")]
+
+
 def unapproved(task, contract):
     """[(what, text)] of commands that need the developer's one-time approval on this machine."""
     cfg, items = task.config(), []
-    for k in ("setup", "capture", "copy"):
+    for k in ("setup", "capture", "copy", "adapters"):
         if cfg.get(k):
             items.append((k, json.dumps(cfg[k], ensure_ascii=False)))
     if os.path.exists(task.p("env.sh")) and by_someone_else(task, task.rel + "/env.sh"):
         items.append(("env.sh", read_text(task.p("env.sh"))))
-    if by_someone_else(task, task.rel + "/acceptance.json"):
+    if contract and by_someone_else(task, task.rel + "/acceptance.json"):
         items.append(("contract", "\n".join(x["run"] for _, _, x in checks_of(contract) if x.get("run"))))
     known = read_json(approvals_file(), {}).get(project_key(task), [])
     return [(k, text) for k, text in items if digest([k, text]) not in known]
@@ -631,6 +678,103 @@ def clean_text(task, text, env):
     return runner.redact(text)
 
 
+# --------------------------------------------------------------------------- adapters
+
+CAPABILITIES = ("capture", "tracker", "show")
+ADAPTER_SECONDS = 20
+
+
+def adapter(task, capability):
+    """(command, where it comes from) of the outside program for a capability: the project's settings (approved by the
+    developer), else the developer's own ~/.config/v1rus/adapters.json, else (None, None)."""
+    cfg = task.config().get("adapters", {})
+    if isinstance(cfg.get(capability), str) and cfg[capability].strip():
+        if any(k == "adapters" for k, _ in unapproved_settings(task)):
+            return None, None                     # nothing from a repository runs before the developer allowed it
+        return cfg[capability], "project"
+    own = read_json(os.path.join(os.path.dirname(approvals_file()), "adapters.json"), {})
+    a = own.get(capability) if isinstance(own, dict) else None
+    if isinstance(a, dict):
+        here = {os.path.realpath(task.project), os.path.dirname(project_key(task))}
+        projects = a.get("projects")
+        if isinstance(projects, list) and not here & {os.path.realpath(os.path.expanduser(str(p))) for p in projects}:
+            return None, None
+        a = a.get("command")
+    return (a, "personal") if isinstance(a, str) and a.strip() else (None, None)
+
+
+def call_adapter(task, capability, command, payload, seconds=ADAPTER_SECONDS, cwd=None):
+    """`<command> <capability>`, JSON in, JSON out. -> (answer, None) or (None, why not). Never raises."""
+    data = runner.redact(json.dumps(dict({"protocol": "v1rus.adapter/v1", "capability": capability, "project": task.project,
+                                          "slug": task.slug}, **payload), ensure_ascii=False))
+    p = None
+    try:
+        with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            inp.write(data.encode("utf-8", "replace"))
+            inp.seek(0)
+            p = subprocess.Popen([shutil.which("bash") or "bash", "-c", command + ' "$@"', "v1rus", capability], cwd=cwd or task.project,
+                                 stdin=inp, stdout=out, stderr=err, env=GIT_ENV, **runner.detached_kwargs(console=True))
+            try:
+                code = p.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                return None, "no answer in %g s" % seconds
+            out.seek(0)
+            err.seek(0)
+            said = out.read(65536).decode("utf-8", "replace")
+            if code:
+                return None, "exit %d: %s" % (code, runner.redact(one_line(tail(err.read(65536).decode("utf-8", "replace"), 1)))[:200])
+            answer = json.loads(said) if said.strip() else {}
+            return (answer, None) if isinstance(answer, dict) else (None, "the answer is not a JSON object")
+    except (OSError, ValueError) as e:
+        return None, one_line(str(e))[:200]
+    finally:
+        if p and p.returncode is None:
+            runner.kill_tree(p.pid)
+            p.wait()
+
+
+def tell(task, capability, event, key, payload):
+    """Send an event once (`key` is its identity). What came back, or why nothing did, goes to adapters.json of the report
+    home. A failure is only noted: it changes no verdict and is tried again with the next event of the same key."""
+    command, _ = adapter(task, capability)
+    if not command:
+        return
+    path = task.h("adapters.json")
+    sent = read_json(path, [])
+    same = lambda s: (s.get("to"), s["event"], s["key"]) == (capability, event, key)
+    if any(same(s) and s["ok"] for s in sent):
+        return
+    answer, why = call_adapter(task, capability, command, dict(payload, event=event, key=key))
+    item = {"to": capability, "event": event, "key": key, "at": now(), "ok": why is None, "title": one_line(payload.get("title"))[:200]}
+    if why:
+        item["error"] = why
+        print("note: the %s adapter failed (%s); nothing depends on it" % (capability, why), file=sys.stderr)
+    else:
+        item.update({k: one_line(str(answer[k]))[:300] for k in ("id", "url") if answer.get(k)})
+    write_json(path, [s for s in sent if not same(s)] + [item])
+
+
+def defects(task, e, blocked):
+    """Problems that stay open: older ones found nearby, accepted risks, and what a blocked task leaves broken."""
+    out = []
+    open_ = ("fail", "error") if blocked else ()
+    for n in e["nearby"]:
+        if n["verdict"] in ("pre_existing", "risk") + open_:
+            s = n["scenario"]
+            out.append({"title": s["scenario"], "origin": "pre-existing" if n["verdict"] == "pre_existing" else "neighbour", "actual": n.get("reason") or "",
+                        "expected": s["check"].get("proves") or s["scenario"], "steps": [s["check"].get("run") or s["check"].get("ask") or ""],
+                        "evidence": s.get("link") or s.get("hypothesis") or ""})
+    for c in e["criteria"]:
+        for r in c["checks"]:
+            if r["verdict"] in ("risk",) + open_:
+                x = r["check"]
+                out.append({"title": x.get("proves") or x.get("ask") or c["text"], "origin": "in-scope", "actual": r.get("reason") or "", "expected": c["text"],
+                            "steps": [x.get("run") or x.get("ask") or ""], "evidence": r.get("log") and task.h(r["log"]) or ""})
+    for d in out:                                 # the same command or place, whatever words describe it
+        d["fingerprint"] = digest([d["steps"], re.sub(r":\d+", "", d["evidence"]) if d["origin"] != "in-scope" else [task.slug, d["title"]]])[:16]
+    return out
+
+
 # --------------------------------------------------------------------------- clean copies
 
 class Copies:
@@ -653,7 +797,10 @@ class Copies:
     def drop(self, path):
         git(self.task.top, "worktree", "remove", "--force", "--force", path, check=False)
         shutil.rmtree(path, ignore_errors=True)
-        git(self.task.top, "worktree", "prune", check=False)
+        # Only our own entry: a general `prune` would also forget the user's worktrees on a disk that is not mounted now.
+        for entry in glob.glob(os.path.join(glob.escape(project_key(self.task)), "worktrees", "*", "gitdir")):
+            if read_text(entry).strip() == os.path.join(path, ".git"):
+                shutil.rmtree(os.path.dirname(entry), ignore_errors=True)
 
     def get(self, commit, tag="run"):
         """The project folder inside a copy of `commit`. `tag` separates copies that are changed afterwards."""
@@ -721,7 +868,7 @@ def overlay(task, names, project):
 
 
 def shell(task, command, cwd, env, minutes, log=None):
-    """Run a command with bash. -> (exit code or None on a timeout, redacted output, seconds)"""
+    """Run a command with bash. -> (exit code or None on a timeout, output with whatever it says, seconds)"""
     bash = shutil.which("bash")
     if not bash:
         raise Invalid("bash is needed to run checks (on Windows: Git Bash)")
@@ -746,13 +893,14 @@ def shell(task, command, cwd, env, minutes, log=None):
             data += b"\n[... %d bytes left out ...]\n" % (size - LOG_CAP) + out.read()
         else:
             data = out.read()
-    text = clean_text(task, data.decode("utf-8", "replace"), env)
+    raw = data.decode("utf-8", "replace")        # compared as it is, stored only without secrets
+    text = clean_text(task, raw, env)
     if log:
         os.makedirs(os.path.dirname(log), exist_ok=True)
         with open(log, "w", encoding="utf-8") as f:
             f.write("$ %s\n%s\n[%s after %.1f s]\n" % (clean_text(task, command, env), text,
                                                       "stopped" if code is None else "exit %d" % code, time.time() - start))
-    return code, text, round(time.time() - start, 1)
+    return code, raw, round(time.time() - start, 1)
 
 
 def tail(text, n=15):
@@ -761,10 +909,25 @@ def tail(text, n=15):
 
 # --------------------------------------------------------------------------- executing checks
 
-def junit(project, pattern):
-    """Counts of the JUnit XML files matching a glob, or None without a readable one."""
-    found, out = False, {"tests": 0, "failed": 0, "skipped": 0, "failures": []}
+def test_reports(project, pattern):
+    """JUnit files matching a glob that a run may have made: inside the project, not tracked, and test reports by content."""
+    tracked = set((git(project, "ls-files", "-z", check=False) or "").split("\0"))
+    out = []
     for path in glob.glob(os.path.join(glob.escape(project), pattern), recursive=True):
+        rel = os.path.relpath(path, project)
+        if os.path.isfile(path) and os.path.realpath(path) == os.path.join(os.path.realpath(project), rel) and rel.replace(os.sep, "/") not in tracked:
+            with open(path, "rb") as f:
+                if b"<testsuite" in f.read(65536):
+                    out.append(path)
+    return out
+
+
+def junit(project, pattern, since=0):
+    """Counts of the JUnit XML files matching a glob and written since then, or None without a readable one."""
+    found, out = False, {"tests": 0, "failed": 0, "skipped": 0, "failures": []}
+    for path in test_reports(project, pattern):
+        if os.path.getmtime(path) < since - 2:    # kept by the build although it was deleted before, or could not be
+            continue
         try:
             root = ET.parse(path).getroot()
         except (ET.ParseError, OSError):
@@ -787,12 +950,12 @@ def execute(task, x, project, env, minutes, log):
     """Run one command check. -> {verdict: pass|fail|error, reason, exit, seconds, tests?, output}"""
     tests = x["expect"].get("tests")
     if tests:
-        for path in glob.glob(os.path.join(glob.escape(project), tests["report"]), recursive=True):
-            if os.path.isfile(path):
-                os.remove(path)                   # a report of an earlier run must not count
+        for path in test_reports(project, tests["report"]):
+            os.remove(path)                       # a report of an earlier run must not count
+    start = time.time()
     code, out, seconds = shell(task, x["run"], project, env, minutes, log)
     res = {"exit": code, "seconds": seconds, "output": out}
-    count = junit(project, tests["report"]) if tests else None
+    count = junit(project, tests["report"], start) if tests else None
     if count:
         for f in count["failures"]:
             f["text"] = clean_text(task, f["text"], env)
@@ -811,6 +974,8 @@ def execute(task, x, project, env, minutes, log):
         if code:
             return dict(res, verdict="error", reason="exit %d although no test failed" % code)
         return dict(res, verdict="pass", reason="%d tests passed" % ran)
+    if code in (126, 127):                        # the shell found no such program: says nothing about the product
+        return dict(res, verdict="error", reason="exit %d" % code)
     if code:
         return dict(res, verdict="fail", reason="exit %d" % code)
     if not re.search(x["expect"]["output"], out):
@@ -853,7 +1018,7 @@ def prove_red(task, contract, label, x, copies, env, minutes, log):
         return False, "without the fix the check passes too, so it does not show the bug"
     if x["expect"].get("tests") and not res.get("tests", {}).get("failed"):
         return False, "without the fix no test failed (%s)" % res["reason"]
-    if not re.search(red["match"], said):
+    if not re.search(red["match"], said) and red["match"] not in said:
         return False, "without the fix it failed for another reason than %r" % red["match"]
     return True, "fails without the fix, as recorded"
 
@@ -897,6 +1062,18 @@ def cmd_run(task, args):
         raise Invalid(why)
     if not contract.get("frozen"):
         raise Invalid("the contract is not frozen (v1rus-accept freeze %s)" % task.slug)
+    try:
+        if contract_id(task.working()) != contract_id(contract):
+            raise Invalid("acceptance.json has changes that are not committed; `run` uses the committed one")
+    except OSError:
+        pass
+    env_sh = task.p("env.sh")
+    if os.path.exists(env_sh) and task.show("HEAD", task.rel + "/env.sh") != read_text(env_sh):
+        raise Invalid("env.sh is not committed as it is; commit it with the task")
+    if contract["flow"] == "light" and not os.path.exists(task.h("contracts", "%d.json" % contract["version"])):
+        keep_version(task, contract)              # nobody reviews an amendment here before the run
+    if re.search(r"^- Status: blocked", read_text(task.p("STATE.md")), re.M):
+        set_status(task, "in progress")
     waiting = unapproved(task, contract)
     if waiting:
         raise Invalid("needs the developer's approval on this machine: v1rus-accept approve %s\n%s" % (
@@ -905,12 +1082,15 @@ def cmd_run(task, args):
     if dirty:
         raise Invalid("uncommitted product files: %s. Only what is committed is accepted." % ", ".join(dirty[:10]))
     if args.nearby:
+        until = time.time() + 300
+        while args.wait and time.time() < until and not all(task.record_for(k, task.subject(contract)) for k in ("nearby", "explore")):
+            time.sleep(3)
         return run_nearby(task, contract)
     order = milestones_of(task) or []
     if args.milestone and args.milestone not in order:
         raise Invalid("unknown milestone %s" % args.milestone)
     todo = [(cid, label, x) for cid, label, x in checks_of(contract) if (not args.only or args.only in (cid, label))
-            and (not args.milestone or x["type"] == "command" and due(x, args.milestone, order))]
+            and (not args.milestone or x["type"] in ("command", "pending") and due(x, args.milestone, order))]
     mode = "milestone" if args.milestone else "only" if args.only else "confirm" if args.confirm else "full"
     if args.only and not todo:
         raise Invalid("no check %s" % args.only)
@@ -937,7 +1117,7 @@ def new_run(task, contract, mode):
 
 def check_key(task, x):
     """The same command with the same expectation and disposable files: what `flaky` compares."""
-    return digest([x.get("run"), x.get("expect"), task.disposables(x.get("disposable", []))])[:16]
+    return digest([" ".join(str(x.get("run")).split()), x.get("expect"), task.disposables(x.get("disposable", []))])[:16]
 
 
 def do_run(task, contract, todo, mode):
@@ -989,7 +1169,7 @@ def capture(task, command, x, state, project, env, minutes, log):
         out = os.path.join(tmp, "shot.png")
         code, text, _ = shell(task, command, project, dict(env, V1RUS_SCREEN=x["screen"], V1RUS_STATE=state, V1RUS_OUT=out), minutes, log)
         if code != 0:
-            return None, "the capture command %s" % ("was stopped after %g min" % minutes if code is None else "failed (exit %d): %s" % (code, tail(text, 1)))
+            return None, "the capture command %s" % ("was stopped after %g min" % minutes if code is None else "failed (exit %d): %s" % (code, clean_text(task, tail(text, 1), env)))
         if not os.path.isfile(out):
             return None, "the capture command wrote no picture"
         with open(out, "rb") as f:
@@ -998,20 +1178,37 @@ def capture(task, command, x, state, project, env, minutes, log):
         return (None, "the capture command wrote %s" % why) if why else (store(task, data, ".png"), None)
 
 
+def capture_by_adapter(task, command, x, state, side, project, minutes):
+    """As capture(), through an outside tool. It may have to build and install first, so it gets the time of a check."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "shot.png")
+        _, why = call_adapter(task, "capture", command, {"screen": x["screen"], "state": state, "side": side, "workdir": project, "out": out},
+                              minutes * 60, project)
+        if why or not os.path.isfile(out):
+            return None, "the capture adapter: %s" % (why or "no picture")
+        with open(out, "rb") as f:
+            data = f.read()
+        why = picture_problem(data)
+        return (None, "the capture adapter: %s" % why) if why else (store(task, data, ".png"), None)
+
+
 def take_pictures(task, x, copies, env, minutes, log, result):
     """The pictures a command can take: [{state, side, file | problem}]."""
-    out, command = [], task.config().get("capture")
+    out, command, tool = [], task.config().get("capture"), None
     if not command:
-        return out
+        tool, _ = adapter(task, "capture")
+        if not tool:
+            return out
     for n, state in enumerate(x.get("states", ["default"])):
         for side in ("after", "before") if "before" in x["compare"] else ("after",):
             where = "%s.%d.%s.log" % (log[:-4], n + 1, side)
             try:
                 project = copies.get(result["commit"] if side == "after" else result["base"], "capture")
-                file, why = capture(task, command, x, state, project, env, minutes, task.h(where))
+                file, why = capture(task, command, x, state, project, env, minutes, task.h(where)) if command else \
+                    capture_by_adapter(task, tool, x, state, side, project, minutes)
             except Unable as e:
                 file, why = None, one_line(clean_text(task, str(e), env))
-            out.append({"state": state, "side": side, "log": where, **({"file": file} if file else {"problem": why})})
+            out.append({"state": state, "side": side, **({"log": where} if command else {}), **({"file": file} if file else {"problem": why})})
     return out
 
 
@@ -1048,6 +1245,14 @@ def judge_pictures(task, x, taken, attached, commit):
     return "needs_human", "", rows
 
 
+def flaky(row, result, runs):
+    """A pass after a failure of the same command on the same code proves nothing."""
+    failed = [r["id"] for r in runs if r.get("product") == result["product"] for c in r["checks"]
+              if c.get("key") == row["key"] and (c["verdict"] in ("fail", "pre_existing") or c.get("flaky"))]
+    if row["verdict"] == "pass" and failed:
+        row.update(verdict="not_proved", flaky=True, reason="flaky: it failed on the same code in run %s" % failed[0])
+
+
 def one_check(task, contract, label, x, copies, env, minutes, log, runs, result):
     if x["type"] == "screenshot" and not x.get("obstacle"):
         taken = take_pictures(task, x, copies, env, minutes, log, result)
@@ -1062,11 +1267,7 @@ def one_check(task, contract, label, x, copies, env, minutes, log, runs, result)
     project = copies.get(result["commit"])
     overlay(task, x.get("disposable", []), project)
     row = dict(execute(task, x, project, env, minutes, task.h(log)), log=log, key=check_key(task, x))
-    failed = [r["id"] for r in runs if r.get("product") == result["product"] for c in r["checks"]
-              if c.get("key") == row["key"] and c["verdict"] == "fail" or c.get("flaky") and c.get("key") == row["key"]
-              and r.get("product") == result["product"]]
-    if row["verdict"] == "pass" and failed:
-        row.update(verdict="not_proved", flaky=True, reason="flaky: it failed on the same code in run %s" % failed[0])
+    flaky(row, result, runs)
     red = x.get("red")
     if red and red["mode"] == "pending" and row["verdict"] == "pass":
         row.update(verdict="not_proved", reason="the failure without the fix is not shown yet (red is pending)")
@@ -1126,6 +1327,7 @@ def run_nearby(task, contract):
         raise Invalid("no nearby scenarios are recorded for this state of the code")
     cfg, env, start = task.config(), check_env(task), time.time()
     minutes, result = cfg.get("timeout_min", 30), new_run(task, contract, "nearby")
+    earlier = task.runs()
     result["files"], result["scenarios"] = task.disposables(scenario_files(task, subject)), digest([s for _, s in found])
     with only_one(task):
         copies = Copies(task, contract, cfg, env)
@@ -1141,7 +1343,8 @@ def run_nearby(task, contract):
                 try:
                     project = copies.get(result["commit"])
                     overlay(task, x.get("disposable", []), project)
-                    row.update(execute(task, x, project, env, minutes, task.h(log)), log=log)
+                    row.update(execute(task, x, project, env, minutes, task.h(log)), log=log, key=check_key(task, x))
+                    flaky(row, result, earlier)
                     if row["verdict"] == "fail":
                         try:
                             old = copies.get(result["base"])
@@ -1185,7 +1388,7 @@ def test_changes(task, contract):
         if new.startswith(self_tasks(task)) and new != task.rel + "/env.sh":
             continue
         what = []
-        if new == task.prefix + CONFIG or new == task.rel + "/env.sh":
+        if new == task.prefix + CONFIG and settings_id(task.show(base, new)) != settings_id(task.show(commit, new)) or new == task.rel + "/env.sh":
             what.append("changes how checks are run")
         if hit(globs, old) and status == "D":
             what.append("test file deleted")
@@ -1200,6 +1403,9 @@ def test_changes(task, contract):
             n = len(claims.findall(was)) - len(claims.findall(is_))
             if n > 0:
                 what.append("%d assertion(s) fewer" % n)
+            left = is_.splitlines()
+            if not what and status != "A" and any(line.strip() and line not in left for line in was.splitlines()):
+                what.append("existing test changed")
         if status != "A" and (hit(snaps, old) or hit(snaps, new)):
             what.append("expected result (snapshot or fixture) %s" % ("deleted" if status == "D" else "changed"))
         if hit(builds, new) or hit(builds, old):
@@ -1336,7 +1542,7 @@ def cmd_record(task, args):
         raise Invalid("uncommitted product files: %s" % ", ".join(task.dirty()[:10]))
     if args.mode == "contract":
         ok = record_contract(task, contract, data)
-        key = contract_id(contract)
+        key = task.contract_key(contract)
     else:
         key = task.subject(contract)
         ok = record_nearby(task, contract, data, args.mode) if args.mode in ("nearby", "explore") else record_final(task, contract, data)
@@ -1368,7 +1574,7 @@ def nearby_run(task, subject):
 
 def contract_accepted(task, contract):
     """Why the contract does not count yet, or None."""
-    review = task.record_for("contract", contract_id(contract))
+    review = task.record_for("contract", task.contract_key(contract))
     if review:
         return None if review["ok"] else "the acceptor rejected the contract"
     late = (contract.get("frozen") or {}).get("late")
@@ -1432,7 +1638,7 @@ def evaluate(task, contract):
         j = nj.get(s["id"])
         if j and j["verdict"] == "older":
             row.update(verdict="pre_existing", reason=j["reason"])
-        elif j and j["verdict"] == "not_proved" and row["verdict"] in ("pass", "needs_human", "unverified"):
+        elif j and j["verdict"] == "not_proved" and row["verdict"] in ("pass", "needs_human", "unverified", "pre_existing"):
             row.update(verdict="not_proved", reason=j["reason"])
         apply_answer(row, answers.get(s["id"]))
         nearby.append(row)
@@ -1492,7 +1698,7 @@ L = {
            "side_before": "Было", "side_after": "Стало", "side_design": "Макет", "side_diff": "Разница", "side_by_side": "Рядом",
            "diff_note": "Чёрное — без изменений.", "taken_by_agent": "снято агентом", "more": "Ещё снимки", "details": "Подробности",
            "commands": "Команда и лог", "was_wrong": "Без исправления проверка падает", "now_right": "Сейчас проходит", "log_note": "Логи хранятся 14 дней.",
-           "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
+           "untracked": "Не добавлены в git: %s", "tracked": "Записано в трекер", "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
            "steps": "Шаги", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
            "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
            "by_author": "от автора", "by_you": "ваше решение", "red": "без исправления падает", "log": "лог", "look": "посмотрите и скажите, верно ли",
@@ -1514,7 +1720,7 @@ L = {
            "side_before": "Before", "side_after": "After", "side_design": "Design", "side_diff": "Difference", "side_by_side": "Side by side",
            "diff_note": "Black means no change.", "taken_by_agent": "taken by the agent", "more": "More pictures", "details": "Details",
            "commands": "Command and log", "was_wrong": "Without the fix the check fails", "now_right": "Now it passes", "log_note": "Logs are kept for 14 days.",
-           "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
+           "untracked": "Not added to git: %s", "tracked": "Recorded in the tracker", "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
            "steps": "Steps", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
            "too_big": "Pictures left out: %d, the file would be too big.",
            "by_author": "from the author", "by_you": "your decision", "red": "fails without the fix", "log": "log", "look": "look and say whether it is right",
@@ -1574,6 +1780,7 @@ def facts(task, contract, blocked=None):
     author = read_json(task.p("narrative.json"), {})
     author = {k: [one_line(x) for x in author.get(k, []) if isinstance(x, str)] for k in ("how", "technical")} if isinstance(author, dict) else {}
     done = sum(1 for c in e["criteria"] if c["verdict"] == "pass")
+    files = task.untracked()
     waits = sum(1 for c in e["criteria"] if c["verdict"] in ("needs_human", "unverified"))
     runs = task.runs()
     calls = [r for k in MODES for r in task.records(k)]
@@ -1588,7 +1795,8 @@ def facts(task, contract, blocked=None):
             "try_it": final.get("try_it", []), "tester": final.get("tester", {}), "differences": final.get("differences", []),
             "none": {k: (task.record_for(k, subject) or {}).get("none_because") for k in ("nearby", "explore")},
             "left_out": [one_line(x) for k in ("nearby", "explore") for x in (task.record_for(k, subject) or {}).get("left_out", [])],
-            "decisions": noted_lines(task), "later": left_over(task), "author": author, "amended": amended(task, contract),
+            "tracked": [a for a in read_json(task.h("adapters.json"), []) if a["event"] == "defect.found" and (a.get("id") or a.get("url"))],
+            "decisions": noted_lines(task), "later": left_over(task) + ([t["untracked"] % ", ".join(files[:10])] if files else []), "author": author, "amended": amended(task, contract),
             "late": (contract.get("frozen") or {}).get("late"), "commit": task.head(), "language": contract["language"], "at": now(),
             "branch": (git(task.top, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip(), "title": title(task),
             "excerpts": {x["file"]: read_text(task.h(x["file"])).splitlines()[:30] for c in e["criteria"] for r in c["checks"] for x in r["files"]
@@ -1662,6 +1870,8 @@ def render_md(f):
     out.append("")
     if f["decisions"]:
         out += ["## " + t["decisions"], ""] + ["- " + md(x) for x in f["decisions"]] + [""]
+    if f["tracked"]:
+        out += ["## " + t["tracked"], ""] + ["- %s — %s" % (md(a["title"]), md(" ".join(x for x in (a.get("id"), a.get("url")) if x))) for a in f["tracked"]] + [""]
     if f["later"]:
         out += ["## " + t["later"], ""] + ["- " + md(x) for x in f["later"]] + [""]
     if any(f["author"].values()):
@@ -1759,6 +1969,9 @@ def cmd_report(task, args):
         contract, blocked = task.committed(), None
         check_contract(task, contract)
         refuse_secrets(task)
+    if blocked or not evaluate(task, contract)["missing"]:
+        for d in defects(task, evaluate(task, contract), blocked):
+            tell(task, "tracker", "defect.found", d["fingerprint"], dict(d, language=contract["language"], commit=task.head()))
     f = facts(task, contract, blocked)
     write_text(task.p("REPORT.md"), runner.redact(render_md(f)))
     write_text(task.h("REPORT.html"), runner.redact(pages.report(f, not_verified(f), what_to_do)))
@@ -1772,8 +1985,21 @@ def cmd_report(task, args):
                                        "verdict": f["verdict"], "headline": f["headline"]})
     if blocked:
         set_status(task, "blocked")
+        ended(task, f, "task.blocked", {"question": blocked["question"]})
     print("\n".join(paths))
     return PASS
+
+
+def ended(task, f, event, more):
+    """The end of a task for the tracker, and its page for the viewer; each once per state of the code."""
+    e, page = f["e"], task.h("REPORT.html")
+    shots = [task.h(p[k]) for c in e["criteria"] for r in c["checks"] for p in r.get("pictures", []) for k in ("before", "after") if p.get(k)]
+    key = "%s-%s" % (e["subject"], event)
+    tell(task, "tracker", event, key, dict({
+        "title": f["headline"], "summary": f["summary"], "verdict": f["verdict"], "count": f["count"], "language": f["language"], "branch": f["branch"],
+        "commit": f["commit"], "report": page, "pictures": shots[:12],
+        "waiting": [{"item": i, "ask": what_to_do(i, r, f["t"])} for i, r in e["waiting"] if r["verdict"] in ("needs_human", "unverified")]}, **more))
+    tell(task, "show", event, key, {"title": f["headline"], "path": page})
 
 
 def write_text(path, text):
@@ -1825,6 +2051,7 @@ def cmd_finish(task, args):
     if not args.check:
         write_json(task.h("finish.json"), {"subject": e["subject"], "commit": task.head(), "verdict": OVERALL[e["exit"]], "waiting": n, "at": now()})
         set_status(task, line)
+        ended(task, facts(task, contract), "task.finished", {})
     print("%s: %s" % (line, read_json(task.h("report.json"), {}).get("headline", "")))
     return e["exit"]
 
@@ -1844,16 +2071,33 @@ def set_status(task, text):
 
 # --------------------------------------------------------------------------- the other commands
 
+def starting_point(task):
+    """Where this task's work began: the newest of the last accepted task on the branch and the fork from a main branch.
+    Work committed before `init` is inside it, so the late contract and the changed tests show."""
+    head, found = task.head(), []
+    refs = ["refs/%s%s" % (w, b) for b in ("main", "master", "develop") for w in ("remotes/origin/", "heads/")] + ["refs/remotes/origin/HEAD"]
+    for ref in refs:
+        found.append((git(task.top, "merge-base", "HEAD", ref, check=False) or "").strip())
+    for path in glob.glob(os.path.join(glob.escape(os.path.dirname(task.home)), "*", "finish.json")):
+        found.append(str(read_json(path, {}).get("commit") or ""))
+    best = None
+    for sha in found:
+        if re.fullmatch(r"[0-9a-f]{40,64}", sha) and task.is_ancestor(sha, head) and (best is None or task.is_ancestor(best, sha)):
+            best = sha
+    return best or head
+
+
 def cmd_init(task, args):
     if os.path.exists(task.p("acceptance.json")):
         raise Invalid("the contract exists: %s/acceptance.json" % task.rel)
     contract = {"schema": SCHEMA, "slug": task.slug, "version": 1, "kind": args.kind, "flow": args.flow, "language": args.language,
-                "base": task.head(), "criteria": [], "amendments": []}
+                "base": starting_point(task), "criteria": [], "amendments": []}
     ids = task.criteria(contract)
     if not ids:
         raise Invalid("write the criteria first (`- **AC-1** — ...` in requirements.md, or debug.md for a bug)")
     contract["criteria"] = [{"id": i, "checks": []} for i in ids]
     write_json(task.p("acceptance.json"), contract)
+    write_json(task.h("dirty.json"), {p: task.file_id(p) for p in task.dirty(everything=True)})
     print("%s/acceptance.json: %d criteria, base %s; report home %s" % (task.rel, len(ids), contract["base"][:10], task.home))
     return PASS
 
@@ -1879,7 +2123,7 @@ def cmd_freeze(task, args):
         raise Invalid("product files changed before the contract: %s. Use --late \"<reason>\" when the work had to begin first."
                       % ", ".join(early[:10]))
     if contract["flow"] != "light" or args.late:
-        review = task.record_for("contract", contract_id(contract))
+        review = task.record_for("contract", task.contract_key(contract))
         if not review or not review["ok"]:
             raise Invalid("the acceptor has to accept the contract first (mode contract)")
     refuse_secrets(task)
@@ -1889,6 +2133,8 @@ def cmd_freeze(task, args):
     write_json(task.p("acceptance.json"), contract)
     keep_version(task, contract)
     print("frozen, version %d; commit it before the product code" % contract["version"])
+    tell(task, "tracker", "task.started", "start", {"title": title(task), "kind": contract["kind"], "language": contract["language"],
+                                                    "criteria": [{"id": i, "text": x} for i, x in task.criteria(contract).items()]})
     waiting = unapproved(task, contract)
     if waiting:
         print("the developer has to allow on this machine: v1rus-accept approve %s (%s)" % (task.slug, ", ".join(k for k, _ in waiting)))
@@ -1911,9 +2157,19 @@ def cmd_amendment(task, args):
         told = len(old.get("amendments", []))
         if new.get("amendments", [])[:told] != old.get("amendments", []) or new.get("base") != old.get("base") or new["flow"] != old.get("flow"):
             raise Invalid("earlier amendments, base and flow stay as they are")
-    review = task.record_for("contract", contract_id(new))
+    review = task.record_for("contract", task.contract_key(new))
     if not review or not review["ok"]:
         raise Invalid("the acceptor has not accepted this version (mode contract)")
+    return PASS
+
+
+def cmd_restored(task, args):
+    """For the mission runner, after it put an older contract back: the versions above it never counted."""
+    version = task.working()["version"]
+    for path in glob.glob(os.path.join(glob.escape(task.h("contracts")), "*.json")):
+        name = os.path.basename(path)[:-5]
+        if name.isdigit() and int(name) > version:
+            os.remove(path)
     return PASS
 
 
@@ -1977,18 +2233,38 @@ def cmd_attach(task, args):
 def cmd_answer(task, args):
     contract = task.committed()
     check_contract(task, contract)
-    e = evaluate(task, contract)
+    e, was = evaluate(task, contract), read_json(task.h("finish.json"), {})
     known = {i for c in e["criteria"] for i in [c["id"]] + [r["label"] for r in c["checks"]]}
     known |= {n["id"] for n in e["nearby"]} | {t["id"] for t in e["test_changes"]}
     if args.item not in known:
         raise Invalid("no item %s; there are %s" % (args.item, ", ".join(sorted(known))))
     item = {"item": args.item, "answer": args.answer, "note": runner.redact(one_line(args.note)), "for": e["subject"], "at": now()}
+    later = was.get("subject") not in (None, e["subject"]) and not e["final"]
+    if later:                                     # the code moved on since; the answer is about what the report showed
+        item["for"] = was["subject"]
     write_json(task.h("answers.json"), read_json(task.h("answers.json"), []) + [item])
-    was = read_json(task.h("finish.json"), {})
+    if later:
+        print("recorded for the accepted state %s; its report stays as it was" % was["commit"][:10])
+        return PASS if args.answer != "wrong" else FAIL
     cmd_report(task, argparse.Namespace(blocked=None, tried=None, question=None))
     if was.get("subject") == e["subject"] or args.answer != "wrong":
         return cmd_finish(task, argparse.Namespace(check=False))
     return FAIL
+
+
+def cmd_adapters(task, args):
+    if unapproved_settings(task) and task.config().get("adapters"):
+        print("the project's adapters wait for the developer's approval (v1rus-accept approve <slug>)")
+    code = PASS
+    for capability in CAPABILITIES:
+        command, where = adapter(task, capability)
+        line = "%-8s %s" % (capability, "%s (%s)" % (command, where) if command else "not connected")
+        if command and args.test:
+            _, why = call_adapter(task, capability, command, {"event": "ping"})
+            line += " — " + (why or "answers")
+            code = ERROR if why else code
+        print(line)
+    return code
 
 
 def cmd_approve(task, args):
@@ -2014,12 +2290,16 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(prog="v1rus-accept", description=__doc__.split("\n")[0])
+    ap.add_argument("--project", default=os.getcwd())
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def add(name, fn):
+    def add(name, fn, slug=True):
         p = sub.add_parser(name)
-        p.add_argument("slug")
-        p.add_argument("--project", default=os.getcwd())
+        if slug:
+            p.add_argument("slug")
+        else:
+            p.set_defaults(slug="none")
+        p.add_argument("--project", default=argparse.SUPPRESS)
         p.set_defaults(fn=fn)
         return p
     p = add("init", cmd_init)
@@ -2028,12 +2308,15 @@ def main(argv=None):
     p.add_argument("--language", choices=tuple(L), default="ru")
     add("validate", cmd_validate)
     add("freeze", cmd_freeze).add_argument("--late")
-    g = add("run", cmd_run).add_mutually_exclusive_group()
+    p = add("run", cmd_run)
+    p.add_argument("--wait", action="store_true", help="with --nearby: up to five minutes for both searches to be recorded")
+    g = p.add_mutually_exclusive_group()
     g.add_argument("--milestone")
     g.add_argument("--only")
     g.add_argument("--nearby", action="store_true")
     g.add_argument("--confirm", action="store_true")
     add("amendment", cmd_amendment)
+    add("restored", cmd_restored)
     add("brief", cmd_brief).add_argument("mode", choices=MODES)
     add("record", cmd_record).add_argument("mode", choices=MODES)
     p = add("attach", cmd_attach)
@@ -2048,6 +2331,7 @@ def main(argv=None):
     p.add_argument("answer", choices=("ok", "wrong", "accept-risk"))
     p.add_argument("--note", default="")
     add("approve", cmd_approve)
+    add("adapters", cmd_adapters, slug=False).add_argument("--test", action="store_true")
     p = add("report", cmd_report)
     p.add_argument("--blocked")
     p.add_argument("--tried")

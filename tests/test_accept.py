@@ -86,11 +86,13 @@ class AcceptCase(unittest.TestCase):
     def save(self, contract):
         self.put(".claude/tasks/demo/acceptance.json", json.dumps(contract))
 
-    def start(self, *checks, flow="light", kind="feature", freeze=True, late=None, language="en"):
+    def start(self, *checks, flow="light", kind="feature", freeze=True, late=None, language="en", fork=True):
         """Criteria AC-1.. with one list of checks each, frozen and committed."""
         name = "debug.md" if kind == "bugfix" else "requirements.md"
         self.put(".claude/tasks/demo/" + name, "# Demo task\n\n" + "".join("- **AC-%d** — criterion %d\n" % (i + 1, i + 1)
                                                                            for i in range(len(checks))))
+        if fork:                                   # what a test committed so far is the state the task starts from
+            self.git("branch", "-f", "main", "HEAD")
         self.accept("init", "--kind", kind, "--flow", flow, "--language", language, code=0)
         c = self.contract()
         for crit, x in zip(c["criteria"], checks):
@@ -264,9 +266,9 @@ class TestRun(AcceptCase):
         self.start(command("cat helper.txt"))
         self.work()
         self.put("helper.txt", "fine\n")
-        self.assertIn("uncommitted product files: helper.txt", self.accept("run", code=4).stderr)
-        self.put(".git/info/exclude", ".claude/reports/\nhelper.txt\n")
-        self.accept("run", code=1)
+        self.accept("run", code=1)                          # the copy has no such file
+        self.put("app.sh", "echo almost fine\n")
+        self.assertIn("uncommitted product files: app.sh", self.accept("run", code=4).stderr)
 
     def test_a_disposable_check(self):
         self.start(command("bash probe/p.sh", disposable=["probe/p.sh"]))

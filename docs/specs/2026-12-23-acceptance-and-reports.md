@@ -589,12 +589,13 @@ tool. Without any adapter everything above works.
 | Capability | v1rus gives | Adapter returns | Without it |
 |---|---|---|---|
 | `capture` | screen, state, output path | a PNG | pictures attached by the agent, or an obstacle |
-| `tracker` | events `task.started`, `task.finished`, `defect.found` | id and link | the report only |
+| `tracker` | events `task.started`, `task.finished`, `task.blocked`, `defect.found` | id and link | the report only |
 | `show` | path of `REPORT.html` | — | a link in chat |
 
 - **Order:** project settings, then the developer's `~/.config/v1rus/adapters.json`, then nothing. Personal adapters are never
   written into a repository or required from colleagues.
-- **Protocol:** `<command> <capability>` with JSON on stdin and JSON on stdout, 20 seconds. A tool available only through MCP
+- **Protocol:** `<command> <capability>` with JSON on stdin and JSON on stdout, 20 seconds (`capture`: the time of a check, it may
+  have to build). Adapters named in project settings need the developer's approval like every other command from a repository. A tool available only through MCP
   is used by the agent, and its pictures are labelled accordingly.
 - **Failure of an adapter never changes a verdict or stops a task;** the report mentions it.
 - **Local tracker.** `defect.found` is sent for pre-existing problems found nearby and for problems of the task that stay open
@@ -667,6 +668,28 @@ started by hand.
 1. The storage periods and the 500 MB limit; two failed rounds before a task is blocked; five scenarios per nearby search.
 2. A secret found in the task folder holds the runner's push until the developer looks.
 3. Reports with pictures exist on one machine only.
+
+### Refined after an independent review (2026-12-24)
+
+The review ran the script against itself; every point has a test in `tests/test_accept_holes.py` or `test_accept_mission.py`.
+Where this list and the text above differ, this list holds.
+
+- **Base.** `init` takes the newest of the fork from main/master/develop and the last accepted commit on the branch, not `HEAD`.
+  Work committed before the contract is therefore visible: it needs `--late` and its changed tests are judged.
+- **Untracked files** stop nothing, because the checks run on a clean copy; the report names them. Files the developer had
+  modified before `init` are remembered and stop nothing while they stay as they were.
+- **Changed tests.** Any existing test file with removed or changed lines is listed, not only one with fewer assertions.
+- **Old problems.** The acceptor can lower `pre_existing` to `not_proved`: a new feature that is broken also fails on the base.
+- **Flaky** also covers nearby scenarios, and whitespace in a command does not make it another check.
+- **A review of the contract** is bound to the texts of the criteria as well as to the checks.
+- **`red`** may be missing in a bugfix only when AC-1, the bug itself, is `manual`.
+- **A `pending` check** fails the milestone it belongs to.
+- **Uncommitted** changes of `env.sh` or of the contract make `run` INVALID.
+- **Exit 126/127** (no such program) is `error` and never counts as a first failure.
+- **The `storage` key** of the settings is not part of the product: writing cleanup rules after acceptance keeps it valid.
+- **Copied secrets** are removed from what is stored; the comparison uses the real output.
+- **Deleting** is limited to untracked JUnit files inside the project; the script removes only its own worktree entry.
+- **A refused mission plan** takes its contract amendment with it (`v1rus-accept restored`).
 
 ## Out of Scope
 
