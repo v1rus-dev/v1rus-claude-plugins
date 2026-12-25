@@ -19,7 +19,8 @@ progress.md, decisions.md, failed.md, blocker.md, followups.md, history/ (commit
 Milestones run in order; only the active one has detailed steps (a milestone without steps gets a
 `plan:<M>` session first). Each step runs as `claude -p "/v1rus-core:mission-step <slug>"` in a new
 session; the runner verifies it itself (a new commit, no product file left uncommitted, the step's quick check,
-and after `final` every milestone check once more). A step's check only shows that nothing is broken; the
+and after `final` every milestone check once more). With a contract (acceptance.json) it also runs the acceptance checks
+due by a milestone, and after `final` all of them; the mission is done only when `v1rus-accept finish` agrees. A step's check only shows that nothing is broken; the
 milestone's check is the proof. A step check that runs too long is stopped and runs at the end of the milestone. The same failure three times blocks the step. The branch
 is pushed after every finished milestone and when the mission ends or blocks, never after a single step; a
 value that looks like a secret in the task folder's unpushed commits holds the push. The runner's bookkeeping
@@ -28,7 +29,8 @@ otherwise it is a commit of its own. A step may split itself
 into sub-steps or report found work the plan missed; found work and failing checks queue a
 `replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
 a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
-outages, resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
+outages, shares the computer with the other missions (see Gate: admitted by the memory and processor each was measured
+to need, with enough memory and disk before each session; Linux, macOS, Windows), resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
 or by work the developer added) or the cost cap is reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
 a person when nothing else in the milestone can run (or at once for `blocked --halt`). Standard library
 only; Linux and macOS, Windows best effort (no desktop notification).
@@ -43,8 +45,11 @@ new session (setsid) and ends with the launching session's cgroup or process tre
 
 import argparse
 import datetime as dt
+import errno
 import hashlib
+import glob
 import json
+import locale
 import os
 import re
 import shlex
@@ -55,6 +60,7 @@ import subprocess
 import sys
 import secrets
 import tempfile
+import threading
 import time
 import uuid
 
@@ -80,21 +86,39 @@ DEFAULT_BUDGET = {
     "max_replans": 3,             # replan sessions of a milestone in a row (no step done between) before a pause
     "growth_factor": 2,           # a milestone's scope (and the milestone count) past this x planned -> pause;
                                   # sub-steps of a split and work the developer added are not growth
+    "growth_accepts": 1,          # so often per mission the runner accepts a grown plan itself and goes on; then it pauses
     "cost_usd": 0,                # 0: no cap; else pause once the sessions cost this much
     "close_min_lines": 300,       # a milestone diff smaller than this is reviewed at final, not by close:<M>
 }
 PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")   # only planning sessions change them
+CONTRACT = "acceptance.json"      # how the criteria are proved: changed only by an amendment the acceptor accepted
 SAME_FAILURE = 3                  # the same failure this often on one step or milestone blocks it, commits or not
+REPAIR_STEPS = 2          # steps one repair of a red milestone check may add without counting as growth
 NET_POLL = 60                     # seconds between network checks while it is down (a TCP connect, no tokens)
 NET_LOG_EVERY = 1800              # a "still down" log line this often while the outage lasts
 LIMIT_POLL = 900                  # retry interval when a limit's reset time cannot be parsed
 RESET_MARGIN = 120
+GATE_POLL = 5                     # seconds between looks at the machine while a mission waits for its turn
+GATE_SETTLE = 60                  # a mission joins the working ones this long after another did: its memory shows first
+GATE_NOTIFY = 1800                # tell the person once when a mission waits for the machine this long
+GATE_PASSES = 3                   # so many turns light missions may take from memory the first in the queue waits for
+METER_POLL = 2                    # seconds between looks at what this mission uses
+METER_TURN = 60                   # a turn shorter than this says nothing about the mission
+METER_TURNS = 2                   # after so many measured turns the weight is known; until then the mission is heavy
+METER_SAVE = 60                   # the running turn reaches the disk this often, for the case the runner is killed
+METER_KEEP = 5                    # the weight is the peak memory and the average processor use of so many last turns
+HEAVY_SHARE = 0.25                # a mission is heavy when it uses this share of the processor on average
+GATE_PATIENCE = 3600              # with no other mission at work, low memory is not waited out longer than this
+GATE_ERRORS = 5                   # so many failures in a row to use the queue file turn the gate off
+STARVED_RERUNS = 2                # so often a check the machine stopped (memory, disk) runs again by itself
+DEATHS = 3                        # the runner or its session killed this often on one step without a commit: pause
 
 RATE_RX = re.compile(r"usage limit|session limit|weekly limit|rate.?limit|limit reached|hit your .{0,20}limit", re.I)
 NET_RX = re.compile(
     r"unable to connect|no response from api|socket|timed? ?out|timeout|econn|enotfound|eai_again|"
     r"network|overloaded|stream idle|stalled|server_error|api error:? *5\d\d|status(?: code)?:? *5\d\d|"
     r"\b5\d\d (?:internal|bad gateway|service unavailable|gateway timeout)|connection (?:reset|refused|error)", re.I)
+LIMIT_WORDS_CAP = 12              # polls in a row for a limit known only by its wording
 TRANSIENT_CAP = 5                 # consecutive "network" endings while the network is up -> a normal failed attempt
 AUTH_RX = re.compile(r"authenticat|oauth|not logged in|log ?in again|account_on_hold|invalid api key|\b401\b|\b403\b", re.I)
 BILLING_RX = re.compile(r"billing|credit balance|out of credits|payment", re.I)
@@ -123,9 +147,14 @@ class Clock:
         if self.fake:
             self.t += max(0.0, seconds)
             return
-        end = time.time() + max(0.0, seconds)
-        while not STOPPING and time.time() < end:   # a stop must not wait out a usage-limit sleep of hours
-            time.sleep(min(1.0, end - time.time()))
+        last = time.time()                        # wall clock: time the computer was suspended counts too
+        end = last + max(0.0, seconds)
+        while not STOPPING and last < end:        # a stop must not wait out a usage-limit sleep of hours
+            time.sleep(min(1.0, end - last))
+            now = time.time()
+            if now < last:                        # the clock was set back: so is the end
+                end -= last - now
+            last = now
 
 
 # --------------------------------------------------------------------------- paths and files
@@ -271,6 +300,14 @@ def validate(data, ac=None, removed=(), strict=True):
         errs.append("model must be a model name, an alias or \"session\"")
     if not isinstance(data.get("pause_between_milestones", False), bool):
         errs.append("pause_between_milestones must be true or false")
+    limits = data.get("budget")
+    if limits is not None and not isinstance(limits, dict):
+        errs.append("budget must be an object")
+    else:
+        errs += ["budget.%s must be a number" % k for k, v in (limits or {}).items() if k in DEFAULT_BUDGET
+                 and not (v is None and DEFAULT_BUDGET[k] is None) and (isinstance(v, bool) or not isinstance(v, (int, float)))]
+    if "final" in data and not isinstance(data["final"], dict):
+        errs.append("final must be an object")
     ms = data.get("milestones")
     if not isinstance(ms, list) or not ms:
         return errs + ["milestones must be a non-empty list"]
@@ -569,6 +606,8 @@ def parse_reset(text, now_ts):
             tz = None
     now = dt.datetime.fromtimestamp(now_ts, tz) if tz else dt.datetime.fromtimestamp(now_ts)
     cand = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if dt.timedelta(0) <= now - cand < dt.timedelta(minutes=5) and (not wd or WEEKDAYS.index(wd.lower()[:3]) == now.weekday()):
+        return now_ts                             # "resets 3pm" read at 15:00:30: now, not tomorrow
     if wd:
         delta = (WEEKDAYS.index(wd.lower()[:3]) - now.weekday()) % 7
         cand += dt.timedelta(days=delta)
@@ -610,7 +649,7 @@ def head(project):
 def commit_bookkeeping(m, message):
     files = [os.path.relpath(m.p(n), m.project) for n in
              ("mission.json", "progress.md", "decisions.md", "failed.md", "blocker.md", "followups.md",
-              "history", "REPORT.md")
+              "history", "REPORT.md", "STATE.md", CONTRACT, "narrative.json", "env.sh")
              if os.path.exists(m.p(n))]
     if not files:
         return
@@ -765,10 +804,34 @@ def unit_argv(m, unit):
             "--working-directory=" + m.project, "--description=v1rus mission " + m.slug,
             "--setenv=V1RUS_MISSION_UNIT=" + unit,
             "-p", "KillMode=mixed", "-p", "Restart=on-abnormal", "-p", "RestartSec=30",
-            "-p", "StartLimitIntervalSec=600", "-p", "StartLimitBurst=3",
+            "-p", "OOMPolicy=continue",             # the kernel killed one build: the session and the runner go on
+            "-p", "StartLimitIntervalSec=600", "-p", "StartLimitBurst=%d" % (DEATHS + 2),
             "-p", "StandardOutput=append:" + out, "-p", "StandardError=append:" + out,
             "--", sys.executable, os.path.abspath(__file__), "run", m.slug, "--project", m.project,
             "--env-file", m.r("runner.env")]
+
+
+def cap_missions():
+    """Before a mission starts as a user service: one memory cap for all missions, and the processor to the person's
+    programs first. Both caps are needed: with MemoryMax alone the excess moves to swap and the system kills whole
+    missions. Lasts until the computer restarts; a slice the person configured is left alone. -> what failed, or None"""
+    limits = machine_limits()
+    size = lambda k: "%dM" % limits[k] if limits["max_memory_mb"] else "infinity"
+    for name, props in (("v1rus.slice", ["CPUWeight=30"]),
+                        ("v1rus-mission.slice", ["MemoryMax=" + size("max_memory_mb"), "MemorySwapMax=" + size("max_swap_mb")])):
+        try:
+            show = subprocess.run(["systemctl", "--user", "show", name, "-p", "FragmentPath", "-p", "DropInPaths"],
+                                  capture_output=True, text=True, timeout=10).stdout
+            files = [x for line in show.splitlines() for x in line.partition("=")[2].split()]
+            if any(name in x and not x.startswith("/run/") for x in files):
+                continue
+            r = subprocess.run(["systemctl", "--user", "set-property", "--runtime", name] + props,
+                               capture_output=True, text=True, timeout=10)
+            if r.returncode:
+                return (r.stderr.strip().splitlines() or ["exit %d" % r.returncode])[-1]
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return str(e)
+    return None
 
 
 def unit_restarting(st):
@@ -830,6 +893,480 @@ def wait_for_network(m, clock, log, tick=None):
         if os.path.exists(m.r("stop.request")):
             return False
     return True
+
+
+def tool_output(*cmd):
+    """Output of a system tool, the same whatever the language and time zone of the caller."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+                              env=dict(os.environ, LC_ALL="C", TZ="UTC")).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def memory_linux():
+    info = {}
+    with open(os.environ.get("V1RUS_MEMINFO") or "/proc/meminfo", encoding="utf-8") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            info[k] = int(v.split()[0]) / 1024
+    return {"total": info["MemTotal"], "free": info["MemAvailable"], "swap": info.get("SwapTotal", 0),
+            "swap_free": info.get("SwapFree", 0)}
+
+
+def memory_mac():
+    """macOS grows its swap itself, so free swap says nothing; the system's own pressure level (1 normal, 2 warning,
+    4 critical) does."""
+    total, level = tool_output("sysctl", "-n", "hw.memsize", "kern.memorystatus_vm_pressure_level").split()
+    pages = tool_output("vm_stat")
+    size = int(re.search(r"page size of (\d+)", pages).group(1))
+    free = sum(int(n) for n in re.findall(r"^Pages (?:free|inactive|speculative|purgeable):\s+(\d+)", pages, re.M))
+    return {"total": int(total) / 2**20, "free": free * size / 2**20, "pressure": int(level) > 1}
+
+
+def memory_windows():
+    """The page file part is the commit limit: past it allocations fail, whatever is physically free."""
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+            (k, ctypes.c_uint64) for k in ("total", "free", "commit", "commit_free", "virtual", "virtual_free", "extended")]
+
+    st = Status(length=ctypes.sizeof(Status))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return {"total": st.total / 2**20, "free": min(st.free, st.commit_free) / 2**20}
+
+
+def memory():
+    """{total, free (MB), maybe swap, swap_free, pressure} of this computer, or None where it cannot be read."""
+    try:
+        if os.environ.get("V1RUS_MEMINFO") or sys.platform.startswith("linux"):
+            return memory_linux()
+        return memory_windows() if WINDOWS else memory_mac() if sys.platform == "darwin" else None
+    except (OSError, ValueError, KeyError, IndexError, AttributeError):
+        return None
+
+
+def machine_limits():
+    """How much of this computer missions may use: defaults from its size, changed by ~/.config/v1rus/limits.json
+    {"missions": 6, "heavy_missions": 2, "min_memory_mb": 4096, "min_disk_mb": 1024, "max_memory_mb": 17600,
+    "max_swap_mb": 6400}. "missions" caps how many work at once whatever they weigh; without it only the load counts.
+    The two max_ values cap all missions together (Linux user services); "max_memory_mb": 0 means no cap."""
+    total = (memory() or {}).get("total") or 16384
+    out = {"missions": None, "heavy_missions": max(1, round(total / 16384)), "min_memory_mb": min(4096, total * 0.15), "min_disk_mb": 1024,
+           "max_memory_mb": total * 0.55, "max_swap_mb": total * 0.2}
+    path = os.environ.get("V1RUS_LIMITS") or os.path.join(os.path.expanduser("~"), ".config", "v1rus", "limits.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            mine = json.load(f)
+        for k in out:
+            v = mine.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and (1 if k in ("missions", "heavy_missions") else 0) <= v < 2**40:
+                out[k] = v
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def memory_short(limits, need=0, promised=0):
+    """Why there is too little memory for another build, or None (also where it cannot be read). `need`: what the
+    build is known to take; `promised`: what the missions at work are still expected to take of the free memory."""
+    mem = memory()
+    if not mem:
+        return None
+    if mem["free"] - promised < max(limits["min_memory_mb"], need):
+        return "%.1f GB of memory free%s" % (
+            mem["free"] / 1024, ", %.1f GB of it for the missions at work" % (promised / 1024) if promised >= 100 else "")
+    if mem.get("pressure"):
+        return "the system reports memory pressure"
+    if mem.get("swap") and mem["swap_free"] < mem["swap"] * 0.12 and mem["free"] < mem["total"] * 0.2:
+        return "%.1f GB of memory and %.1f GB of swap free" % (      # systemd-oomd kills below 10 % of both
+            mem["free"] / 1024, mem["swap_free"] / 1024)
+    return None
+
+
+def process_id(pid):
+    """What tells a process from a later one with the same pid; None where it cannot be read."""
+    if sys.platform.startswith("linux"):
+        return proc_start(pid)
+    if not WINDOWS:
+        return " ".join(tool_output("ps", "-o", "lstart=", "-p", str(pid)).split()) or None
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000, False, pid)                # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    t = [wintypes.FILETIME() for _ in range(4)]
+    ok = k.GetProcessTimes(h, *(ctypes.byref(x) for x in t))
+    k.CloseHandle(h)
+    return (t[0].dwHighDateTime << 32 | t[0].dwLowDateTime) if ok else None
+
+
+def lock_file(f):
+    """Wait for the exclusive lock on an open file; closing the file frees it."""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return
+    import msvcrt
+    f.seek(0)
+    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)        # tries for 10 s, then OSError
+
+
+def stay_behind():
+    """What the runner starts gives way to the person's programs when the processor is busy (children inherit it)."""
+    try:
+        if WINDOWS:
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.windll.kernel32
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x4000)      # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(max(0, 10 - os.nice(0)))
+    except (OSError, AttributeError):
+        pass
+
+
+def disk_short(m, limits):
+    """Which folder a check writes to is nearly full, or None."""
+    for folder in (tempfile.gettempdir(), m.project):
+        try:
+            use = shutil.disk_usage(folder)
+        except OSError:
+            continue
+        if use.free < min(limits["min_disk_mb"] * 2**20, use.total * 0.1):
+            return "%d MB free in %s" % (use.free // 2**20, folder)
+    return None
+
+
+def own_group():
+    """The cgroup of this runner's own unit, which holds the mission alone; None outside a unit."""
+    if not os.environ.get("V1RUS_MISSION_UNIT"):
+        return None
+    try:
+        with open("/proc/self/cgroup", encoding="utf-8") as f:
+            return next(l.strip()[3:] for l in f if l.startswith("0::"))
+    except (OSError, StopIteration):
+        return None
+
+
+def group_stat(group, name):
+    with open("/sys/fs/cgroup%s/%s" % (group, name), encoding="utf-8") as f:
+        return {k: int(v) for k, v in (l.split() for l in f)}
+
+
+def oom_kills():
+    """Processes the kernel has killed for memory in this runner's own unit so far; None outside a unit."""
+    try:
+        return group_stat(own_group(), "memory.events")["oom_kill"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def group_memory(group):
+    """MB a mission really holds, or None. Without the file cache, which the system takes back when it needs it
+    (memory.current and memory.peak count it: gigabytes after a build)."""
+    try:
+        st = group_stat(group, "memory.stat")
+        with open("/sys/fs/cgroup%s/memory.swap.current" % group, encoding="utf-8") as f:
+            return (st["anon"] + st["shmem"] + int(f.read())) / 2**20
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+class Meter:
+    """What this mission takes of the computer: the peak memory and the average processor use of its last turns, kept
+    in runtime/weight.json. Works for a runner in a unit of its own (Linux); elsewhere the weight stays unknown."""
+
+    def __init__(self, m, group):
+        self.path, self.group = m.r("weight.json"), group
+        self.lock = threading.Lock()
+        self.turns, self.live, self.on, self.last = [], None, False, None
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                old = json.load(f)
+            # live: the runner was killed. Runners before 6.31 kept a peak under "cores": only their memory counts.
+            self.turns = [{"mb": float(x["mb"]), "cpu_s": float(x.get("cpu_s", 0)), "s": float(x.get("s", 0))}
+                          for x in old["turns"] + [old["live"]] if x and x["mb"]][-METER_KEEP:]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    def begin(self):
+        if not self.group:                        # nothing is measured here: no turn may look like a light one
+            return
+        with self.lock:
+            if not self.live:                     # too short a turn goes on into this one
+                self.live = {"mb": 0.0, "cpu_s": 0.0, "s": 0.0}
+            self.on, self.last = True, None       # the wait between two turns is no part of them
+            self.told = self.peak()               # the turn started with it; old peaks may have left the last turns
+            self.save()
+
+    def end(self):
+        with self.lock:
+            self.on = False
+            if self.live and self.live["mb"] and self.live["s"] >= METER_TURN:
+                self.turns, self.live = (self.turns + [self.live])[-METER_KEEP:], None
+                self.save()
+
+    def save(self):
+        try:
+            write_json(self.path, {"turns": self.turns, "live": self.live})
+        except OSError:
+            pass
+
+    def sample(self, now, mb, cpu_s):
+        """-> True when the weight changed enough for the others to know."""
+        with self.lock:
+            if not self.on:
+                return False
+            was, minute = heavy(self.known()), self.live["s"] // METER_SAVE
+            self.live["mb"] = max(self.live["mb"], mb)
+            if self.last:
+                self.live["s"] += now - self.last[0]
+                self.live["cpu_s"] += cpu_s - self.last[1]
+            self.last = now, cpu_s
+            if self.peak() - self.told < 256 and heavy(self.known()) == was:
+                if self.live["s"] // METER_SAVE > minute:
+                    self.save()
+                return False
+            self.told = self.peak()
+            self.save()
+            return True
+
+    def peak(self):
+        return max([x["mb"] for x in self.turns + ([self.live] if self.live else [])] or [0.0])
+
+    def known(self):
+        if len(self.turns) < METER_TURNS:
+            return {}
+        out = {"mb": round(self.peak(), 1)}
+        timed = [x for x in self.turns if x["s"] >= METER_TURN]
+        if len(timed) >= METER_TURNS:
+            if self.live and self.live["s"] >= METER_TURN:
+                timed.append(self.live)
+            # All the time of these turns together: a short turn, or the start of the running one, changes little.
+            out["cores"] = round(sum(x["cpu_s"] for x in timed) / sum(x["s"] for x in timed), 1)
+        return out
+
+    def weight(self):
+        """{mb, cores}; without what too few turns were measured for."""
+        with self.lock:
+            return self.known()
+
+
+def heavy(entry):
+    """Whether a mission loads the processor; one of unknown weight does. In gate.json the "cores" of a 6.30 runner are
+    a peak: it may count as heavy without need, as it does for itself, but never as light by mistake."""
+    return entry.get("cores") is None or entry["cores"] >= (os.cpu_count() or 1) * HEAVY_SHARE
+
+
+class Gate:
+    """Missions of one user share the computer by load: a turn (one session with its checks) starts when the memory
+    peaks measured for the missions at work and for this one fit into the missions' memory, at most `heavy_missions`
+    keep the processor loaded, and memory and disk are free. An unmeasured mission counts as heavy. gate.json, under a
+    file lock, holds who works and who waits: first come, first served, but a light mission passes a heavy one that waits, freely
+    while that leaves the memory it needs, else GATE_PASSES times. A dead runner drops out by itself. Waiting costs no
+    tokens."""
+
+    def __init__(self, m, clock, log):
+        self.m, self.clock, self.log = m, clock, log
+        self.limits = machine_limits()
+        self.used_to_it, self.no_disk, self.errors = False, False, 0
+        self.dir = os.environ.get("V1RUS_GATE_DIR")               # set but empty: no gate (tests)
+        if self.dir is None and not clock.fake:
+            self.dir = os.path.join(os.path.expanduser("~"), ".cache", "v1rus", "gate")
+        self.meter = Meter(m, None if clock.fake else own_group())
+        self.said = None
+        if self.dir and self.meter.group:
+            threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        """Measure this mission while it works; tell the others when it needs more memory or its load changed."""
+        while self.dir:
+            time.sleep(METER_POLL)
+            try:
+                mb, cpu = group_memory(self.meter.group), group_stat(self.meter.group, "cpu.stat")["usage_usec"] / 1e6
+                if mb is not None and self.meter.sample(time.monotonic(), mb, cpu):
+                    self.locked(self.reweigh)
+            except (OSError, ValueError, KeyError):
+                pass
+
+    def reweigh(self, st):
+        for x in st["working"]:
+            if x["pid"] == os.getpid():
+                x.update(self.meter.weight())
+
+    def update(self, change):
+        """locked(change). The gate is a courtesy: when it cannot work, nobody waits."""
+        try:
+            out = self.locked(change)
+            self.errors = 0
+            return out
+        except OSError as e:                      # another program may hold the file for a moment
+            self.errors += 1
+            if self.errors < GATE_ERRORS:
+                return "the queue file cannot be used: %s" % e
+            self.log("the machine gate is off: %s" % e)
+            self.dir = None
+            return None
+
+    def locked(self, change):
+        """Run change(state) on gate.json under the lock."""
+        folder = self.dir
+        if not folder:                            # turned off meanwhile
+            return None
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "gate.lock"), "a") as lock:
+            lock_file(lock)
+            path = os.path.join(folder, "gate.json")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    old = json.load(f)
+                st = {k: [x for x in old[k] if pid_alive(x["pid"]) and process_id(x["pid"]) == x["start"]]
+                      for k in ("working", "waiting")}
+                st["joined"] = float(old["joined"])
+            except (OSError, ValueError, KeyError, TypeError):
+                st = {"working": [], "waiting": [], "joined": 0.0}
+            out = change(st)
+            write_json(path, st)
+            return out
+
+    def expected(self, entry):
+        """MB a mission takes at its peak; an unmeasured one, what a build is given."""
+        return entry["mb"] if entry.get("mb") is not None else self.limits["min_memory_mb"]
+
+    def crowded(self, st, me, extra=0):
+        """Why the memory does not hold this mission beside those at work, or None. `extra`: MB to leave for another."""
+        mine, cap = self.expected(me) + extra, self.limits["max_memory_mb"]
+        if not st["working"]:                     # alone: what it needs is no reason to wait, only a full computer is
+            return memory_short(self.limits, need=extra and mine)
+        total = sum(map(self.expected, st["working"])) + mine
+        if cap and total > cap:
+            return "the missions at work (%s) and this one may need %.1f GB of memory, the limit is %.1f" % (
+                ", ".join(x["slug"] for x in st["working"]), total / 1024, cap / 1024)
+        promised = sum(max(0, self.expected(x) - (x.get("group") and group_memory(x["group"]) or 0)) for x in st["working"])
+        return memory_short(self.limits, mine, promised)
+
+    def step(self, st, waited):
+        """-> why this mission has to wait, or None when its turn starts."""
+        pid = os.getpid()
+        mine = [x for x in st["working"] if x["pid"] == pid]
+        st["working"] = [x for x in st["working"] if x["pid"] != pid]
+        keeps = bool(mine) and not st["waiting"]                 # nobody else wants the turn
+        if not any(x["pid"] == pid for x in st["waiting"]):
+            st["waiting"].append({"pid": pid, "start": process_id(pid), "slug": self.m.slug})
+        me = next(x for x in st["waiting"] if x["pid"] == pid)
+        me.update(self.meter.weight(), group=self.meter.group)
+        now = self.clock.now()
+        why = disk_short(self.m, self.limits)
+        self.no_disk = me["disk"] = bool(why)                    # may be this project's disk alone: others pass by
+        first = next((x for x in st["waiting"] if x is me or not x.get("disk")), me)
+        if not why and first is not me and heavy(me):            # else who works on takes what the first waits for
+            why = "%s is next" % first["slug"]
+        if not why and self.limits["missions"] and len(st["working"]) >= self.limits["missions"]:
+            why = "%d missions at work (%s), the limit is %d" % (
+                len(st["working"]), ", ".join(x["slug"] for x in st["working"]), self.limits["missions"])
+        busy = [x["slug"] for x in st["working"] if heavy(x)]
+        if not why and heavy(me) and len(busy) >= self.limits["heavy_missions"]:
+            why = "%d heavy missions at work (%s), the limit is %d" % (
+                len(busy), ", ".join(busy), self.limits["heavy_missions"])
+        if not why and not keeps and st["working"] and 0 <= now - st["joined"] < GATE_SETTLE and any(
+                x.get("mb") is None for x in st["working"] + [me]):          # known weights need no look at the memory
+            why = "another mission has just started"
+        if not why:
+            why = self.crowded(st, me)
+            self.used_to_it = bool(why) and (self.used_to_it or waited >= GATE_PATIENCE)
+            if self.used_to_it and not st["working"]:            # it is always like this here: wait once, not every turn
+                why = None
+        if not why and first is not me:
+            # An entry without "group" is of a runner that still counts missions: any other at work may keep it waiting.
+            if self.limits["missions"] or "group" not in first or self.crowded(st, me, self.expected(first)):
+                if first.get("passed", 0) >= GATE_PASSES:
+                    why = "%s is next" % first["slug"]
+                else:
+                    first["passed"] = first.get("passed", 0) + 1
+        if why:
+            return why
+        st["waiting"].remove(me)
+        for k in ("disk", "passed"):
+            me.pop(k, None)
+        st["working"].append(me)
+        if not keeps:
+            st["joined"] = now
+        return None
+
+    def take(self):
+        """Start a turn, waiting for it when needed. A turn already held goes on, unless others wait: then they are
+        first. False when a stop was requested meanwhile; Cut when the disk stays full."""
+        started, logged, told, waited = self.clock.now(), None, False, False
+        self.meter.end()
+        while self.dir:
+            if STOPPING or os.path.exists(self.m.r("stop.request")):
+                self.release()
+                return False
+            why = self.update(lambda st: self.step(st, self.clock.now() - started))
+            if not why:
+                break
+            now = self.clock.now()
+            if logged is None or now - logged >= NET_LOG_EVERY:
+                self.log("waiting for the computer: %s" % why)
+                logged, waited = now, True
+            if not told and now - started >= GATE_NOTIFY:
+                notify(self.m, "Mission %s waiting" % self.m.slug, "Waiting for the computer: %s" % why, self.log)
+                told = True
+            if self.no_disk and now - started >= GATE_PATIENCE:   # unlike memory, nobody gives it back by finishing
+                self.release()
+                raise Cut("%s: free some space, then resume" % why)
+            self.clock.sleep(GATE_POLL)
+        if waited:
+            self.log("the computer is free after %d min; going on" % ((self.clock.now() - started) // 60))
+        self.meter.begin()
+        w = self.meter.weight()
+        if "cores" in w and heavy(w) != self.said:
+            self.said = heavy(w)
+            self.log("this mission is %s: up to %.1f GB of memory, %.1f processor cores on average" % (
+                "heavy" if self.said else "light", w["mb"] / 1024, w["cores"]))
+        return True
+
+    def release(self):
+        """End the turn, or leave the queue."""
+        self.meter.end()
+        def leave(st):
+            for k in ("working", "waiting"):
+                st[k] = [x for x in st[k] if x["pid"] != os.getpid()]
+        if self.dir:
+            self.update(leave)
+
+
+CAP_HINT = " or raise max_memory_mb in ~/.config/v1rus/limits.json"   # the missions' cap may be what was hit
+GATE = None                       # this runner's Gate, set by run()
+
+
+def starved(m, kills):
+    """What the computer ran out of while a command ran (`kills`: oom_kills() before it), or None."""
+    now = oom_kills()
+    if kills is not None and now is not None and now > kills:
+        return "memory"
+    return "disk space" if GATE and disk_short(m, GATE.limits) else None
+
+
+def count_death(st, step, sha):
+    """How often in a row work on this step was killed from outside with no new commit between."""
+    d = st.get("died") or {}
+    st["died"] = {"step": step, "sha": sha, "n": d.get("n", 0) + 1 if (d.get("step"), d.get("sha")) == (step, sha) else 1}
+    return st["died"]["n"]
+
+
+def pause_killed(m, st, log):
+    d = st["died"]
+    return pause(m, st, "killed", None, log, "killed %d times in a row on %s without a new commit, probably for memory; "
+                 "free some memory%s, then resume" % (d["n"], step_label(d["step"]) if d["step"] else "the start", CAP_HINT))
 
 
 def interrupt_group(pid):
@@ -1045,7 +1582,8 @@ def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
         "V1RUS_MISSION_STEP": step_id,
         "V1RUS_MISSION_SESSION": str(n),
         "V1RUS_MISSION_BIN": os.path.abspath(__file__),
-    })
+        "V1RUS_ACCEPT_KNOWN_DIRTY": known_dirty(m.state()),
+    }, **workspace(m.state()))
     if resume_id:
         env["CLAUDE_CODE_RESUME_INTERRUPTED_TURN"] = "1"
     log("session %d: %s%s" % (n, step_label(step_id), " (resume %s)" % resume_id if resume_id else ""))
@@ -1073,8 +1611,9 @@ def run_session(m, n, step_id, resume_id, model, mcp, b, clock, log):
             except subprocess.TimeoutExpired:
                 kill_group(proc.pid)
                 code = proc.wait()
-    with open(out_path, encoding="utf-8", errors="replace") as f:
-        raw = f.read()
+            code = 124 if code < 0 else code      # the runner's own signal, not the system's
+    m.ensure_runtime()                            # a session that cleans the tree may take the runner's folder along
+    raw = read_file(out_path) or ""
     return code, parse_result(raw), raw
 
 
@@ -1117,6 +1656,46 @@ def read_failure(m, n):
 
 def execute(m, cmd, minutes):
     """Run a check command. -> (exit code, or None when it was stopped after `minutes`; tail of its output)"""
+    return with_room(m, lambda: execute_once(m, cmd, minutes))
+
+
+def with_room(m, check, verdicts=()):
+    """check() -> (exit code, output). One that failed because the computer ran out of memory or disk says nothing
+    about the code: it runs again. Cut when it keeps failing so, or on a stop: nothing is held against the work.
+    `verdicts`: exit codes besides 0 that are an answer, not a failure."""
+    for left in range(STARVED_RERUNS, -1, -1):
+        kills = oom_kills()
+        code, tail = check()
+        if code == 0 or code in verdicts:
+            return code, tail
+        why = starved(m, kills)
+        if code is None and why != "memory":      # out of time
+            return code, tail
+        said = not why and says_disk_full(tail)   # what filled the disk may be gone again; the text may also be a test's
+        if not why and not (said and left):
+            return code, tail
+        if left and GATE:
+            GATE.log("the check failed because the computer ran out of %s; it runs again" % (why or "disk space"))
+            if not GATE.take():
+                raise Cut("stop")
+    raise Cut("a check failed %d times because the computer ran out of %s; free some%s, then resume" % (
+        STARVED_RERUNS + 1, why, CAP_HINT if why == "memory" else ""))
+
+
+def says_disk_full(text):
+    """The system's own words for a full disk are in the output, in English or in the person's language."""
+    words = ["No space left on device", "ENOSPC", "not enough space on the disk"]
+    try:
+        old = locale.setlocale(locale.LC_MESSAGES)
+        locale.setlocale(locale.LC_MESSAGES, "")
+        words.append(os.strerror(errno.ENOSPC))
+        locale.setlocale(locale.LC_MESSAGES, old)
+    except (AttributeError, locale.Error):        # Windows has no LC_MESSAGES
+        pass
+    return any(w in (text or "") for w in words)
+
+
+def execute_once(m, cmd, minutes):
     env = dict(os.environ)
     env.update(load_env(m))
     def hangup(signum, frame):
@@ -1209,14 +1788,14 @@ def product_state(m, data, mid):
         if path and not path.endswith("/") and not note.fullmatch(path):
             full = os.path.join(top, path)
             seen.append([path, os.readlink(full) if os.path.islink(full) else file_hash(full)])
-    seen.append(milestone_checks(data, mid))
+    seen += [milestone_checks(data, mid), file_hash(m.p(CONTRACT))]
     return hashlib.sha256(json.dumps(seen).encode("ascii")).hexdigest()
 
 
-def check_milestone(m, data, mst, mid, b, log):
+def check_milestone(m, data, st, mid, b, log):
     """The proof of a milestone and of its steps. Not repeated when nothing it depends on changed since it was
     green (a review that fixed nothing). -> (ok, tail)"""
-    now = product_state(m, data, mid)
+    now, mst = product_state(m, data, mid), st["ms"][mid]
     if now and mst.get("green") == now:
         log("check milestone %s: green before and nothing changed since; not repeated" % mid)
         return True, ""
@@ -1225,6 +1804,14 @@ def check_milestone(m, data, mst, mid, b, log):
         ok, tail = run_check(m, b, log, cmd, label)
         if not ok:
             return False, tail
+    if contracted(m):
+        ok, tail = accept_run(m, st, log, "--milestone", mid)
+        red = red_labels(tail)
+        if not ok and red and red <= set(st.get("open_checks", [])):
+            log("still open for the final session: %s" % ", ".join(sorted(red)))
+            ok, now = True, None
+        if not ok:
+            return False, "acceptance checks due by %s:\n%s" % (mid, tail)
     if now:
         mst["green"] = now
     return True, ""
@@ -1235,6 +1822,80 @@ def suspects(data, mid):
     late = [s["id"] for s in milestone_steps(data, mid) if s.get("later") or s.get("late_check")]
     late += ["milestone %s (%s)" % (x["id"], x["unproved"]) for x in data["milestones"] if x.get("proved_in") == mid]
     return "\nNot proved by any check until now, so look there too: %s.\n" % ", ".join(late) if late else ""
+
+
+# --------------------------------------------------------------------------- acceptance
+
+class Halt(Exception):
+    """Nothing a session could fix: the mission waits for a person."""
+
+
+class Cut(Halt):
+    """The computer, not the work, ended a check: "stop" for a stop meanwhile, else what the person can free."""
+
+
+def contracted(m):
+    return os.path.exists(m.p(CONTRACT))
+
+
+def known_dirty(st):
+    """For v1rus-accept: product files the developer had unfinished; the runner itself refuses the sessions' own."""
+    return json.dumps(sorted(st.get("dirty_start", {})))
+
+
+def workspace(st):
+    return {"V1RUS_ACCEPT_WORKSPACE": "in-place"} if st.get("in_place") else {}
+
+
+def rehearse(m, data, st, log):
+    """Before the first session, while the developer may still be there: are all commands allowed, and does a clean copy build?
+    One that does not would turn every acceptance check red at night; the checks then run in the project folder."""
+    log("rehearsal: a build in a clean copy")
+    code, out = with_room(m, lambda: accept(m, st, "rehearse", "--command", data.get("preflight") or "true"), (4,))
+    if code == 4 and "approve" in out:
+        raise Halt(out)
+    st["rehearsed"], st["in_place"] = True, code != 0
+    if code:
+        log("a clean copy does not build; acceptance runs in the project folder")
+        append(m.p("decisions.md"), "DECISION: acceptance checks run in the project folder — a clean copy does not build here, so what needs the old "
+               "state of the code (before pictures, red proofs) is left for you — name what the copy lacks in `setup` or `copy` of "
+               ".claude/acceptance.config.json\n\n```\n%s\n```\n" % out)
+
+
+def red_labels(text):
+    """The contract's checks a run reported as red."""
+    return set(re.findall(r"^(?:fail|error|not_proved)\s+(AC-\d+\.\d+)\b", text, re.M))
+
+
+def accept(m, st, *args, data=None):
+    """Call v1rus-accept. -> (exit code, output). 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL, 4 INVALID"""
+    env = dict(os.environ, V1RUS_ACCEPT_KNOWN_DIRTY=known_dirty(st), **workspace(st))
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "v1rus-accept")
+    r = subprocess.run([sys.executable, script, args[0], m.slug] + list(args[1:]) + ["--project", m.project],
+                       input=data or "", capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    return r.returncode, redact((r.stdout + r.stderr).strip())
+
+
+def accept_run(m, st, log, *args):
+    """Run acceptance checks. -> (ok, output)"""
+    log("acceptance run %s" % " ".join(args))
+    code, out = with_room(m, lambda: accept(m, st, "run", *args), (3, 4))
+    if code == 4 and "approve" in out:            # no session may allow commands: ask at once, do not retry
+        raise Halt(out)
+    lines = out.splitlines()
+    return code in (0, 3), "\n".join([x for x in lines[:-40] if red_labels(x)] + lines[-40:])
+
+
+def contract_restored(m, st):
+    """An older contract is back in place: versions reviewed meanwhile must not count against it."""
+    if contracted(m):
+        accept(m, st, "restored")
+
+
+def contract_refused(m, st, old):
+    """Why a session's change of the contract does not count, or None."""
+    code, out = accept(m, st, "amendment", data=old or "")
+    return None if code == 0 else out
 
 
 # --------------------------------------------------------------------------- the loop
@@ -1336,6 +1997,14 @@ def same_failure(st, key, text):
     return seen[sig]
 
 
+def read_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
 def file_hash(path):
     try:
         with open(path, "rb") as f:
@@ -1349,7 +2018,8 @@ def save_baseline(m, session_step):
     compare with and to restore on a reject."""
     if not os.path.exists(m.r("plan_before.json")):
         write_json(m.r("plan_before.json"), {"session": session_step, "sha": head(m.project), "data": m.load(),
-                                             "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md"))})
+                                             "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md")),
+                                             "contract": read_file(m.p(CONTRACT))})
 
 
 def load_baseline(m):
@@ -1383,16 +2053,21 @@ def pause(m, st, reason, mid, log, message):
     return finish(m, st, "paused", log, message)
 
 
+def accept_growth(data, st, reason, mst, mid):
+    """The plan as it is now becomes the size the next growth is measured against."""
+    if reason == "growth" and mst:
+        mst["planned"] = len(scope(data, mid))
+    elif reason == "milestones":
+        st["initial_milestones"] = len(data["milestones"])
+
+
 def rebaseline(data, st, log):
     """Resuming a paused mission: the person accepted what tripped the pause."""
     p = st.pop("pause", None) or {}
     reason, mid = p.get("reason"), p.get("milestone")
     mst = st["ms"].get(mid) if mid else None
-    if reason == "growth" and mst:
-        mst["planned"] = len(scope(data, mid))
-    elif reason == "milestones":
-        st["initial_milestones"] = len(data["milestones"])
-    elif reason == "replans" and mst:
+    accept_growth(data, st, reason, mst, mid)
+    if reason == "replans" and mst:
         mst["replans"] = 0
     if reason:
         log("resumed after a pause (%s)" % reason)
@@ -1412,14 +2087,25 @@ def queue_replan(m, st, b, mid, log, why):
 
 
 def growth_pause(m, data, st, b, mid, log):
+    """The plan grew past its limit: nobody may be there to look, so the first time the mission goes on and says so."""
     mst = st["ms"].setdefault(mid, new_ms())
-    now = len(scope(data, mid))
+    now, count = len(scope(data, mid)), len(data["milestones"])
     if mst["planned"] and now > b["growth_factor"] * mst["planned"]:
-        return pause(m, st, "growth", mid, log, "the plan of %s grew from %d to %d steps (splits and the developer's "
-                     "work not counted); review mission.json and resume to accept it" % (mid, mst["planned"], now))
-    if len(data["milestones"]) > b["growth_factor"] * st["initial_milestones"]:
-        return pause(m, st, "milestones", None, log, "the mission grew from %d to %d milestones; review mission.json "
-                     "and resume to accept it" % (st["initial_milestones"], len(data["milestones"])))
+        reason, grew = "growth", "the plan of %s grew from %d to %d steps (splits and the developer's work not counted)" % (
+            mid, mst["planned"], now)
+    elif count > b["growth_factor"] * st["initial_milestones"]:
+        reason, grew = "milestones", "the mission grew from %d to %d milestones" % (st["initial_milestones"], count)
+    else:
+        return None
+    if st.get("growth_accepted", 0) >= b["growth_accepts"]:
+        return pause(m, st, reason, mid if reason == "growth" else None, log, grew + "; review mission.json and resume to accept it")
+    st["growth_accepted"] = st.get("growth_accepted", 0) + 1
+    accept_growth(data, st, reason, mst, mid)
+    append(m.p("decisions.md"), "DECISION: %s, and the mission went on without asking — nobody may be there to answer; growing again pauses it — "
+           "stop it and trim mission.json" % grew)
+    log("%s; the mission goes on, the next growth pauses it" % grew)
+    m.save_state(st)
+    commit_bookkeeping(m, "[%s] mission: grown plan accepted" % m.slug)
     return None
 
 
@@ -1467,13 +2153,21 @@ def next_session(m, data, st, b, clock, log):
     lines = diff_lines(m, cur.get("start")) if several else 0
     review = several and (lines >= b["close_min_lines"] or cur.get("model") == "session")
     if not mst["checked"] or (several and not review):    # a review that failed may have left it red
-        ok, tail = check_milestone(m, data, mst, mid, b, log)
+        ok, tail = check_milestone(m, data, st, mid, b, log)
         if not ok:
             mst["check_fails"] += 1
             append(m.p("failed.md"), "## %s — milestone %s check (runner)\n\nThe milestone check is red after its "
                    "last step; plan the fix.\n%s\n```\n%s\n```\n" % (stamp(clock), mid, suspects(data, mid), tail))
             log("milestone %s check red" % mid)
-            if same_failure(st, "check:" + mid, tail) >= SAME_FAILURE or mst["check_fails"] >= b["attempts_per_step"]:
+            stuck = same_failure(st, "check:" + mid, tail) >= SAME_FAILURE or mst["check_fails"] >= b["attempts_per_step"]
+            red = red_labels(tail) if tail.startswith("acceptance checks due by") else set()
+            if stuck and red:                     # its own check is green: build the rest, the final session has to settle this
+                st["open_checks"] = sorted(red | set(st.get("open_checks", [])))
+                append(m.p("progress.md"), "Not proved yet: milestone %s — %s of the contract stayed red after %d plan revisions; the final session "
+                       "settles it" % (mid, ", ".join(sorted(red)), mst["check_fails"]))
+                log("milestone %s goes on with open acceptance checks: %s" % (mid, ", ".join(sorted(red))))
+                stuck = ok = True
+            if stuck and not ok:
                 cur["status"] = "blocked"
                 m.save(data)
                 append(m.p("blocker.md"), "## %s — milestone %s\n\nIts check stayed red after %d plan revisions; see "
@@ -1481,7 +2175,8 @@ def next_session(m, data, st, b, clock, log):
                 commit_bookkeeping(m, "[%s] mission: %s blocked" % (m.slug, mid))
                 return finish(m, st, "blocked", log, "milestone %s check stays red; see blocker.md" % mid)
             commit_bookkeeping(m, "[%s] mission: %s check red" % (m.slug, mid))
-            return queue_replan(m, st, b, mid, log, "milestone check red")
+            if not ok:
+                return queue_replan(m, st, b, mid, log, "milestone check red")
         mst["checked"] = True
         mst["check_fails"] = 0
         st["failures"].pop("check:" + mid, None)
@@ -1523,7 +2218,7 @@ def diff_lines(m, since):
 
 def snapshot_protected(m):
     snap = {}
-    for name in PROTECTED:
+    for name in PROTECTED + (CONTRACT,):
         try:
             with open(m.p(name), encoding="utf-8") as f:
                 snap[name] = f.read()
@@ -1532,9 +2227,10 @@ def snapshot_protected(m):
     return snap
 
 
-def restore_protected(m, snap, session_step, n, clock, log):
-    """A step, close or final session must not change the plan files: put them back, tell the next session."""
-    changed = []
+def restore_protected(m, st, snap, session_step, n, clock, log):
+    """A step, close or final session must not change the plan files: put them back, tell the next session. A close or
+    final session may amend the contract, when the acceptor accepted the amendment."""
+    changed, why = [], ""
     for name, text in (snap or {}).items():
         try:
             with open(m.p(name), encoding="utf-8") as f:
@@ -1543,6 +2239,11 @@ def restore_protected(m, snap, session_step, n, clock, log):
             now = None
         if now == text:
             continue
+        if name == CONTRACT and kind_of(session_step)[0] in ("close", "final"):
+            why = contract_refused(m, st, text)
+            if not why:
+                log("session %d amended the contract" % n)
+                continue
         changed.append(name)
         if text is None:
             os.remove(m.p(name))
@@ -1551,13 +2252,60 @@ def restore_protected(m, snap, session_step, n, clock, log):
                 f.write(text)
     if changed:
         append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\nThe session changed %s; only a planning session "
-               "may. The runner put them back. Report a wrong plan with `replan`, missing work with `done --found`.\n" % (
-                   stamp(clock), session_step, n, ", ".join(changed)))
+               "may. The runner put them back. Report a wrong plan with `replan`, missing work with `done --found`.%s\n" % (
+                   stamp(clock), session_step, n, ", ".join(changed), " The contract: " + why if why else ""))
+        if CONTRACT in changed:
+            contract_restored(m, st)
         rel = [os.path.relpath(m.p(x), m.project) for x in changed]
         git(m.project, "add", "--", *rel)
         git(m.project, "commit", "-q", "-m", "[%s] mission: restore %s after %s" % (m.slug, ", ".join(changed), session_step),
             "--", *rel)                           # only these files, whatever else the session left staged
         log("session %d changed %s; restored" % (n, ", ".join(changed)))
+
+
+def halted(m, st, why, clock, log):
+    if isinstance(why, Cut):
+        if str(why) == "stop":
+            return finish(m, st, "stopped", log, None)
+        return pause(m, st, "starved", None, log, str(why))
+    append(m.p("blocker.md"), "## %s — needs you\n\n%s\n" % (stamp(clock), why))
+    commit_bookkeeping(m, "[%s] mission: needs the developer" % m.slug)
+    return finish(m, st, "blocked", log, "commands need your approval: v1rus-accept approve %s; then resume" % m.slug)
+
+
+def came_back(m, branch, launch, n):
+    """After a session: HEAD must be on the mission's branch, with everything that was there before it.
+    -> (why the mission must stop, why the session's `done` does not count)"""
+    sha, on = head(m.project), git(m.project, "symbolic-ref", "-q", "--short", "HEAD").stdout.strip()
+    ref = "refs/v1rus-mission/%s/stray-%d" % (m.slug, n)
+    inside = lambda a, b: git(m.project, "merge-base", "--is-ancestor", a, b).returncode == 0
+    note = None
+    if on != branch:
+        git(m.project, "update-ref", ref, sha)
+        r = git(m.project, "checkout", "-q", branch, "--")
+        if r.returncode:
+            return "session %d left the branch %s and git cannot go back: %s" % (n, branch, r.stderr.strip()), None
+        if not inside(sha, head(m.project)):
+            note = ("the session left the branch %s; its commits are kept at `%s`. Bring what is right over to the branch "
+                    "and stay on it" % (branch, ref))
+    if launch and not inside(launch, head(m.project)):
+        git(m.project, "update-ref", ref, head(m.project))
+        return ("session %d rewrote the history of %s: commit %s is no longer in it. Nothing was reset; what the session "
+                "left is also at `%s`. Put the branch right and resume" % (n, branch, launch[:12], ref)), None
+    return None, note
+
+
+def one_per_tree(m):
+    """Two missions in one working tree would commit each other's files. -> the held lock, None without locks, False when taken."""
+    where = git(m.project, "rev-parse", "--absolute-git-dir").stdout.strip()
+    if not fcntl or not where:
+        return None
+    lock = open(os.path.join(where, "v1rus-mission.lock"), "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return lock
 
 
 def run(m, clock):
@@ -1575,6 +2323,13 @@ def run(m, clock):
                 time.sleep(0.1)
     lock.write(str(os.getpid()))
     lock.flush()
+    tree_lock = one_per_tree(m)
+    if tree_lock is False:
+        print("another mission runs in this working tree; wait for it or use a separate git worktree", file=sys.stderr)
+        return 4
+    if not os.path.exists(m.r("runner.json")):    # sessions are numbered from 1 again: old outcomes are not theirs
+        for old in glob.glob(m.r("outcomes", "*")) + glob.glob(m.r("failures", "*")):
+            os.remove(old)
 
     def log(msg):
         line = "[%s] %s" % (stamp(clock), msg)
@@ -1610,7 +2365,8 @@ def run(m, clock):
                 base["data"][k] = disk[k]
         # What the person committed or changed meanwhile is theirs: the rerun planning session is judged from
         # here and a reject resets to here. The plan itself is still compared with the plan before.
-        base.update({"sha": head(m.project), "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md"))})
+        base.update({"sha": head(m.project), "dirty": sorted(tree_paths(m)), "req": file_hash(m.p("requirements.md")),
+                                             "contract": read_file(m.p(CONTRACT))})
         write_json(m.r("plan_before.json"), base)
     data = base["data"] if base else disk
     strict = strict_checks(m, st)
@@ -1620,7 +2376,18 @@ def run(m, clock):
         return 2
     if not strict and unchecked(data):
         log("warning: %s: neither check, later nor manual; the runner cannot verify them" % ", ".join(unchecked(data)))
+    if git(m.project, "check-ignore", "-q", m.file).returncode == 0:
+        log("git ignores %s: the plan and its progress cannot be committed. Stop ignoring .claude/tasks and resume"
+            % os.path.relpath(m.file, m.project))
+        return 2
+    if st.get("contract") and not contracted(m):
+        log("%s was there before and is gone: bring it back from git (git log -- %s), then resume" % (
+            CONTRACT, os.path.relpath(m.p(CONTRACT), m.project)))
+        return 2
+    st["contract"] = contracted(m)
     b = budget(data)
+    # systemd started this runner again after a kill; a person's resume comes as another unit
+    restarted = prev == "running" and st.get("unit") and st["unit"] == os.environ.get("V1RUS_MISSION_UNIT")
     st.update({"pid": os.getpid(), "status": "running", "strict_checks": strict, "branch": data["branch"]})
     if os.environ.get("V1RUS_MISSION_UNIT"):
         st["unit"] = os.environ["V1RUS_MISSION_UNIT"]
@@ -1658,19 +2425,40 @@ def run(m, clock):
         os.remove(m.r("stop.request"))
     cur = git(m.project, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if cur != data["branch"]:
-        r = git(m.project, "checkout", data["branch"])
+        r = git(m.project, "checkout", data["branch"], "--")
         if r.returncode:
             r = git(m.project, "checkout", "-b", data["branch"])
         if r.returncode:
             log("cannot switch to branch %s: %s" % (data["branch"], r.stderr.strip()))
             return 2
+    global GATE
+    GATE = gate = Gate(m, clock, log)
+    if not restarted:
+        st.pop("died", None)
+    elif count_death(st, st.get("current"), head(m.project)) >= DEATHS:
+        return pause_killed(m, st, log)
+    m.save_state(st)
+    try:
+        if not gate.take():
+            return finish(m, st, "stopped", log, None)
+    except Cut as e:
+        return halted(m, st, e, clock, log)
     if data.get("preflight") and data.get("final", {}).get("status") != "done":
-        ok, tail = run_check(m, b, log, data["preflight"], "preflight")
+        try:
+            ok, tail = run_check(m, b, log, data["preflight"], "preflight")
+        except Cut as e:
+            return halted(m, st, e, clock, log)
         if not ok:
             append(m.p("blocker.md"), "## %s — preflight\n\nThe preflight build is red before any step ran; the "
                    "environment needs fixing (see env.sh and the interview notes).\n\n```\n%s\n```\n" % (stamp(clock), tail))
             commit_bookkeeping(m, "[%s] mission: blocked on preflight" % m.slug)
             return finish(m, st, "blocked", log, "preflight build is red; see blocker.md")
+    if contracted(m) and not st.get("rehearsed") and data.get("final", {}).get("status") != "done":
+        try:
+            rehearse(m, data, st, log)
+        except Halt as e:
+            return halted(m, st, e, clock, log)
+        m.save_state(st)
     resume_id = resume_step = None
     replay = None
     stale = st.pop("child_session", None)
@@ -1699,15 +2487,25 @@ def run(m, clock):
             live = target is not None and target.get("status", "todo") == "todo"
         if live:
             resume_id, resume_step = stale["id"], sid
+            st["child_session"] = stale           # until the resumed run replaces it: a stop before that must not lose it
+            mid = target["milestone"] if kind == "step" else ref
+            if not stale.get("refunded") and st["ms"].get(mid, {}).get("sessions"):       # going on with it is not another session of the budget
+                st["ms"][mid]["sessions"] -= 1
+                stale["refunded"] = True
             log("previous runner stopped during session %s (%s); resuming that session" % (stale.get("n"), sid))
     m.save_state(st)
     wait_started = None
     notified_long_wait = False
     log("mission %s: %d milestones, %d steps planned" % (m.slug, len(data["milestones"]), len(data["steps"])))
+    turn = True                                   # taken before the preflight
 
     while True:
-        if os.path.exists(m.r("stop.request")):
-            return finish(m, st, "stopped", log, None)
+        try:
+            if os.path.exists(m.r("stop.request")) or not (turn or gate.take()):
+                return finish(m, st, "stopped", log, None)
+        except Cut as e:
+            return halted(m, st, e, clock, log)
+        turn = False
         try:
             data = m.load()
         except (OSError, ValueError) as e:
@@ -1717,7 +2515,10 @@ def run(m, clock):
         if b["cost_usd"] and st["cost_usd"] >= b["cost_usd"]:
             return pause(m, st, "cost", None, log, "sessions cost $%.2f of the $%s cap; raise budget.cost_usd in "
                          "mission.json to continue" % (st["cost_usd"], b["cost_usd"]))
-        session_step = next_session(m, data, st, b, clock, log)
+        try:
+            session_step = next_session(m, data, st, b, clock, log)
+        except Halt as e:
+            return halted(m, st, e, clock, log)
         if isinstance(session_step, int):
             return session_step
         if os.path.exists(m.r("stop.request")):   # asked for while a check ran
@@ -1765,6 +2566,7 @@ def run(m, clock):
         # Only what this launch commits is the session's to amend: a person may have committed during a stop
         # or a wait, and a replayed outcome cannot tell its session's commits from theirs (no fold then).
         launch = head(m.project)
+        kills = oom_kills()
         if replaying:
             code, res, raw = 0, None, ""
         else:
@@ -1786,6 +2588,8 @@ def run(m, clock):
         resume_id = resume_step = None
         outcome = read_outcome(m, n)
         if outcome is None and os.path.exists(m.r("stop.request")):
+            if snap is not None:                  # now: at the next launch its change would look like the person's
+                restore_protected(m, st, snap, session_step, n, clock, log)
             log("session %d interrupted by a stop request; resume continues it" % n)
             return finish(m, st, "stopped", log, None)
         failure = read_failure(m, n)
@@ -1794,6 +2598,19 @@ def run(m, clock):
                                       raw[-2000:] if res is None else ""]))
         is_error = code != 0 or bool((res or {}).get("is_error")) or failure is not None
 
+        if outcome is None and code < 0 and starved(m, kills) == "memory":
+            if snap is not None:
+                restore_protected(m, st, snap, session_step, n, clock, log)
+            log("session %d was killed: the computer ran out of memory; it goes on when there is room" % n)
+            st["sessions"] -= 1
+            if mid:
+                st["ms"][mid]["sessions"] -= 1
+            (st.get("child_session") or {})["refunded"] = True
+            if count_death(st, session_step, head(m.project)) >= DEATHS:
+                return pause_killed(m, st, log)
+            m.save_state(st)
+            resume_id, resume_step = (st.get("child_session") or {}).get("id"), session_step
+            continue
         if outcome is None and is_error:
             kind_err = classify(text, (failure or {}).get("error"))
             log("session %d ended with %s (exit %s)" % (n, kind_err, code))
@@ -1808,7 +2625,15 @@ def run(m, clock):
                     log("session %d: %d network-like endings with the network up; counting it as a failed attempt"
                         % (n, st["transient"]))
                     kind_err = "other"
+            if kind_err == "rate_limit" and (failure or {}).get("error") != "rate_limit" and not parse_reset(text, clock.now()):
+                st["transient"] = st.get("transient", 0) + 1      # only the words of a limit, no time and no code
+                if st["transient"] > LIMIT_WORDS_CAP:
+                    log("session %d: %d endings that only read like a usage limit; counting it as a failed attempt" % (n, st["transient"]))
+                    kind_err = "other"
             if kind_err in ("rate_limit", "network"):
+                gate.release()                    # hours may pass: others work meanwhile
+                if snap is not None:
+                    restore_protected(m, st, snap, session_step, n, clock, log)
                 if wait_started is None:
                     wait_started = clock.now()
                 if kind_err == "rate_limit":
@@ -1833,13 +2658,23 @@ def run(m, clock):
                 st["sessions"] -= 1          # an interrupted session does not use the budget
                 if mid:
                     st["ms"][mid]["sessions"] -= 1
+                (st.get("child_session") or {})["refunded"] = True
                 m.save_state(st)
                 resume_id, resume_step = session_id, session_step   # continue the interrupted session when we know it
                 continue
         wait_started, notified_long_wait = None, False
         st.pop("transient", None)
 
-        progressed = head(m.project) != before   # before the runner's own restore commit
+        stray = None
+        if not replaying:
+            stop, stray = came_back(m, st["branch"], launch, n)
+            if stop:
+                append(m.p("blocker.md"), "## %s — %s, session %d (runner)\n\n%s.\n" % (stamp(clock), session_step, n, stop))
+                st.pop("session_start", None)
+                st.pop("child_session", None)
+                return finish(m, st, "blocked", log, stop)
+        tree = lambda sha: git(m.project, "rev-parse", sha + "^{tree}").stdout
+        progressed = head(m.project) != before and tree(before) != tree("HEAD")    # before the runner's own restore commit
         if replaying and "progressed" in stale:
             progressed = stale["progressed"]      # HEAD may hold the runner's own commits by now
         elif st.get("child_session"):
@@ -1847,9 +2682,13 @@ def run(m, clock):
             m.save_state(st)
         st["applied"] = n                         # saved together with what the outcome changes, not before
         if snap is not None:
-            restore_protected(m, snap, session_step, n, clock, log)
+            restore_protected(m, st, snap, session_step, n, clock, log)
         verdict = (outcome or {}).get("verdict")
         note = (outcome or {}).get("note", "")
+        if stray:
+            log("session %d: %s" % (n, stray))
+            append(m.p("failed.md"), "## %s — %s, session %d (runner)\n\n%s.\n" % (stamp(clock), session_step, n, stray))
+            verdict = verdict if verdict == "blocked" else "retry"
         denials = (res or {}).get("permission_denials") or []
         if denials:
             names = sorted({str(d.get("tool_name", "?")) if isinstance(d, dict) else str(d) for d in denials})
@@ -1866,6 +2705,10 @@ def run(m, clock):
                 r = finish_final(m, st, b, verdict, note, progressed, n, clock, log)
             else:
                 r = finish_step(m, st, b, outcome, verdict, note, progressed, ref, n, clock, log)
+        except Halt as e:
+            st.pop("applied", None)               # on resume the same outcome is applied again
+            m.fold_base = None
+            return halted(m, st, e, clock, log)
         finally:
             m.fold_base = None
         # Only now: a runner that died while applying the outcome (a check may take an hour) applies it again.
@@ -1916,6 +2759,9 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
         st["failures"].pop(sid, None)
         st["ms"].setdefault(mid, new_ms())["replans"] = 0    # the plan works: only replans in a row add up
         log("step %s done" % sid)
+        since = (st.get("session_start") or {}).get("sha")
+        if since and progressed and not diff_lines(m, since):
+            log("step %s changed no line outside the task folder" % sid)
         found = (outcome or {}).get("found") or []
         if found:
             fl = data.setdefault("found", [])
@@ -2072,9 +2918,16 @@ def restore_plan(m, st, base, session_step, n, errs, note, clock, log):
             git(m.project, "update-ref", ref, "HEAD")
             kept.append("its commits are kept at `%s`" % ref)
         if tree_paths(m):
-            git(m.project, "stash", "push", "--include-untracked", "-m", "mission %s: %s" % (m.slug, session_step))
+            r = git(m.project, "stash", "push", "--include-untracked", "-m", "mission %s: %s" % (m.slug, session_step))
+            if r.returncode:                      # a reset now would destroy what could not be put aside
+                why = "git could not put the uncommitted files aside, so nothing was reset: %s" % (r.stderr.strip() or "no reason given")
+                append(m.p("blocker.md"), "## %s — %s\n\n%s.\n\n%s\n\nThe branch should go back to %s; then resume.\n" % (
+                    stamp(clock), step_label(session_step), why, "\n".join("- " + e for e in errs) or note or "", base["sha"][:12]))
+                m.save_state(st)
+                return finish(m, st, "blocked", log, why)
             kept.append("uncommitted changes (including any from before it) are in `git stash list`")
         git(m.project, "reset", "-q", "--hard", base["sha"])
+        contract_restored(m, st)
     else:
         m.save(base["data"])
     what = "rejected" if errs else "blocked"
@@ -2114,6 +2967,10 @@ def finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock,
         errs.append("a planning session changes only the task folder; it changed %s" % ", ".join(outside[:5]))
     if base.get("req") and file_hash(m.p("requirements.md")) != base["req"]:
         errs.append("requirements.md was changed")
+    if base.get("contract") is not None and read_file(m.p(CONTRACT)) != base["contract"]:
+        why = contract_refused(m, st, base["contract"])
+        if why:
+            errs.append("the contract: " + why)
     after = None
     try:
         after = m.load()
@@ -2137,6 +2994,8 @@ def finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock,
     else:
         delta = len(countable(after, mid)) - len(countable(base["data"], mid))
         log("plan of %s revised: %+d steps" % (mid, delta))
+        if mst["check_fails"] and mst["planned"]:     # a repair of a red check is not growth; its attempts are counted already
+            mst["planned"] += max(0, min(REPAIR_STEPS, len(scope(after, mid)) - len(scope(base["data"], mid))))
     m.save_state(st)
     commit_bookkeeping(m, "[%s] mission: %s accepted" % (m.slug, session_step))
     return growth_pause(m, after, st, b, mid, log)
@@ -2174,7 +3033,7 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
         log("close session for %s did not complete: %s" % (mid, refusal))
     elif verdict == "done" and progressed:
         data = m.load()
-        ok, tail = check_milestone(m, data, mst, mid, b, log)
+        ok, tail = check_milestone(m, data, st, mid, b, log)
         if ok:
             mst["closed"] = True
             st["no_progress"].pop(key, None)
@@ -2216,13 +3075,27 @@ def final_checks(m, data, b, log):
     return True, ""
 
 
+def final_acceptance(m, st, log):
+    """The runner's own run of every acceptance check, the report and the verdict. -> (ok, what is missing)"""
+    ok, out = accept_run(m, st, log, "--confirm")
+    if not ok:
+        return False, "the acceptance checks are not green:\n\n```\n%s\n```" % out
+    for args in (("report",), ("finish",)):
+        code, out = accept(m, st, *args)
+        if code not in (0, 3):
+            return False, "`v1rus-accept %s`:\n\n```\n%s\n```" % (args[0], out)
+    st["accepted"] = out.splitlines()[0] if out else "finished"
+    log("acceptance: " + st["accepted"])
+    return True, ""
+
+
 def finish_final(m, st, b, verdict, note, progressed, n, clock, log):
     """After a final session: its `done` counts only when nothing is left uncommitted and every milestone check
-    is green in the runner's own run."""
+    is green in the runner's own run. With a contract the acceptance decides, so no new commit is needed."""
     if verdict == "blocked":
         commit_bookkeeping(m, "[%s] mission: final verification blocked" % m.slug)
         return finish(m, st, "blocked", log, note or "final verification blocked")
-    why, repeated, progressed = None, 0, progressed or st["committed"].get("final")
+    why, repeated, progressed = None, 0, progressed or st["committed"].get("final") or contracted(m)
     if verdict != "done":
         st["left_dirty"].pop("final", None)
     if verdict == "done" and progressed:
@@ -2230,6 +3103,8 @@ def finish_final(m, st, b, verdict, note, progressed, n, clock, log):
         why = left_dirty(m, st, "final", True)
         if not why:
             ok, why = final_checks(m, data, b, log)
+            if ok and contracted(m):
+                ok, why = final_acceptance(m, st, log)
             if ok:
                 data.setdefault("final", {})["status"] = "done"
                 m.save(data)
@@ -2336,10 +3211,13 @@ def push(m, st, b, log):
 
 def complete(m, data, st, b, log):
     st["branch"] = data["branch"]
+    if git(m.project, "symbolic-ref", "-q", "--short", "HEAD").stdout.strip() != data["branch"]:
+        return finish(m, st, "blocked", log, "the working tree is not on %s at the end: check where the work is" % data["branch"])
     problem = push(m, st, b, log)
+    done = st.get("accepted") or "all steps done"
     if problem:
-        return finish(m, st, "done", log, "all steps done; push of %s %s — push it yourself" % (data["branch"], problem))
-    return finish(m, st, "done", log, "all steps done, %s pushed; see REPORT.md" % data["branch"])
+        return finish(m, st, "done", log, "%s; push of %s %s — push it yourself" % (done, data["branch"], problem))
+    return finish(m, st, "done", log, "%s; %s pushed, see REPORT.md" % (done, data["branch"]))
 
 
 def clean_up(m):
@@ -2352,8 +3230,20 @@ def clean_up(m):
         pass                                      # the next session start tries again
 
 
+def report_blocked(m, st, message, log):
+    """A readable report of a mission that stopped, without a model call."""
+    last = lambda name: re.split(r"^## ", read_file(m.p(name)) or "", flags=re.M)[-1].strip()[:1500]
+    code, out = accept(m, st, "report", "--blocked", message or "blocked", "--tried", last("failed.md"), "--question", last("blocker.md"))
+    if code:
+        log("no report: %s" % out.splitlines()[-1] if out else "no report")
+        return
+    commit_bookkeeping(m, "[%s] mission: report of the stop" % m.slug)
+
+
 def finish(m, st, status, log, message):
     m.save_state(st)                                  # what was counted survives a crash during the push
+    if status in ("blocked", "budget") and contracted(m):
+        report_blocked(m, st, message, log)
     if status in ("blocked", "budget") and st.get("branch"):
         problem = push(m, st, DEFAULT_BUDGET, log)     # the work so far survives this computer
         if problem:
@@ -2698,6 +3588,11 @@ def cmd_validate(args):
         errs = validate(data, ac_ids(m), st.get("removed", []), strict)
         for sid in [] if strict or errs else unchecked(data):
             print("mission.json: warning: %s has neither check, later nor manual; the runner cannot verify it" % sid)
+        if contracted(m):                         # what the runner will say after a planning session, said in time
+            base = load_baseline(m) or {}
+            old = base.get("contract") or read_file(m.p(CONTRACT))
+            code, out = accept(m, st, "amendment", data=old)
+            errs += ["the contract: " + out] if code else []
     except (OSError, ValueError) as e:
         errs = [str(e)]
     for e in errs:
@@ -2723,6 +3618,9 @@ def cmd_run(args):
         if systemd_user_usable():
             unit = unit_name(args.slug)
             write_env_snapshot(m, os.environ)
+            problem = cap_missions()
+            if problem:
+                append(m.r("runner.log"), "[%s] no memory cap for the missions: %s" % (stamp(clock), problem))
             r = subprocess.run(unit_argv(m, unit), capture_output=True, text=True, stdin=subprocess.DEVNULL)
             if r.returncode == 0:
                 note = ""
@@ -2751,7 +3649,12 @@ def cmd_run(args):
         except (OSError, ValueError) as e:
             print("cannot read %s: %s" % (args.env_file, e), file=sys.stderr)
             return 2
-    code = run(m, Clock())                        # its lock is free again: the cleaner needs it
+    stay_behind()
+    try:
+        code = run(m, Clock())                    # its lock is free again: the cleaner needs it
+    finally:
+        if GATE:
+            GATE.release()
     if m.state().get("status") == "done":
         clean_up(m)
     return code

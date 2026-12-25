@@ -1,0 +1,2769 @@
+#!/usr/bin/env python3
+"""v1rus-accept: acceptance of a task that does not rest on its author's word.
+
+    v1rus-accept init <slug> [--kind feature|bugfix] [--flow light|full|mission] [--language ru|en]
+    v1rus-accept validate <slug>
+    v1rus-accept freeze <slug> [--late REASON]          the contract is fixed, before product code changes
+    v1rus-accept run <slug> [--milestone M | --nearby | --confirm | --only AC-N]
+    v1rus-accept brief <slug> contract|nearby|explore|final|full      what the acceptor needs, for that mode
+    v1rus-accept record <slug> contract|nearby|explore|final|full     the acceptor's JSON on stdin (acceptor only); --fix: only what changes
+    v1rus-accept searches <slug>             which searches for side effects still have to be started, and why
+    v1rus-accept attach <slug> AC-N FILE --note TEXT [--side before|after --screen S --state T]
+    v1rus-accept answer <slug> ITEM ok|wrong|accept-risk [--note TEXT]     the developer's decision
+    v1rus-accept approve <slug>                         allow this project's commands on this machine
+    v1rus-accept report <slug> [--blocked REASON [--tried TEXT] [--question TEXT]]
+    v1rus-accept finish <slug> [--check]
+    v1rus-accept adapters [--test]                      which outside programs are connected, and whether they answer
+
+Every command takes --project DIR (default: the current folder). Exit: 0 PASS, 1 FAIL, 2 ERROR, 3 PARTIAL (waits for
+the developer), 4 INVALID.
+
+The contract, .claude/tasks/<slug>/acceptance.json, says how each criterion of requirements.md (debug.md for a bug) is
+proved; the `acceptance` skill documents it. `run` executes its commands in a clean copy of the commit, so files that
+exist only in the author's working tree cannot help. Results, logs, pictures and the acceptor's records live in the
+report home, <main checkout>/.claude/reports/<slug>/, never committed. A result belongs to a subject: the commit's
+tree without the task folder, the task's env.sh, the contract and its disposable files. A new subject needs new
+results. This catches overconfidence, shortcuts and forgetting; it cannot stop deliberate forgery, because the agent,
+the script and the evidence share one user. Standard library only; never calls a model or the network by itself.
+Outside programs (a tracker, a viewer, a device tool) connect through adapters: skills/acceptance/references/adapters.md.
+"""
+
+import argparse
+import contextlib
+import datetime as dt
+import glob
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+import xml.etree.ElementTree as ET
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True                  # nothing is written next to the installed plugin
+
+
+def load_script(name):
+    loader = importlib.machinery.SourceFileLoader(re.sub(r"\W", "_", name), os.path.join(HERE, name))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+pages = load_script("accept-html.py")            # REPORT.html and TESTER.html from the facts
+runner = load_script("v1rus-mission")           # redact, SECRET_RXS, kill_tree, detached_kwargs, write_json
+
+SCHEMA = "v1rus.acceptance/v1"
+PASS, FAIL, ERROR, PARTIAL, INVALID = 0, 1, 2, 3, 4
+OVERALL = {PASS: "PASS", FAIL: "FAIL", ERROR: "ERROR", PARTIAL: "PARTIAL", INVALID: "INVALID"}
+ORDER = ("fail", "error", "not_proved", "unverified", "needs_human", "risk", "pass")      # worst first
+FLOWS = ("light", "full", "mission")
+TYPES = ("command", "screenshot", "evidence", "manual", "pending")
+MODES = ("contract", "nearby", "explore", "final", "full")
+SEARCHES = ("nearby", "explore")
+SMALL_LINES, SMALL_FILES = 60, 3     # a light task above either gets the search for non-obvious breakage
+CARRY_MIN, CARRY_MAX = 20, 150   # changed lines after a search that need no new one; between them half of what was searched
+SLUG_RX = re.compile(r"[a-z0-9][a-z0-9-]*")
+CRITERION_RX = re.compile(r"^\s*(?:[-*]\s+)?(?:\[.\]\s*)?\*\*(AC-\d+)\*\*\s*[—–:-]*\s*(.*)$")
+EVIDENCE_RX = re.compile(r"`[^`\n]{2,}`|[\w./-]+:\d+")          # a command, or file:line
+CONFIG = ".claude/acceptance.config.json"
+LOG_CAP = 5 * 1024 * 1024
+KEEP_RUNS = 3
+REHEARSAL_MIN = 10          # a clean copy that builds longer is no place for checks
+PICTURES = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8", ".gif": b"GIF8", ".webp": b"RIFF"}
+ATTACHABLE = tuple(PICTURES) + (".mp4", ".webm", ".mov", ".txt", ".log", ".json", ".md", ".csv")
+PRIVATE_RX = re.compile(r"(^|/)(\.ssh|\.gnupg|\.netrc|\.aws|id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(pem|p12|pfx|jks|keystore|key))(/|$)",
+                        re.I)
+SECRET_FILE_RX = re.compile(r"(^|/)(\.env[^/]*|credentials[^/]*|secrets?[^/]*|local\.properties)$", re.I)
+SECRET_NAME_RX = re.compile(r"(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:_|$)", re.I)
+ALWAYS_GREEN_RX = re.compile(r"(?:\|\||;|\n)\s*(?:true|:|exit\s+0|(?:echo|printf)\b[^$`;|&\n>]*)\s*\)*\s*$")
+BACKGROUND_RX = re.compile(r"(?<![&>\d])&(?![&>\d])")
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+class Invalid(Exception):
+    """The contract, the settings, an approval or the arguments do not allow a result."""
+
+
+# --------------------------------------------------------------------------- git, files
+
+def git(cwd, *args, **kw):
+    r = subprocess.run(["git", "-C", cwd, "-c", "core.hooksPath=" + os.devnull] + list(args), stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=GIT_ENV)
+    if kw.get("check", True) and r.returncode:
+        raise Invalid("git %s: %s" % (" ".join(args[:3]), os.fsdecode(r.stderr).strip()[-300:]))
+    return os.fsdecode(r.stdout) if r.returncode == 0 else None
+
+
+def digest(data):
+    if not isinstance(data, bytes):
+        data = json.dumps(data, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    runner.write_json(path, data)
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def inside(root, rel, what="path"):
+    """The absolute path of `rel` under `root`; refuses anything that leaves it, also through a link."""
+    if not isinstance(rel, str) or not rel.strip() or os.path.isabs(rel) or "\0" in rel:
+        raise Invalid("%s must be a relative path: %r" % (what, rel))
+    base, full = os.path.realpath(root), os.path.normpath(os.path.join(root, rel))
+    real = os.path.realpath(full)
+    if real != base and not real.startswith(base + os.sep):
+        raise Invalid("%s leaves its folder: %s" % (what, rel))
+    return full
+
+
+def now():
+    return dt.datetime.now().replace(microsecond=0).isoformat()
+
+
+def one_line(text):
+    return " ".join(str(text or "").split())
+
+
+# --------------------------------------------------------------------------- the task
+
+class Task:
+    def __init__(self, project, slug):
+        if not SLUG_RX.fullmatch(slug or ""):
+            raise Invalid("a slug has lower-case letters, digits and dashes: %r" % slug)
+        self.slug = slug
+        self.carry = {}
+        self.project = os.path.realpath(project)
+        top = git(self.project, "rev-parse", "--show-toplevel", check=False)
+        if not top:
+            raise Invalid("not a git repository: %s" % project)
+        self.top = os.path.realpath(top.rstrip("\n"))
+        rel = os.path.relpath(self.project, self.top).replace(os.sep, "/")
+        self.prefix = "" if rel == "." else rel + "/"               # the project may be a subfolder of the repository
+        self.rel = self.prefix + ".claude/tasks/" + slug            # git names paths from the root
+        self.dir = os.path.join(self.top, self.rel)
+        self.home = self.report_home()
+        for path in (self.dir, self.home):
+            if os.path.realpath(path) != os.path.join(os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(path)))), *path.split(os.sep)[-3:]):
+                raise Invalid("%s is reached through a link; it has to be a folder of its own" % path)
+        if self.home.startswith(self.top + os.sep) and git(self.top, "ls-files", "-z", "--", self.home):
+            raise Invalid("%s is tracked by git; results are made on this machine, they never come from the repository" % self.home)
+        self.extra_secrets = []
+        self.placed = []                                            # disposable files laid into the project itself (in-place)
+
+    def p(self, *parts):
+        return os.path.join(self.dir, *parts)
+
+    def h(self, *parts):
+        return os.path.join(self.home, *parts)
+
+    def report_home(self):
+        """One folder for all worktrees, so that evidence outlives the task's own worktree."""
+        first = (git(self.project, "worktree", "list", "--porcelain") or "").split("\n\n")[0].splitlines()
+        main = first[0][len("worktree "):] if first else ""
+        common = git(self.project, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n")
+        own = os.path.join(main, self.prefix)
+        if "bare" in first or not os.path.isdir(own) or not os.access(own, os.W_OK) or ".git" in main.split(os.sep):
+            state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+            name = "%s-%s" % (os.path.basename(self.top), digest(os.path.realpath(common).encode())[:10])
+            return os.path.join(state, "v1rus", "reports", name, self.slug)
+        exclude = os.path.join(common, "info", "exclude")
+        ours = self.prefix + ".claude/reports/"
+        if ours not in read_text(exclude).splitlines():
+            os.makedirs(os.path.dirname(exclude), exist_ok=True)
+            text = read_text(exclude)
+            with open(exclude, "a", encoding="utf-8") as f:
+                f.write(("" if not text or text.endswith("\n") else "\n") + ours + "\n")
+        return os.path.join(own, ".claude", "reports", self.slug)
+
+    # ---- content of the commit
+
+    def head(self):
+        return git(self.project, "rev-parse", "HEAD").strip()
+
+    def show(self, commit, rel):
+        """A file of a commit as text, or None."""
+        return git(self.top, "show", "%s:%s" % (commit, rel), check=False)
+
+    def committed(self):
+        text = self.show("HEAD", self.rel + "/acceptance.json")
+        if text is None:
+            raise Invalid("acceptance.json is not committed")
+        return parse_contract(text)
+
+    def working(self):
+        try:
+            with open(self.p("acceptance.json"), encoding="utf-8") as f:
+                return parse_contract(f.read())
+        except OSError:
+            raise Invalid("no contract: %s/acceptance.json (v1rus-accept init %s)" % (self.rel, self.slug))
+
+    def criteria_file(self, contract):
+        names = ("debug.md", "requirements.md") if contract.get("kind") == "bugfix" else ("requirements.md", "debug.md")
+        for name in names:
+            if criteria_of(read_text(self.p(name))):
+                return name
+        return names[0]
+
+    def criteria(self, contract):
+        return criteria_of(read_text(self.p(self.criteria_file(contract))))
+
+    def config(self):
+        path = os.path.join(self.top, self.prefix + CONFIG)
+        if not os.path.exists(path):
+            return {"workspace": "in-place"} if os.environ.get("V1RUS_ACCEPT_WORKSPACE") == "in-place" else {}
+        cfg = read_json(path)
+        if not isinstance(cfg, dict):
+            raise Invalid("%s is not a JSON object" % CONFIG)
+        for k, kind in (("setup", str), ("capture", str), ("workspace", str), ("copy", list), ("tests", dict), ("nearby", dict), ("adapters", dict)):
+            if k in cfg and not isinstance(cfg[k], kind):
+                raise Invalid("%s: %s has the wrong type" % (CONFIG, k))
+        t = cfg.get("timeout_min", 30)
+        if isinstance(t, bool) or not isinstance(t, (int, float)) or t <= 0:
+            raise Invalid("%s: timeout_min must be a positive number" % CONFIG)
+        if os.environ.get("V1RUS_ACCEPT_WORKSPACE") == "in-place":    # the mission runner found that a clean copy cannot build
+            cfg["workspace"] = "in-place"
+        if cfg.get("workspace", "clean") not in ("clean", "in-place"):
+            raise Invalid("%s: workspace is clean or in-place" % CONFIG)
+        return cfg
+
+    def product_id(self, commit="HEAD"):
+        """Identity of the product: every file of the commit outside the task folder, and the task's env.sh."""
+        out = git(self.top, "ls-tree", "-r", "-z", "--full-tree", commit)
+        cfg = self.prefix + CONFIG                 # what may be cleaned up says nothing about the product
+        out = "\0".join(x if x.partition("\t")[2] != cfg else settings_id(self.show(commit, cfg)) for x in out.split("\0"))
+        rows = [x for x in out.split("\0") if x and (not x.partition("\t")[2].startswith(self.rel + "/")
+                                                     or x.partition("\t")[2] == self.rel + "/env.sh")]
+        return digest("\0".join(rows).encode("utf-8", "surrogateescape"))
+
+    def subject(self, contract, commit="HEAD"):
+        return digest([self.product_id(commit), self.contract_key(contract), self.disposables(contract_files(contract))])[:16]
+
+    def contract_key(self, contract):
+        """What a review of the contract is bound to: its content and the texts of the criteria."""
+        return digest([contract_id(contract), self.criteria(contract)])[:16]
+
+    def disposables(self, names):
+        out = {}
+        for n in sorted(set(names)):
+            path = inside(self.h("disposable"), n, "disposable")
+            out[n] = digest(open(path, "rb").read()) if os.path.isfile(path) and not os.path.islink(path) else None
+        return out
+
+    def dirty(self, everything=False):
+        """Changed product files outside the task folders that nobody accounts for: not the developer's own unfinished ones,
+        which were there at `init` or which the mission runner vouches for, as long as they stay as they were. Untracked files
+        stop nothing (the checks run on a clean copy, where they are missing); the report names them."""
+        out = git(self.top, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+        skip = self.prefix + ".claude/tasks/"
+        try:                                      # the mission runner vouches for the developer's own unfinished files
+            known = set(json.loads(os.environ.get("V1RUS_ACCEPT_KNOWN_DIRTY") or "[]"))
+        except ValueError:
+            known = set()
+        rows = [(x[:2], x[3:]) for x in out.split("\0") if x and not x[3:].startswith(skip)]
+        if everything:
+            return sorted(p for _, p in rows)
+        known |= {p for p, h in read_json(self.h("dirty.json"), {}).items() if h == self.file_id(p)}
+        return sorted(p for kind, p in rows if kind != "??" and p not in known)
+
+    def untracked(self):
+        mine = read_json(self.h("dirty.json"), {})
+        out = git(self.top, "ls-files", "-z", "--others", "--exclude-standard")
+        return sorted(p for p in out.split("\0") if p and not p.startswith(self.prefix + ".claude/") and p not in mine)
+
+    def is_ancestor(self, a, b):
+        return subprocess.run(["git", "-C", self.top, "merge-base", "--is-ancestor", a, b], env=GIT_ENV,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+    def file_id(self, rel):
+        path = os.path.join(self.top, rel)
+        if os.path.islink(path) or not os.path.isfile(path):
+            return "-"
+        with open(path, "rb") as f:
+            return digest(f.read())
+
+    def default_branch(self):
+        name = git(self.top, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", check=False)
+        for ref in [name.strip()] if name else [] + ["refs/%s%s" % (where, b) for b in ("main", "master", "develop")
+                                                     for where in ("remotes/origin/", "heads/")]:
+            sha = git(self.top, "rev-parse", "-q", "--verify", ref + "^{commit}", check=False)
+            if sha:
+                return sha.strip()
+        return None
+
+    def base(self, contract):
+        """(commit, note): where the task started, or the merge-base after the default branch was merged in or the
+        branch was rebased."""
+        stored, head, default = contract.get("base") or "", self.head(), self.default_branch()
+        ancestor = self.is_ancestor
+        known = re.fullmatch(r"[0-9a-f]{40,64}", stored) and ancestor(stored, head)
+        mb = (git(self.top, "merge-base", head, default, check=False) or "").strip() if default else ""
+        if known and mb and self.show(mb, self.rel + "/acceptance.json") is not None:
+            return stored, None                   # this task's own work was merged early: the start stays where it was
+        if known and (not mb or mb == head or ancestor(mb, stored)):
+            return stored, None
+        if mb and mb != head:
+            return mb, "the default branch was merged in or the branch was rebased: compared with %s" % mb[:10]
+        if known:
+            return stored, None
+        raise Invalid("no base commit: the stored one is not in this branch and there is no default branch to compare with")
+
+    # ---- records of the report home
+
+    def records(self, kind):
+        return read_json(self.h("reviews", kind + ".json"), [])
+
+    def record_for(self, kind, key):
+        """The newest record of a kind bound to a contract id or a subject. A search for what else broke also holds after a small fix."""
+        found = next((r for r in reversed(self.records(kind)) if r.get("for") == key), None)
+        return found or (self.carried(kind) if kind in SEARCHES else None)
+
+    def carried(self, kind):
+        """The last search, when only a small fix came after it: its scenarios are run again, nobody searches anew. Without this
+        every fix starts a search that finds one more rare case, and the task never ends."""
+        last, head = next(reversed(self.records(kind)), None), self.head()
+        if not last or not last.get("texts") or not last.get("commit"):
+            return None
+        if (kind, head) not in self.carry:
+            try:
+                base = self.base(self.committed())[0]      # not "an ancestor of HEAD": fixes are amended into the feature commit
+                same = last["texts"] == digest(self.criteria(self.committed())) and self.is_ancestor(base, last["commit"])
+                lines = self.lines_since(last["commit"], head) if same else None
+                room = min(CARRY_MAX, max(CARRY_MIN, self.lines_since(base, last["commit"]) // 2)) if same else 0
+            except (Invalid, KeyError, OSError):
+                lines, room = None, 0
+            self.carry[(kind, head)] = dict(last, carried=lines) if lines is not None and lines <= room else None
+        return self.carry[(kind, head)]
+
+    def lines_since(self, old, new):
+        """Changed product lines between two commits; a binary file counts as 50."""
+        total = 0
+        for row in git(self.top, "diff", "--no-renames", "--numstat", "-z", old, new).split("\0"):
+            added, removed, path = (row.split("\t") + ["", ""])[:3]
+            if path and not path.startswith(self.prefix + ".claude/tasks/"):
+                total += 50 if added == "-" else int(added) + int(removed)
+        return total
+
+    def runs(self):
+        out = []
+        for path in glob.glob(os.path.join(glob.escape(self.h("runs")), "*", "result.json")):
+            r = read_json(path)
+            if isinstance(r, dict):
+                out.append(r)
+        return sorted(out, key=lambda r: r["id"])
+
+    def answers(self, subject):
+        out = {}
+        for a in read_json(self.h("answers.json"), []):
+            if a.get("for") == subject:
+                out[a["item"]] = a
+        return out
+
+    def evidence(self, base_product, product):
+        """Attachments that still belong: `before` pictures to the base, everything else to this product."""
+        start = read_json(self.h("start.json"), {}).get("product")       # the base may have moved with the main branch since
+        return [e for e in read_json(self.h("evidence.json"), [])
+                if e.get("product") in ((base_product, start) if e.get("side") == "before" else (product,))]
+
+    def mission(self):
+        return read_json(self.p("mission.json"))
+
+
+def settings_id(text):
+    """The settings without `storage`; "" when nothing else is in them."""
+    try:
+        cfg = {k: v for k, v in json.loads(text or "{}").items() if k != "storage"}
+    except (ValueError, AttributeError):
+        cfg = text
+    return "settings " + digest(cfg) if cfg else ""
+
+
+def criteria_of(text):
+    """{AC-N: text} of the bullets `- **AC-1** — ...`, continuation lines included."""
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = CRITERION_RX.match(line)
+        if m:
+            cur = m.group(1)
+            out[cur] = m.group(2).strip()
+        elif cur and line.strip() and line[:1] in " \t" and not re.match(r"\s*[-*#]", line):
+            out[cur] += " " + line.strip()
+        else:
+            cur = None
+    return out
+
+
+# --------------------------------------------------------------------------- the contract
+
+def parse_contract(text):
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise Invalid("acceptance.json: %s" % e)
+    if not isinstance(data, dict):
+        raise Invalid("acceptance.json is not an object")
+    return data
+
+
+def contract_id(contract):
+    """Identity of the contract's content; `frozen` is the script's own mark."""
+    return digest({k: v for k, v in contract.items() if k not in ("frozen", "texts")})[:16]
+
+
+def checks_of(contract):
+    """[(criterion id, label, check)]; the label is AC-1.1, AC-1.2, ..."""
+    return [(c["id"], "%s.%d" % (c["id"], i + 1), x) for c in contract["criteria"] for i, x in enumerate(c["checks"])]
+
+
+def contract_files(contract):
+    return [f for _, _, x in checks_of(contract) for f in x.get("disposable", [])]
+
+
+def guard_problem(command, cwd):
+    """What git-guard or secrets-guard says about a command, or None."""
+    event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd})
+    for name in ("git-guard.py", "secrets-guard.py"):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "hooks", name)], input=event, capture_output=True, text=True)
+        if r.returncode == 2:
+            return one_line(r.stderr)[:200] or name
+    return None
+
+
+def command_errors(owner, x, cwd):
+    errs = []
+    run = x.get("run")
+    if not isinstance(run, str) or not run.strip():
+        return ["%s: run is the command" % owner]
+    if ALWAYS_GREEN_RX.search(run):
+        errs.append("%s: the command cannot fail (it ends in || true, ; true, ; exit 0 or ; echo ...)" % owner)
+    if cwd and cwd in run or re.search(r"\.claude/(?:tasks|reports)/", run):
+        errs.append("%s: runs in a clean copy of the commit: no absolute path of the project, nothing from .claude/tasks or .claude/reports; "
+                    "a script of the check's own is a `disposable` file" % owner)
+    if BACKGROUND_RX.search(re.sub(r"'[^']*'|\"[^\"]*\"", "''", run)):
+        errs.append("%s: no background commands" % owner)
+    bad = guard_problem(run, cwd)
+    if bad:
+        errs.append("%s: refused by the guards: %s" % (owner, bad))
+    e = x.get("expect")
+    if not isinstance(e, dict) or len(e) != 1 or next(iter(e)) not in ("output", "tests"):
+        errs.append('%s: expect is {"output": "<regex>"} or {"tests": {"report": "<JUnit XML glob>", "min": 1}}' % owner)
+    elif "output" in e:
+        errs += regex_errors(owner + ": expect.output", e["output"])
+    else:
+        t = e["tests"]
+        if not isinstance(t, dict) or not relative(t.get("report")) or isinstance(t.get("min", 1), bool) \
+                or not isinstance(t.get("min", 1), int) or t.get("min", 1) < 1:
+            errs.append("%s: expect.tests needs report (a relative glob) and min of at least 1" % owner)
+    d = x.get("disposable", [])
+    if not isinstance(d, list) or not all(relative(f) for f in d):
+        errs.append("%s: disposable lists paths inside the project" % owner)
+    return errs
+
+
+def relative(path):
+    return isinstance(path, str) and bool(path.strip()) and not os.path.isabs(path) and ".." not in path.split("/")
+
+
+def regex_errors(owner, rx):
+    if not isinstance(rx, str) or not rx.strip():
+        return ["%s: a regular expression" % owner]
+    try:
+        if re.compile(rx).search(""):
+            return ["%s: %r matches empty output, so it proves nothing" % (owner, rx)]
+    except re.error as e:
+        return ["%s: %s" % (owner, e)]
+    return []
+
+
+def red_errors(owner, red):
+    if not isinstance(red, dict) or red.get("mode") not in ("base", "revert", "pending"):
+        return ["%s: red.mode is base, revert or pending" % owner]
+    if red["mode"] == "pending":
+        return []
+    errs = regex_errors(owner + ": red.match", red.get("match"))
+    lists = lambda k: isinstance(red.get(k), list) and red[k] and all(relative(f) for f in red[k])
+    if red["mode"] == "base" and "overlay" in red and not lists("overlay"):
+        errs.append("%s: red.overlay lists the test files put onto the base" % owner)
+    if red["mode"] == "revert" and bool(lists("restore")) == bool(relative(red.get("patch"))):
+        errs.append("%s: red.mode revert needs restore (files taken from the base) or patch (a file of the task folder)" % owner)
+    return errs
+
+
+def picture_errors(owner, x):
+    errs, states = [], x.get("states", ["default"])
+    if not isinstance(states, list) or not states or not all(isinstance(s, str) and s.strip() for s in states) or len(set(states)) != len(states):
+        errs.append("%s: states is a list of names, each once" % owner)
+        states = []
+    if "labels" in x and not (isinstance(x["labels"], dict) and set(x["labels"]) <= set(states) and all(isinstance(v, str) for v in x["labels"].values())):
+        errs.append('%s: labels is {"<state>": "<its name for the reader>"}' % owner)
+    compare = x.get("compare")
+    if not isinstance(compare, list) or not set(map(str, compare)) <= {"before", "design"}:
+        errs.append('%s: compare is ["before"], ["design"], both, or [] for a new screen without a design' % owner)
+        compare = []
+    ref = x.get("reference")
+    if "design" in compare and not (relative(ref) or isinstance(ref, dict) and set(ref) == set(states) and all(map(relative, ref.values()))):
+        errs.append('%s: reference is the design picture in the project, or {"<state>": "<picture>"} for every state' % owner)
+    return errs
+
+
+CHECK_KEYS = {"command": "run proves fails_if expect disposable red", "evidence": "proves fails_if gate", "manual": "ask why", "pending": "",
+              "screenshot": "screen states labels compare reference proves fails_if gate"}
+
+
+def unknown_keys(owner, x):
+    """A misspelt or misplaced field would be ignored in silence, and the check would mean something else."""
+    known = set(CHECK_KEYS[x["type"]].split()) | {"type", "milestone", "obstacle", "note"}
+    return ["%s: unknown field %s; a %s check has %s" % (owner, k, x["type"], ", ".join(sorted(known))) for k in sorted(set(x) - known)]
+
+
+def text_errors(owner, x, *keys):
+    return ["%s: %s is missing" % (owner, k) for k in keys if not isinstance(x.get(k), str) or not x[k].strip()]
+
+
+def validate(contract, criteria, cwd, milestones=None):
+    """Errors of a contract against the criteria of the requirements, or []."""
+    c, errs = contract, []
+    if c.get("schema") != SCHEMA:
+        errs.append("schema must be %s" % SCHEMA)
+    if isinstance(c.get("version"), bool) or not isinstance(c.get("version"), int) or c["version"] < 1:
+        errs.append("version must be a number from 1")
+    if c.get("kind") not in ("feature", "bugfix"):
+        errs.append("kind is feature or bugfix")
+    if c.get("flow") not in FLOWS:
+        errs.append("flow is one of %s" % ", ".join(FLOWS))
+    if not isinstance(c.get("criteria"), list) or not all(
+            isinstance(x, dict) and isinstance(x.get("checks"), list) and all(isinstance(k, dict) for k in x["checks"])
+            and re.fullmatch(r"AC-\d+", str(x.get("id"))) for x in c.get("criteria")):
+        return errs + ['criteria is a list of {"id": "AC-1", "checks": [...]}']
+    ids = [x["id"] for x in c["criteria"]]
+    if len(set(ids)) != len(ids):
+        errs.append("a criterion is listed twice")
+    if not criteria:
+        errs.append("the requirements name no criteria (`- **AC-1** — ...`)")
+    for i in sorted(set(criteria) - set(ids)):
+        errs.append("%s: in the requirements, not in the contract" % i)
+    for i in sorted(set(ids) - set(criteria)):
+        errs.append("%s: in the contract, not in the requirements" % i)
+    red = False
+    for x in c["criteria"]:
+        if not x["checks"]:
+            errs.append("%s: has no check" % x["id"])
+        elif all(k.get("gate") is False for k in x["checks"]):
+            errs.append("%s: only illustrations (gate: false), nothing proves it" % x["id"])
+    for _, label, x in checks_of(c):
+        kind = x.get("type")
+        if kind not in TYPES:
+            errs.append("%s: type is one of %s" % (label, ", ".join(TYPES)))
+            continue
+        errs += unknown_keys(label, x)
+        if kind == "command":
+            errs += text_errors(label, x, "proves", "fails_if") + command_errors(label, x, cwd)
+            if "red" in x:
+                errs += red_errors(label, x["red"])
+                red = True
+        elif kind == "evidence":
+            errs += text_errors(label, x, "proves", "fails_if")
+        elif kind == "screenshot":
+            errs += text_errors(label, x, "screen", "proves", "fails_if") + picture_errors(label, x)
+        elif kind == "manual":
+            errs += text_errors(label, x, "ask", "why")
+        elif c.get("flow") != "mission":
+            errs.append("%s: pending is for missions only" % label)
+        elif not x.get("milestone"):
+            errs.append("%s: pending names the milestone that fills it" % label)
+        if "gate" in x and (kind != "evidence" and kind != "screenshot" or not isinstance(x["gate"], bool)):
+            errs.append("%s: gate is true or false, for pictures and files only" % label)
+        if "obstacle" in x and (not isinstance(x["obstacle"], str) or not x["obstacle"].strip()):
+            errs.append("%s: obstacle says what prevents the check and what was tried" % label)
+        if "milestone" in x and milestones is not None and x["milestone"] not in milestones:
+            errs.append("%s: unknown milestone %s" % (label, x["milestone"]))
+    first = [x.get("type") for x in c["criteria"][0]["checks"]] if c["criteria"] else []
+    if c.get("kind") == "bugfix" and not red and ("manual" not in first or "command" in first):
+        errs.append("a bugfix needs a check with `red` (the regression test fails without the fix); only when AC-1, the bug itself, is "
+                    "`manual` because no test can reach it, there is none")
+    if c.get("language") not in L:
+        errs.append("language is one of %s" % ", ".join(L))
+    if not isinstance(c.get("base"), str):
+        errs.append("base is the commit `init` wrote")
+    am = c.get("amendments", [])
+    if not isinstance(am, list) or not all(isinstance(a, dict) and isinstance(a.get("version"), int)
+                                           and str(a.get("reason") or "").strip() for a in am):
+        errs.append('amendments is a list of {"version": 2, "criterion": "AC-1", "reason": "..."}')
+    elif isinstance(c.get("version"), int):
+        for v in range(2, c["version"] + 1):
+            if not any(a["version"] == v for a in am):
+                errs.append("version %d has no entry in amendments" % v)
+    return errs
+
+
+def milestones_of(task):
+    m = task.mission()
+    return [x.get("id") for x in m.get("milestones", [])] if isinstance(m, dict) else None
+
+
+def check_contract(task, contract):
+    errs = validate(contract, task.criteria(contract), task.project, milestones_of(task))
+    if errs:
+        raise Invalid("the contract is not valid:\n  " + "\n  ".join(errs))
+
+
+def approved_versions(task):
+    """{version: contract} as they were frozen or reviewed: from the report home, else from the branch's history."""
+    out = {}
+    for path in glob.glob(os.path.join(glob.escape(task.h("contracts")), "*.json")):
+        c = read_json(path)
+        if isinstance(c, dict):
+            out[c.get("version")] = c
+    if out:                                       # a version in the history may be one the acceptor refused
+        return out
+    log = git(task.top, "log", "--reverse", "--format=%H", "-n", "200", "HEAD", "--", task.rel + "/acceptance.json", check=False)
+    for sha in (log or "").split():
+        try:
+            c = json.loads(task.show(sha, task.rel + "/acceptance.json") or "")
+        except ValueError:
+            continue
+        if isinstance(c, dict) and c.get("frozen"):
+            out.setdefault(c.get("version"), c)
+    return out
+
+
+def keep_version(task, contract):
+    write_json(task.h("contracts", "%d.json" % contract["version"]), dict(contract, texts=task.criteria(contract)))
+
+
+def silent_change(task, contract):
+    """Why this contract is not the approved one of its version, or None."""
+    known = approved_versions(task)
+    old = known.get(contract["version"])
+    if old and contract_id(old) != contract_id(contract):
+        return "the contract changed without a new version: raise `version` and add an amendment with the reason"
+    if old and old.get("texts") and old["texts"] != task.criteria(contract):
+        return "the text of a criterion changed without a new version of the contract: raise `version` and add an amendment with the reason"
+    first = known[min(known)] if known else contract
+    if any(first.get(k) != contract.get(k) for k in ("base", "kind")) or first.get("flow") != contract.get("flow") and contract.get("flow") == "light":
+        return "base, kind and flow stay as they were frozen"
+    if known and contract["version"] < max(known):
+        return "the contract went back from version %d" % max(known)
+    return None
+
+
+# --------------------------------------------------------------------------- approval and secrets
+
+MADE_HERE_RX = re.compile(r"^[0-9a-f]+ ([0-9a-f]+) [^\t]*\t(?:commit|rebase|cherry-pick)\b", re.M)
+
+
+def made_here(task):
+    """Commits this repository's logs say were made on this machine. An author's address can be written by anybody."""
+    if not hasattr(task, "own_commits"):
+        task.own_commits = set()
+        for folder, _, names in os.walk(project_key(task)):
+            if "logs" in folder.split(os.sep):
+                for name in names:
+                    task.own_commits.update(MADE_HERE_RX.findall(read_text(os.path.join(folder, name))))
+    return task.own_commits
+
+
+def by_someone_else(task, rel, last=False):
+    """The file's commits (or only the last one) were not made on this machine by the local git user."""
+    me = (git(task.top, "config", "user.email", check=False) or "").strip()
+    rows = (git(task.top, "log", "--format=%H %ae", *(["-1"] if last else []), "HEAD", "--", rel, check=False) or "").split("\n")
+    return any(row.partition(" ")[2] != me or row.partition(" ")[0] not in made_here(task) for row in rows if row)
+
+
+def scripts_of(task, value):
+    """[(path, blob)] of tracked files a command names, when somebody else changed them last."""
+    text = value if isinstance(value, str) else " ".join(map(str, value.values())) if isinstance(value, dict) else ""
+    out = []
+    for word in sorted(set(re.findall(r"[\w./-]+", text))):
+        rel = task.prefix + os.path.normpath(word)
+        blob = (git(task.top, "rev-parse", "--verify", "-q", "HEAD:" + rel, check=False) or "").strip() if re.search(r"\w", word) else ""
+        if blob and (git(task.top, "cat-file", "-t", blob, check=False) or "").strip() == "blob" and by_someone_else(task, rel, last=True):
+            out.append((rel, blob))
+    return out
+
+
+def unapproved_settings(task):
+    return [x for x in unapproved(task, None) if x[0].split()[0] in ("setup", "capture", "copy", "adapters")]
+
+
+def from_others(task, key, value):
+    """Did the settings hold this value in a commit that was not made on this machine? What a session here wrote it could
+    run without asking anyway, and a mission has nobody to ask at night."""
+    rel, me = task.prefix + CONFIG, (git(task.top, "config", "user.email", check=False) or "").strip()
+    for row in (git(task.top, "log", "--format=%H %ae", "HEAD", "--", rel, check=False) or "").split("\n"):
+        sha, _, who = row.partition(" ")
+        if sha and (who != me or sha not in made_here(task)):
+            with contextlib.suppress(ValueError, AttributeError):
+                if json.loads(task.show(sha, rel) or "{}").get(key) == value:
+                    return True
+    return False
+
+
+def unapproved(task, contract):
+    """[(what, text)] of commands that need the developer's one-time approval on this machine."""
+    cfg, items = task.config(), []
+    for k in ("setup", "capture", "copy", "adapters"):
+        if cfg.get(k) and (k == "adapters" or from_others(task, k, cfg[k])):
+            items.append((k, json.dumps(cfg[k], ensure_ascii=False)))
+        if cfg.get(k) and k != "copy":
+            items += [(k + " script", "%s %s" % x) for x in scripts_of(task, cfg[k])]
+    if os.path.exists(task.p("env.sh")) and by_someone_else(task, task.rel + "/env.sh"):
+        items.append(("env.sh", read_text(task.p("env.sh"))))
+    if contract and by_someone_else(task, task.rel + "/acceptance.json"):
+        items.append(("contract", "\n".join(x["run"] for _, _, x in checks_of(contract) if x.get("run"))))
+    known = read_json(approvals_file(), {}).get(project_key(task), [])
+    return [(k, text) for k, text in items if digest([k, text]) not in known]
+
+
+def approvals_file():
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "v1rus", "approved.json")
+
+
+def project_key(task):
+    return os.path.realpath(git(task.project, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n"))
+
+
+def secrets_in(task):
+    """[(file, line, kind)] of values that look like secrets in the task folder, without the values."""
+    out = []
+    names = git(task.top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", task.rel)
+    for rel in sorted(set(names.split("\0"))):
+        path = os.path.join(task.top, rel)
+        if rel and os.path.isfile(path) and not os.path.islink(path):
+            text = read_text(path)
+            for kind, rx in runner.SECRET_RXS:
+                out += [(rel, text.count("\n", 0, m.start()) + 1, kind) for m in rx.finditer(text)]
+    return out
+
+
+def refuse_secrets(task):
+    hits = secrets_in(task)
+    if hits:
+        raise Invalid("the task folder holds what looks like a secret; remove it (also from unpushed commits):\n  "
+                      + "\n  ".join("%s:%d (%s)" % h for h in hits[:10]))
+
+
+def secret_values(task, env):
+    vals = {v for k, v in env.items() if SECRET_NAME_RX.search(k) and len(v) >= 8} | set(task.extra_secrets)
+    return sorted(vals, key=len, reverse=True)
+
+
+def clean_text(task, text, env):
+    for v in secret_values(task, env):
+        text = text.replace(v, "[redacted]")
+    return runner.redact(text)
+
+
+# --------------------------------------------------------------------------- adapters
+
+CAPABILITIES = ("capture", "tracker", "show")
+ADAPTER_SECONDS = 20
+
+
+def adapter(task, capability):
+    """(command, where it comes from) of the outside program for a capability: the project's settings (approved by the
+    developer), else the developer's own ~/.config/v1rus/adapters.json, else (None, None)."""
+    cfg = task.config().get("adapters", {})
+    if isinstance(cfg.get(capability), str) and cfg[capability].strip():
+        if any(k.startswith("adapters") for k, _ in unapproved_settings(task)):
+            return None, None                     # nothing from a repository runs before the developer allowed it
+        return cfg[capability], "project"
+    own = read_json(os.path.join(os.path.dirname(approvals_file()), "adapters.json"), {})
+    a = own.get(capability) if isinstance(own, dict) else None
+    if isinstance(a, dict):
+        here = {os.path.realpath(task.project), os.path.dirname(project_key(task))}
+        projects = a.get("projects")
+        if isinstance(projects, list) and not here & {os.path.realpath(os.path.expanduser(str(p))) for p in projects}:
+            return None, None
+        a = a.get("command")
+    return (a, "personal") if isinstance(a, str) and a.strip() else (None, None)
+
+
+def call_adapter(task, capability, command, payload, seconds=ADAPTER_SECONDS, cwd=None):
+    """`<command> <capability>`, JSON in, JSON out. -> (answer, None) or (None, why not). Never raises."""
+    data = runner.redact(json.dumps(dict({"protocol": "v1rus.adapter/v1", "capability": capability, "project": task.project,
+                                          "slug": task.slug}, **payload), ensure_ascii=False))
+    p = None
+    try:
+        with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            inp.write(data.encode("utf-8", "replace"))
+            inp.seek(0)
+            p = subprocess.Popen([shutil.which("bash") or "bash", "-c", command + ' "$@"', "v1rus", capability], cwd=cwd or task.project,
+                                 stdin=inp, stdout=out, stderr=err, env=GIT_ENV, **runner.detached_kwargs(console=True))
+            try:
+                code = p.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                return None, "no answer in %g s" % seconds
+            out.seek(0)
+            err.seek(0)
+            said = out.read(65536).decode("utf-8", "replace")
+            if code:
+                return None, "exit %d: %s" % (code, runner.redact(one_line(tail(err.read(65536).decode("utf-8", "replace"), 1)))[:200])
+            answer = json.loads(said) if said.strip() else {}
+            return (answer, None) if isinstance(answer, dict) else (None, "the answer is not a JSON object")
+    except (OSError, ValueError) as e:
+        return None, one_line(str(e))[:200]
+    finally:
+        if p and p.returncode is None:
+            runner.kill_tree(p.pid)
+            p.wait()
+
+
+def tell(task, capability, event, key, payload):
+    """Send an event once (`key` is its identity). What came back, or why nothing did, goes to adapters.json of the report
+    home. A failure is only noted: it changes no verdict and is tried again with the next event of the same key."""
+    command, _ = adapter(task, capability)
+    if not command:
+        return
+    path = task.h("adapters.json")
+    sent = read_json(path, [])
+    same = lambda s: (s.get("to"), s["event"], s["key"]) == (capability, event, key)
+    if any(same(s) and s["ok"] for s in sent):
+        return
+    answer, why = call_adapter(task, capability, command, dict(payload, event=event, key=key))
+    item = {"to": capability, "event": event, "key": key, "at": now(), "ok": why is None, "title": one_line(payload.get("title"))[:200]}
+    if why:
+        item["error"] = why
+        print("note: the %s adapter failed (%s); nothing depends on it" % (capability, why), file=sys.stderr)
+    else:
+        item.update({k: one_line(str(answer[k]))[:300] for k in ("id", "url") if answer.get(k)})
+    write_json(path, [s for s in sent if not same(s)] + [item])
+
+
+def defects(task, e, blocked):
+    """Problems that stay open: older ones found nearby, accepted risks, and what a blocked task leaves broken."""
+    out = []
+    open_ = ("fail", "error") if blocked else ()
+    for n in e["nearby"]:
+        if n["verdict"] in ("pre_existing", "risk") + open_:
+            s = n["scenario"]
+            out.append({"title": s["scenario"], "origin": "pre-existing" if n["verdict"] == "pre_existing" else "neighbour", "actual": n.get("reason") or "",
+                        "expected": s["check"].get("proves") or s["scenario"], "steps": [s["check"].get("run") or s["check"].get("ask") or ""],
+                        "evidence": s.get("link") or s.get("hypothesis") or ""})
+    for c in e["criteria"]:
+        for r in c["checks"]:
+            if r["verdict"] in ("risk",) + open_:
+                x = r["check"]
+                out.append({"title": x.get("proves") or x.get("ask") or c["text"], "origin": "in-scope", "actual": r.get("reason") or "", "expected": c["text"],
+                            "steps": [x.get("run") or x.get("ask") or ""], "evidence": r.get("log") and task.h(r["log"]) or ""})
+    for d in out:                                 # the same command or place, whatever words describe it
+        d["fingerprint"] = digest([d["steps"], re.sub(r":\d+", "", d["evidence"]) if d["origin"] != "in-scope" else [task.slug, d["title"]]])[:16]
+    return out
+
+
+# --------------------------------------------------------------------------- clean copies
+
+class Copies:
+    """Detached worktrees of the task's commit and base, made when first needed and removed at the end."""
+
+    def __init__(self, task, contract, cfg, env):
+        self.task, self.contract, self.cfg, self.env = task, contract, cfg, env
+        cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+        self.root = os.path.join(cache, "v1rus", "accept", digest(project_key(task).encode())[:12])
+        self.made = {}
+        self.sweep()
+
+    def sweep(self):
+        """Copies of runs that died."""
+        for name in os.listdir(self.root) if os.path.isdir(self.root) else []:
+            pid = name.split("-")[0]
+            if pid.isdigit() and not runner.pid_alive(int(pid)):
+                self.drop(os.path.join(self.root, name))
+
+    def drop(self, path):
+        git(self.task.top, "worktree", "remove", "--force", "--force", path, check=False)
+        shutil.rmtree(path, ignore_errors=True)
+        if os.path.isdir(path) and not os.path.islink(path):      # a check left folders nobody may write to
+            for folder, _, _ in os.walk(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(folder, 0o700)
+            shutil.rmtree(path, ignore_errors=True)
+        # Only our own entry: a general `prune` would also forget the user's worktrees on a disk that is not mounted now.
+        for entry in glob.glob(os.path.join(glob.escape(project_key(self.task)), "worktrees", "*", "gitdir")):
+            if read_text(entry).strip() == os.path.join(path, ".git"):
+                shutil.rmtree(os.path.dirname(entry), ignore_errors=True)
+
+    def get(self, commit, tag="run"):
+        """The project folder inside a copy of `commit`. `tag` separates copies that are changed afterwards."""
+        if self.cfg.get("workspace") == "in-place":
+            if tag not in ("run", "capture") or commit != self.task.head():
+                raise NoCopy("this project is checked in place, so nothing can be run on another state of it")
+            return self.task.project
+        key = (commit, tag)
+        if key not in self.made:
+            path = os.path.join(self.root, "%d-%d" % (os.getpid(), len(self.made)))
+            os.makedirs(self.root, exist_ok=True)
+            self.made[key] = path
+            git(self.task.top, "worktree", "add", "--detach", "--force", path, commit)
+            if os.path.exists(os.path.join(path, ".gitmodules")):
+                git(path, "submodule", "update", "--init", "--recursive")
+            project = os.path.join(path, self.task.prefix)
+            self.bring(project)
+            if self.cfg.get("setup"):
+                code, out, _ = shell(self.task, self.cfg["setup"], project, self.env, self.cfg.get("timeout_min", 30))
+                if code:
+                    raise Unable("setup failed (%s):\n%s" % ("timeout" if code is None else "exit %d" % code, tail(out)))
+        return os.path.join(self.made[key], self.task.prefix)
+
+    def bring(self, project):
+        """The ignored files the build needs, named by the project; their values join the redaction."""
+        for rel in self.cfg.get("copy", []):
+            src = inside(self.task.project, rel, "copy")
+            if PRIVATE_RX.search(rel.replace(os.sep, "/")):
+                raise Invalid("copy: private keys and keystores are never copied: %s" % rel)
+            if not os.path.isfile(src) or os.path.islink(src):
+                raise Invalid("copy: not a regular file: %s" % rel)
+            for line in read_text(src).splitlines():
+                v = (re.match(r"\s*[-\w.\"']+\s*[:=]\s*(.*)", line) or [line, ""])[1].strip().strip("\"',")
+                if len(v) >= 8:
+                    self.task.extra_secrets.append(v)
+            dst = inside(project, rel, "copy")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+
+    def close(self):
+        for path in self.made.values():
+            self.drop(path)
+        self.made = {}
+        for path in self.task.placed:
+            with contextlib.suppress(OSError):
+                os.remove(path)
+        self.task.placed = []
+
+
+class Unable(Exception):
+    """The environment does not allow a check to run: an `error`, not a failure of the product."""
+
+
+class NoCopy(Unable):
+    """The project has no second copy at all: this can never be checked here, and that is for a person to know, not to wait for."""
+
+
+def overlay(task, names, project):
+    """Put disposable files over a copy: never over a tracked file, never through a link."""
+    for rel in names:
+        src = inside(task.h("disposable"), rel, "disposable")
+        if not os.path.isfile(src) or os.path.islink(src):
+            raise Unable("disposable file is missing: %s (expected in %s)" % (rel, task.h("disposable")))
+        dst = inside(project, rel, "disposable")
+        if git(project, "ls-files", "--error-unmatch", "--", rel, check=False) is not None:
+            raise Unable("a disposable file may not replace a tracked one: %s" % rel)
+        if os.path.islink(dst):
+            raise Unable("a disposable file may not go through a link: %s" % rel)
+        if os.path.realpath(project) == task.project and dst not in task.placed:      # in-place: the project itself
+            if os.path.exists(dst):
+                if read_text(dst) == read_text(src):
+                    continue
+                raise Unable("another file is there already, and it is not mine to replace: %s" % rel)
+            task.placed.append(dst)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+
+
+def shell(task, command, cwd, env, minutes, log=None):
+    """Run a command with bash. -> (exit code or None on a timeout, output with whatever it says, seconds)"""
+    bash = shutil.which("bash")
+    if not bash:
+        raise Invalid("bash is needed to run checks (on Windows: Git Bash)")
+    start = time.time()
+    with tempfile.TemporaryFile() as out:
+        p = None
+        try:
+            p = subprocess.Popen([bash, "-o", "pipefail", "-c", command], cwd=cwd, env=env, stdout=out,
+                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **runner.detached_kwargs(console=True))
+            code = p.wait(timeout=minutes * 60)
+            runner.kill_group(p.pid)              # what the command left running would outlive its copy
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:
+            if p and p.returncode is None:
+                runner.kill_tree(p.pid)
+                p.wait()
+        size = out.seek(0, 2)
+        out.seek(0)
+        if size > LOG_CAP:
+            data = out.read(LOG_CAP // 2)
+            out.seek(size - LOG_CAP // 2)
+            data += b"\n[... %d bytes left out ...]\n" % (size - LOG_CAP) + out.read()
+        else:
+            data = out.read()
+    raw = data.decode("utf-8", "replace")        # compared as it is, stored only without secrets
+    text = clean_text(task, raw, env)
+    if log:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("$ %s\n%s\n[%s after %.1f s]\n" % (clean_text(task, command, env), text,
+                                                      "stopped" if code is None else "exit %d" % code, time.time() - start))
+    return code, raw, round(time.time() - start, 1)
+
+
+def tail(text, n=15):
+    return "\n".join(text.strip().splitlines()[-n:])
+
+
+# --------------------------------------------------------------------------- executing checks
+
+def test_reports(project, pattern):
+    """JUnit files matching a glob that a run may have made: inside the project, not tracked, and test reports by content."""
+    tracked = set((git(project, "ls-files", "-z", check=False) or "").split("\0"))
+    out = []
+    for path in glob.glob(os.path.join(glob.escape(project), pattern), recursive=True):
+        rel = os.path.relpath(path, project)
+        if os.path.isfile(path) and os.path.realpath(path) == os.path.join(os.path.realpath(project), rel) and rel.replace(os.sep, "/") not in tracked:
+            with open(path, "rb") as f:
+                if b"<testsuite" in f.read(65536):
+                    out.append(path)
+    return out
+
+
+def junit(project, pattern, since=0):
+    """Counts of the JUnit XML files matching a glob and written since then, or None without a readable one."""
+    found, out = False, {"tests": 0, "failed": 0, "skipped": 0, "failures": []}
+    for path in test_reports(project, pattern):
+        if os.path.getmtime(path) < since - 2:    # kept by the build although it was deleted before, or could not be
+            continue
+        try:
+            root = ET.parse(path).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        found = True
+        for case in root.iter("testcase"):
+            out["tests"] += 1
+            bad = [x for x in case if x.tag.rpartition("}")[2] in ("failure", "error")]
+            if bad:
+                out["failed"] += 1
+                if len(out["failures"]) < 20:
+                    text = one_line("%s %s" % (bad[0].get("message") or "", bad[0].text or ""))[:1000]
+                    out["failures"].append({"name": "%s.%s" % (case.get("classname", ""), case.get("name", "")), "text": text})
+            elif any(x.tag.rpartition("}")[2] == "skipped" for x in case):
+                out["skipped"] += 1
+    return out if found else None
+
+
+def execute(task, x, project, env, minutes, log):
+    """Run one command check. -> {verdict: pass|fail|error, reason, exit, seconds, tests?, output}"""
+    tests = x["expect"].get("tests")
+    if tests:
+        for path in test_reports(project, tests["report"]) if os.path.realpath(project) != task.project else []:
+            os.remove(path)                       # a report of an earlier run must not count; in place its age tells
+    start = time.time()
+    code, out, seconds = shell(task, x["run"], project, env, minutes, log)
+    res = {"exit": code, "seconds": seconds, "output": out}
+    count = junit(project, tests["report"], start) if tests else None
+    if count:
+        for f in count["failures"]:
+            f["text"] = clean_text(task, f["text"], env)
+        res["tests"] = count
+    if code is None:
+        return dict(res, verdict="error", reason="stopped after %g min" % minutes)
+    if tests:
+        ran = count["tests"] - count["skipped"] if count else 0
+        if count and count["failed"]:
+            names = ", ".join(f["name"] for f in count["failures"][:3])
+            return dict(res, verdict="fail", reason="%d of %d tests failed: %s" % (count["failed"], count["tests"], names))
+        if not count:
+            return dict(res, verdict="error", reason="no fresh test report at %s (exit %d)" % (tests["report"], code))
+        if ran < tests.get("min", 1):
+            return dict(res, verdict="error", reason="%d tests ran, at least %d expected" % (ran, tests.get("min", 1)))
+        if code:
+            return dict(res, verdict="error", reason="exit %d although no test failed" % code)
+        return dict(res, verdict="pass", reason="%d tests passed" % ran)
+    if code in (126, 127):                        # the shell found no such program: says nothing about the product
+        return dict(res, verdict="error", reason="exit %d" % code)
+    if code:
+        return dict(res, verdict="fail", reason="exit %d" % code)
+    if not re.search(x["expect"]["output"], out):
+        return dict(res, verdict="error", reason="exit 0, but the expected output did not appear")
+    return dict(res, verdict="pass", reason="exit 0 with the expected output")
+
+
+def prove_red(task, contract, label, x, copies, env, minutes, log):
+    """The regression test must fail without the fix, for the recorded reason. -> (proved, reason)"""
+    red, commit, base = x["red"], task.head(), task.base(contract)[0]
+    if red["mode"] == "base":
+        project = copies.get(base, "red-" + label)
+        for rel in red.get("overlay", []):
+            text = git_bytes(task, commit, task.prefix + rel)
+            if text is None:
+                raise Unable("red.overlay: %s is not in the commit" % rel)
+            dst = inside(project, rel, "red.overlay")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(text)
+    else:
+        project = copies.get(commit, "red-" + label)
+        for rel in red.get("restore", []):
+            text, dst = git_bytes(task, base, task.prefix + rel), inside(project, rel, "red.restore")
+            if text is not None:
+                with open(dst, "wb") as f:
+                    f.write(text)
+            elif os.path.exists(dst):
+                os.remove(dst)
+        if red.get("patch"):
+            patch = inside(task.dir, red["patch"], "red.patch")
+            if git(project, "apply", patch, check=False) is None:
+                raise Unable("red.patch does not apply")
+    overlay(task, x.get("disposable", []), project)
+    res = execute(task, x, project, env, minutes, log)
+    said = res["output"] + "\n" + "\n".join(f["text"] for f in res.get("tests", {}).get("failures", []))
+    if res["exit"] is None:
+        return False, "without the fix the check did not end in time"
+    if res["verdict"] == "pass":
+        return False, "without the fix the check passes too, so it does not show the bug"
+    if x["expect"].get("tests") and not res.get("tests", {}).get("failed"):
+        return False, "without the fix no test failed (%s)" % res["reason"]
+    if not re.search(red["match"], said) and red["match"] not in said:
+        return False, "without the fix it failed for another reason than %r" % red["match"]
+    return True, "fails without the fix, as recorded"
+
+
+def git_bytes(task, commit, rel):
+    r = subprocess.run(["git", "-C", task.top, "show", "%s:%s" % (commit, rel)], capture_output=True, env=GIT_ENV)
+    return r.stdout if r.returncode == 0 else None
+
+
+def check_env(task):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "V1RUS_MISSION"))}
+    env.update(runner.load_env(type("M", (), {"p": lambda self, *a: task.p(*a), "project": task.project})()))
+    env["V1RUS_ACCEPT"] = "1"
+    return env
+
+
+@contextlib.contextmanager
+def only_one(task):
+    os.makedirs(task.home, exist_ok=True)
+    with open(task.h("run.lock"), "a") as f:
+        if fcntl:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise Invalid("another run of %s is going on" % task.slug)
+        yield
+
+
+def due(x, milestone, order):
+    """A check is due at a milestone when it names that one or an earlier one; without a name, by the last."""
+    if x.get("milestone") in order:
+        return order.index(x["milestone"]) <= order.index(milestone)
+    return milestone == order[-1]
+
+
+def cmd_run(task, args):
+    contract = task.committed()
+    check_contract(task, contract)
+    why = silent_change(task, contract)
+    if why:
+        raise Invalid(why)
+    if not contract.get("frozen"):
+        raise Invalid("the contract is not frozen (v1rus-accept freeze %s)" % task.slug)
+    try:
+        if contract_id(task.working()) != contract_id(contract):
+            raise Invalid("acceptance.json has changes that are not committed; `run` uses the committed one")
+    except OSError:
+        pass
+    env_sh = task.p("env.sh")
+    if os.path.exists(env_sh) and task.show("HEAD", task.rel + "/env.sh") != read_text(env_sh):
+        raise Invalid("env.sh is not committed as it is; commit it with the task")
+    if contract["flow"] == "light" and not os.path.exists(task.h("contracts", "%d.json" % contract["version"])):
+        keep_version(task, contract)              # nobody reviews an amendment here before the run
+    if re.search(r"^- Status: blocked", read_text(task.p("STATE.md")), re.M):
+        set_status(task, "in progress")
+    waiting = unapproved(task, contract)
+    if waiting:
+        raise Invalid("needs the developer's approval on this machine: v1rus-accept approve %s\n%s" % (
+            task.slug, "\n".join("  %s: %s" % (k, text) for k, text in waiting)))
+    dirty = task.dirty()
+    if dirty:
+        raise Invalid("uncommitted product files: %s. Only what is committed is accepted." % ", ".join(dirty[:10]))
+    if args.nearby:
+        until = time.time() + 300
+        while args.wait and time.time() < until and searches_due(task, contract):
+            time.sleep(3)
+        return run_nearby(task, contract)
+    order = milestones_of(task) or []
+    if args.milestone and args.milestone not in order:
+        raise Invalid("unknown milestone %s" % args.milestone)
+    todo = [(cid, label, x) for cid, label, x in checks_of(contract) if (not args.only or args.only in (cid, label))
+            and (not args.milestone or x["type"] in ("command", "pending") and due(x, args.milestone, order))]
+    mode = "milestone" if args.milestone else "only" if args.only else "confirm" if args.confirm else "full"
+    if args.only and not todo:
+        raise Invalid("no check %s" % args.only)
+    with only_one(task):
+        result = do_run(task, contract, todo, mode)
+    print_run(result)
+    return worst_exit({c["verdict"] for c in result["checks"]})
+
+
+def cmd_rehearse(task, args):
+    """For the mission runner, before the first session: is everything allowed, and does a clean copy build?"""
+    contract = task.committed()
+    check_contract(task, contract)
+    waiting = unapproved(task, contract)
+    if waiting:
+        raise Invalid("needs the developer's approval on this machine: v1rus-accept approve %s\n%s" % (
+            task.slug, "\n".join("  %s: %s" % (k, text) for k, text in waiting)))
+    cfg, env = task.config(), check_env(task)
+    if cfg.get("workspace") == "in-place":
+        return PASS
+    with only_one(task):
+        copies, before = Copies(task, contract, cfg, env), on_stop()
+        try:
+            code, out, _ = shell(task, args.command or "true", copies.get(task.head()), env, REHEARSAL_MIN)
+        except Unable as e:
+            code, out = 1, str(e)
+        finally:
+            copies.close()
+            on_stop(before)
+    if code == 0:
+        return PASS
+    print("a clean copy of the project does not build (%s):\n%s" % ("over %d min" % REHEARSAL_MIN if code is None else "exit %d" % code,
+                                                                      clean_text(task, tail(out), env)))
+    return ERROR
+
+
+def worst_exit(verdicts):
+    if verdicts & {"fail", "not_proved"}:
+        return FAIL
+    if "error" in verdicts:
+        return ERROR
+    return PARTIAL if verdicts & {"unverified", "needs_human", "risk"} else PASS
+
+
+def new_run(task, contract, mode):
+    run_id = "%s-%06d" % (time.strftime("%Y%m%d-%H%M%S"), time.time_ns() // 1000 % 1000000)
+    return {"id": run_id, "at": now(), "mode": mode, "commit": task.head(), "subject": task.subject(contract),
+            "product": task.product_id(), "contract": contract_id(contract), "version": contract["version"],
+            "base": task.base(contract)[0], "checks": []}
+
+
+def check_key(task, x):
+    """The same command with the same expectation and disposable files: what `flaky` compares."""
+    return digest([" ".join(str(x.get("run")).split()), x.get("expect"), task.disposables(x.get("disposable", []))])[:16]
+
+
+def on_stop(handlers=None):
+    """While checks run, a stop or a closed terminal ends the script in order, so that no copy or process stays behind."""
+    names = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+    return [signal.signal(n, h) for n, h in zip(names, handlers or [lambda s, f: sys.exit(128 + s)] * len(names))]
+
+
+def do_run(task, contract, todo, mode):
+    cfg, env, start = task.config(), check_env(task), time.time()
+    minutes, result, runs = cfg.get("timeout_min", 30), new_run(task, contract, mode), task.runs()
+    copies = Copies(task, contract, cfg, env)
+    before = on_stop()
+    try:
+        for cid, label, x in todo:
+            row = {"criterion": cid, "label": label, "type": x["type"]}
+            result["checks"].append(row)
+            log = "runs/%s/logs/%s.log" % (result["id"], label)
+            try:
+                row.update(one_check(task, contract, label, x, copies, env, minutes, log, runs, result))
+            except Unable as e:
+                row.update(verdict="unverified" if isinstance(e, NoCopy) else "error", reason=clean_text(task, str(e), env))
+            row.pop("output", None)
+    finally:
+        copies.close()
+        on_stop(before)
+    result["seconds"] = round(time.time() - start, 1)
+    write_json(task.h("runs", result["id"], "result.json"), result)
+    prune(task)
+    return result
+
+
+def picture_problem(data):
+    """Why bytes are not a whole picture, or None."""
+    if data.startswith(PICTURES[".png"]):
+        if not (len(data) > 60 and b"IEND" in data[-16:] and 0 not in png_size(data)):
+            return "a broken PNG"
+        return "one plain colour, nothing is on it" if plain(data) else None
+    return None if any(data.startswith(m) for m in PICTURES.values()) else "not a picture"
+
+
+def plain(data):
+    """A PNG whose rows hold next to no different bytes: an empty screen, not a picture of a state."""
+    body, i = b"", 8
+    while i + 8 <= len(data):
+        n = int.from_bytes(data[i:i + 4], "big")
+        body += data[i + 8:i + 8 + n] if data[i + 4:i + 8] == b"IDAT" else b""
+        i += n + 12
+    try:
+        pixels = zlib.decompressobj().decompress(body, 1 << 25)
+    except zlib.error:
+        return False
+    width, height = png_size(data)
+    return width * height > 10000 and len(set(pixels)) <= 6
+
+
+def png_size(data):
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def store(task, data, ext):
+    name = "evidence/%s%s" % (digest(data)[:20], ext)
+    os.makedirs(task.h("evidence"), exist_ok=True)
+    with open(task.h(name), "wb") as f:
+        f.write(data)
+    return name
+
+
+def capture(task, command, x, state, project, env, minutes, log):
+    """One picture by the project's command. -> (file in the report home, None) or (None, why not)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "shot.png")
+        code, text, _ = shell(task, command, project, dict(env, V1RUS_SCREEN=x["screen"], V1RUS_STATE=state, V1RUS_OUT=out), minutes, log)
+        if code != 0:
+            return None, "the capture command %s" % ("was stopped after %g min" % minutes if code is None else "failed (exit %d): %s" % (code, clean_text(task, tail(text, 1), env)))
+        if not os.path.isfile(out):
+            return None, "the capture command wrote no picture"
+        with open(out, "rb") as f:
+            data = f.read()
+        why = picture_problem(data)
+        return (None, "the capture command wrote %s" % why) if why else (store(task, data, ".png"), None)
+
+
+def capture_by_adapter(task, command, x, state, side, project, minutes):
+    """As capture(), through an outside tool. It may have to build and install first, so it gets the time of a check."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "shot.png")
+        _, why = call_adapter(task, "capture", command, {"screen": x["screen"], "state": state, "side": side, "workdir": project, "out": out},
+                              minutes * 60, project)
+        if why or not os.path.isfile(out):
+            return None, "the capture adapter: %s" % (why or "no picture")
+        with open(out, "rb") as f:
+            data = f.read()
+        why = picture_problem(data)
+        return (None, "the capture adapter: %s" % why) if why else (store(task, data, ".png"), None)
+
+
+def take_pictures(task, x, copies, env, minutes, log, result):
+    """The pictures a command can take: [{state, side, file | problem}]."""
+    out, command, tool = [], task.config().get("capture"), None
+    if not command:
+        tool, _ = adapter(task, "capture")
+        if not tool:
+            return out
+    for n, state in enumerate(x.get("states", ["default"])):
+        for side in ("after", "before") if "before" in x["compare"] else ("after",):
+            where = "%s.%d.%s.log" % (log[:-4], n + 1, side)
+            try:
+                project = copies.get(result["commit"] if side == "after" else result["base"], "capture")
+                file, why = capture(task, command, x, state, project, env, minutes, task.h(where)) if command else \
+                    capture_by_adapter(task, tool, x, state, side, project, minutes)
+            except Unable as e:
+                file, why = None, one_line(clean_text(task, str(e), env))
+            out.append({"state": state, "side": side, **({"log": where} if command else {}), **({"file": file} if file else {"problem": why})})
+    return out
+
+
+def judge_pictures(task, x, taken, attached, commit):
+    """-> (verdict, reason, [{state, before?, after?, design?, by}]). Whether they look right is for a person."""
+    rows, problems, same = [], [], []
+    for state in x.get("states", ["default"]):
+        row = {"state": state, "by": "command"}
+        for side in ("before", "after"):
+            shot = next((t for t in taken if t["state"] == state and t["side"] == side), {})
+            own = next((a for a in reversed(attached) if a.get("side", "after") == side and os.path.splitext(a["file"])[1] in PICTURES
+                        and (a.get("state") or "default") in (state, "default" if len(x.get("states", [1])) == 1 else state)), None)
+            if shot.get("file"):
+                row[side] = shot["file"]
+            elif own:
+                row.update({side: own["file"], "by": "agent"})
+            elif side == "after" or "before" in x["compare"]:
+                problems.append("%s, %s: %s" % (state, side, shot.get("problem") or "no picture"))
+        if "design" in x["compare"]:
+            ref = x["reference"] if isinstance(x["reference"], str) else x["reference"][state]
+            data = git_bytes(task, commit, task.prefix + ref)
+            why = "no such file in the commit" if data is None else picture_problem(data)
+            if why:
+                problems.append("%s, design: %s (%s)" % (state, why, ref))
+            else:
+                row["design"] = store(task, data, os.path.splitext(ref)[1].lower())
+        if row.get("before") and row["before"] == row.get("after"):
+            same.append(state)
+        if row.get("design") and row["design"] == row.get("after") and row["by"] == "agent":
+            problems.append("%s: the design itself is attached as the result" % state)
+        if row.get("after") and row["after"] in [r.get("after") for r in rows]:
+            problems.append("%s: the same picture as of another state" % state)
+        rows.append(row)
+    if problems:
+        return "not_proved", "; ".join(problems), rows
+    if same:
+        return "not_proved", "the screen did not change: %s" % ", ".join(same), rows
+    return "needs_human", "", rows
+
+
+def wrong(row):
+    """The product did something else than expected: a failure, or a clean exit with another output."""
+    return row["verdict"] == "fail" or row["verdict"] == "error" and row.get("exit") == 0
+
+
+def flaky(row, result, runs):
+    """A pass after a failure of the same command on the same code proves nothing."""
+    failed = [r["id"] for r in runs if r.get("product") == result["product"] for c in r["checks"]
+              if row.get("key") and c.get("key") == row["key"] and (c["verdict"] == "pre_existing" or wrong(c) or c.get("flaky"))]
+    if row["verdict"] == "pass" and failed:
+        row.update(verdict="not_proved", flaky=True, reason="flaky: it failed on the same code in run %s" % failed[0])
+
+
+def one_check(task, contract, label, x, copies, env, minutes, log, runs, result):
+    if x["type"] == "screenshot" and not x.get("obstacle"):
+        taken = take_pictures(task, x, copies, env, minutes, log, result)
+        verdict, reason, _ = judge_pictures(task, x, taken, attachments(task, contract, label), result["commit"])
+        return {"verdict": verdict, "reason": reason, "taken": taken}
+    if x["type"] != "command":
+        if x["type"] == "pending":
+            return {"verdict": "not_proved", "reason": "never filled in"}
+        return {"verdict": "unverified" if x.get("obstacle") else "needs_human", "reason": x.get("obstacle") or ""}
+    if x.get("obstacle"):
+        return {"verdict": "unverified", "reason": x["obstacle"]}
+    project = copies.get(result["commit"])
+    overlay(task, x.get("disposable", []), project)
+    row = dict(execute(task, x, project, env, minutes, task.h(log)), log=log, key=check_key(task, x))
+    flaky(row, result, runs)
+    red = x.get("red")
+    if red and red["mode"] == "pending" and row["verdict"] == "pass":
+        row.update(verdict="not_proved", reason="the failure without the fix is not shown yet (red is pending)")
+    elif red and row["verdict"] == "pass":
+        key = digest([row["key"], red, result["base"], result["product"]])
+        old = next((c["red"] for r in reversed(runs) for c in r["checks"] if (c.get("red") or {}).get("key") == key
+                    and c["red"]["proved"] and os.path.exists(task.h(c["red"]["log"]))), None)
+        if old:
+            row["red"] = old
+        else:
+            red_log = log[:-4] + ".red.log"
+            ok, why = prove_red(task, contract, label, x, copies, env, minutes, task.h(red_log))
+            row["red"] = {"key": key, "proved": ok, "reason": why, "log": red_log}
+        if not row["red"]["proved"]:
+            row.update(verdict="error", reason="red proof: " + row["red"]["reason"])
+    return row
+
+
+def prune(task):
+    """Logs of the last runs only, and of those a kept result still points to; every result.json stays."""
+    runs = task.runs()
+    keep = {r["id"] for r in runs[-KEEP_RUNS:]}
+    keep |= {(c.get("red") or {}).get("log", "/").split("/")[1] for r in runs[-KEEP_RUNS:] for c in r["checks"]}
+    for r in runs:
+        if r["id"] not in keep:
+            for name in ("logs", "artifacts"):
+                shutil.rmtree(task.h("runs", r["id"], name), ignore_errors=True)
+
+
+def attachments(task, contract, label):
+    """Files attached to a check (AC-1.2) or to its criterion as a whole."""
+    base = task.base(contract)[0]
+    return [f for f in task.evidence(task.product_id(base), task.product_id()) if f["item"] in (label, label.partition(".")[0])]
+
+
+def print_run(result):
+    for c in result["checks"]:
+        print("%-12s %-8s %s" % (c["verdict"], c["label"], one_line(c.get("reason"))[:200]))
+    print("run %s of %s, %.0f s" % (result["id"], result["commit"][:10], result["seconds"]))
+
+
+# --------------------------------------------------------------------------- nearby
+
+def risky(path, diff, rules):
+    """Words of login, money, storage and the like in a changed path or its changed lines."""
+    text = path + "\n" + "\n".join(x[1:] for x in diff.splitlines() if x[:1] in "+-" and x[:3] not in ("+++", "---"))
+    return sorted(set(rules["risk_words"]) & {w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", text)})
+
+
+def explore_wanted(task, contract):
+    """(why the search for non-obvious breakage is needed or None, changed product lines). The diff decides, not the author; the
+    acceptor of the obvious search can ask for it too."""
+    if contract["flow"] != "light":
+        return "a %s task" % contract["flow"], 0
+    asked = (task.record_for("nearby", task.subject(contract)) or {}).get("explore")
+    if asked:
+        return "the obvious search asks for it: " + one_line(asked), 0
+    rules, base = read_json(os.path.join(HERE, "accept-patterns.json"), {}), task.base(contract)[0]
+    aside = [glob_rx(g) for g in rules["tests"] + rules["snapshots"] + rules["prose"]]
+    builds = [glob_rx(g) for g in rules["build_files"]]
+    lines, files = 0, []
+    for row in git(task.top, "diff", "--no-renames", "--numstat", "-z", base, "HEAD").split("\0"):
+        added, removed, path = (row.split("\t") + ["", ""])[:3]
+        if not path or path.startswith(self_tasks(task)) or any(rx.fullmatch(path) for rx in aside):
+            continue
+        if any(rx.fullmatch(path) for rx in builds):
+            return "build file %s" % path, 0
+        files.append(path)
+        lines += 50 if added == "-" else int(added) + int(removed)
+    if lines > SMALL_LINES or len(files) > SMALL_FILES:
+        return "%d changed lines in %d files" % (lines, len(files)), lines
+    for path in files:
+        diff = git(task.top, "diff", "--no-renames", "-U0", base, "HEAD", "--", ":(top,literal)" + path)
+        hit = risky(path, diff, rules)
+        if hit:
+            return "%s in %s" % (", ".join(hit[:3]), path), lines
+    return None, lines
+
+
+def searches_due(task, contract):
+    """[(kind, why)]: the searches this state of the code still lacks."""
+    subject, why = task.subject(contract), explore_wanted(task, contract)[0]
+    return [(k, w) for k, w in (("nearby", "every task"), ("explore", why)) if w and not task.record_for(k, subject)]
+
+
+def cmd_searches(task, args):
+    contract = task.committed()
+    check_contract(task, contract)
+    due_ = searches_due(task, contract)
+    for kind, why in due_:
+        print("start the acceptor in mode %s: %s" % (kind, why))
+    if not due_:
+        print("nothing to start: the searches this change needs are recorded")
+    if not explore_wanted(task, contract)[0]:
+        print("explore is not needed: a small change without risky places")
+    return PASS
+
+
+def scenarios(task, subject):
+    """[(kind, scenario)] of both searches for a subject."""
+    return [(k, s) for k in ("nearby", "explore") for s in (task.record_for(k, subject) or {}).get("scenarios", [])]
+
+
+def scenario_files(task, subject):
+    return [f for _, s in scenarios(task, subject) for f in s["check"].get("disposable", [])]
+
+
+def run_nearby(task, contract):
+    subject = task.subject(contract)
+    found = scenarios(task, subject)
+    if not any(task.record_for(k, subject) for k in ("nearby", "explore")):
+        raise Invalid("no nearby scenarios are recorded for this state of the code")
+    cfg, env, start = task.config(), check_env(task), time.time()
+    minutes, result = cfg.get("timeout_min", 30), new_run(task, contract, "nearby")
+    earlier = task.runs()
+    result["files"], result["scenarios"] = task.disposables(scenario_files(task, subject)), digest([s for _, s in found])
+    with only_one(task):
+        copies = Copies(task, contract, cfg, env)
+        before = on_stop()
+        try:
+            for _, s in found:
+                x, row = s["check"], {"criterion": s["id"], "label": s["id"], "type": s["check"]["type"]}
+                result["checks"].append(row)
+                if x["type"] != "command" or x.get("obstacle"):
+                    row.update(verdict="unverified" if x.get("obstacle") else "needs_human", reason=x.get("obstacle") or x.get("ask", ""))
+                    continue
+                log = "runs/%s/logs/%s.log" % (result["id"], s["id"])
+                try:
+                    project = copies.get(result["commit"])
+                    overlay(task, x.get("disposable", []), project)
+                    row.update(execute(task, x, project, env, minutes, task.h(log)), log=log, key=check_key(task, x))
+                    flaky(row, result, earlier)
+                    if wrong(row):
+                        try:
+                            old = copies.get(result["base"])
+                            overlay(task, x.get("disposable", []), old)
+                            was = execute(task, x, old, env, minutes, task.h(log[:-4] + ".base.log"))
+                            was = "fail" if wrong(was) else was["verdict"]
+                        except Unable as e:
+                            was, row["base_reason"] = "error", clean_text(task, str(e), env)
+                        row["base"] = was
+                        if was == "fail":
+                            row.update(verdict="pre_existing", reason="broken before this change too: " + row["reason"])
+                except Unable as e:
+                    row.update(verdict="error", reason=clean_text(task, str(e), env))
+                row.pop("output", None)
+        finally:
+            copies.close()
+            on_stop(before)
+        result["seconds"] = round(time.time() - start, 1)
+        write_json(task.h("runs", result["id"], "result.json"), result)
+        prune(task)
+    print_run(result)
+    return worst_exit({c["verdict"] for c in result["checks"]})
+
+
+# --------------------------------------------------------------------------- changes of tests
+
+def test_changes(task, contract):
+    """[{id, path, what}]: changes that could make a check pass without the product being right."""
+    base, commit = task.base(contract)[0], task.head()
+    rules, own = read_json(os.path.join(HERE, "accept-patterns.json"), {}), task.config().get("tests", {})
+    globs = [glob_rx(g) for g in rules["tests"] + [g for g in own.get("globs", []) if isinstance(g, str)]]
+    skip = re.compile("|".join(rules["skip_markers"] + [re.escape(m) for m in own.get("skip_markers", []) if isinstance(m, str)]))
+    claims = re.compile("|".join(rules["assertions"]))
+    snaps, builds = [glob_rx(g) for g in rules["snapshots"]], [glob_rx(g) for g in rules["build_files"]]
+    hit = lambda rxs, path: any(rx.fullmatch(path) for rx in rxs)
+    raw = git(task.top, "diff", "-M", "--name-status", "-z", base, commit).split("\0")
+    out, i = [], 0
+    while i < len(raw) and raw[i]:
+        status, old = raw[i][0], raw[i + 1]
+        new = raw[i + 2] if status in "RC" else old
+        i += 3 if status in "RC" else 2
+        if new.startswith(self_tasks(task)) and new != task.rel + "/env.sh":
+            continue
+        what = []
+        if new == task.prefix + CONFIG and settings_id(task.show(base, new)) != settings_id(task.show(commit, new)) or new == task.rel + "/env.sh":
+            what.append("changes how checks are run")
+        if hit(globs, old) and status == "D":
+            what.append("test file deleted")
+        elif hit(globs, old) and not hit(globs, new):
+            what.append("moved out of the tests")
+        elif hit(globs, new):
+            was = (task.show(base, old) or "") if status != "A" else ""
+            is_ = task.show(commit, new) or ""
+            n = len(skip.findall(is_)) - len(skip.findall(was))
+            if n > 0:
+                what.append("%d new skip marker(s)" % n)
+            n = len(claims.findall(was)) - len(claims.findall(is_))
+            if n > 0:
+                what.append("%d assertion(s) fewer" % n)
+            left = is_.splitlines()
+            if not what and status != "A" and any(line.strip() and line not in left for line in was.splitlines()):
+                what.append("existing test changed")
+        elif old.endswith(".rs") and status != "A":           # tests inside the source file
+            was, is_ = task.show(base, old) or "", (task.show(commit, new) or "") if status != "D" else ""
+            inline = re.compile(r"#\[(?:\w+::)*(?:test|rstest)\b")
+            n = len(inline.findall(was)) - len(inline.findall(is_))
+            if n > 0:
+                what.append("%d inline test(s) fewer" % n)
+            elif inline.search(was) and len(claims.findall(was)) > len(claims.findall(is_)):
+                what.append("%d assertion(s) fewer" % (len(claims.findall(was)) - len(claims.findall(is_))))
+            if len(skip.findall(is_)) > len(skip.findall(was)):
+                what.append("%d new skip marker(s)" % (len(skip.findall(is_)) - len(skip.findall(was))))
+        if status != "A" and (hit(snaps, old) or hit(snaps, new)):
+            what.append("expected result (snapshot or fixture) %s" % ("deleted" if status == "D" else "changed"))
+        if hit(builds, new) or hit(builds, old):
+            what.append("build file %s" % {"A": "added", "D": "deleted"}.get(status, "changed"))
+        if what:
+            out.append({"id": "T-%d" % (len(out) + 1), "path": new, "what": "; ".join(what)})
+    return out
+
+
+def self_tasks(task):
+    return task.prefix + ".claude/tasks/"
+
+
+def glob_rx(g):
+    """A path glob: ** crosses folders, * does not."""
+    out, i = "", 0
+    while i < len(g):
+        if g.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif g.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif g[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif g[i] == "?":
+            out, i = out + "[^/]", i + 1
+        elif g[i] == "[" and "]" in g[i + 2:]:
+            end = g.index("]", i + 2)
+            out, i = out + "[" + re.sub(r"^!", "^", g[i + 1:end]).replace("\\", r"\\") + "]", end + 1
+        else:
+            out, i = out + re.escape(g[i]), i + 1
+    return re.compile(out)
+
+
+# --------------------------------------------------------------------------- the acceptor's records
+
+def need(cond, text):
+    if not cond:
+        raise Invalid("record: " + text)
+
+
+def cited(item, what):
+    need(isinstance(item.get("evidence"), str) and EVIDENCE_RX.search(item["evidence"]),
+         "%s: evidence cites a `command` you ran or a file:line" % what)
+
+
+def listed(data, key, ids, verdicts, reason_for=()):
+    """The judgements of a list, one for every id."""
+    rows = data.get(key)
+    need(isinstance(rows, list) and all(isinstance(r, dict) for r in rows), "%s is a list of objects" % key)
+    got = [r.get("id") for r in rows]
+    need(sorted(map(str, got)) == sorted(ids), "%s must judge each of %s once" % (key, ", ".join(ids) or "nothing"))
+
+    def one(r):
+        need(r.get("verdict") in verdicts, "%s: verdict is one of %s" % (r["id"], ", ".join(verdicts)))
+        if r["verdict"] in reason_for:
+            need(str(r.get("reason") or "").strip(), "%s: say why in `reason`" % r["id"])
+    all_of(rows, one)
+    return rows
+
+
+def all_of(rows, check):
+    """Every mistake at once: one refused field must not cost a round each."""
+    errors = []
+    for r in rows:
+        try:
+            check(r)
+        except Invalid as e:
+            errors.append(str(e).replace("record: ", "", 1))
+    need(not errors, "\n  ".join(errors))
+
+
+def merged(old, new):
+    """A correction laid over a refused record: objects by key, lists of objects by `id`; null removes a key."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        out = {k: v for k, v in old.items() if k not in new}
+        out.update({k: merged(old.get(k), v) for k, v in new.items() if v is not None})
+        return out
+    if isinstance(old, list) and isinstance(new, list) and new and all(isinstance(r, dict) and "id" in r for r in old + new):
+        fresh = {r["id"]: r for r in new}
+        return [merged(r, fresh.pop(r["id"])) if r["id"] in fresh else r for r in old] + [r for r in new if r["id"] in fresh]
+    return new
+
+
+def criterion_ids(task, contract):
+    """{criterion: identity of its text, checks and disposable files}."""
+    texts = task.criteria(contract)
+    return {c["id"]: digest([c, texts.get(c["id"]), task.disposables([f for x in c["checks"] for f in x.get("disposable", [])])])[:16]
+            for c in contract["criteria"]}
+
+
+def accepted_before(task, contract):
+    """{criterion: judgement} of criteria that an earlier review accepted exactly as they are now."""
+    ids, out = criterion_ids(task, contract), {}
+    for rec in task.records("contract"):
+        for r in rec["criteria"]:
+            if rec.get("ids", {}).get(r["id"]) == ids.get(r["id"], ""):
+                out[r["id"]] = r
+    return {k: r for k, r in out.items() if r["verdict"] == "ok"}
+
+
+def record_contract(task, contract, data):
+    given = {r.get("id") for r in data.get("criteria") or [] if isinstance(r, dict)}
+    data["criteria"] = (data.get("criteria") or []) + [r for k, r in accepted_before(task, contract).items() if k not in given]
+
+    def one(r):
+        cited(r, r["id"])
+        if r["verdict"] == "reject":
+            need(str(r.get("better") or "").strip(), "%s: name a better check in `better`" % r["id"])
+    all_of(listed(data, "criteria", [c["id"] for c in contract["criteria"]], ("ok", "reject"), ("reject",)), one)
+    need(isinstance(data.get("missing"), list), "missing lists the wishes of the request without a criterion, [] when none")
+    return all(r["verdict"] == "ok" for r in data["criteria"]) and not data["missing"]
+
+
+def record_nearby(task, contract, data, kind):
+    found, limit = data.get("scenarios"), task.config().get("nearby", {})
+    need(isinstance(found, list) and all(isinstance(s, dict) for s in found), "scenarios is a list")
+    if kind == "nearby":
+        need(isinstance(data.get("explore", ""), str), "explore says in one sentence why somebody should search for non-obvious breakage too")
+    if not found:
+        need(str(data.get("none_because") or "").strip(), "no scenarios: say what was considered in `none_because`")
+    letter = "N" if kind == "nearby" else "E"
+    top = limit.get("obvious" if kind == "nearby" else "explore", 5)
+    need(len(found) <= top, "at most %d scenarios; put the rest into `left_out`" % top)
+    seen = set()
+
+    def one(s):
+        sid = str(s.get("id"))
+        need(re.fullmatch(letter + r"-\d+", sid) and sid not in seen, "scenario ids are %s-1, %s-2, ..." % (letter, letter))
+        seen.add(sid)
+        need(str(s.get("scenario") or "").strip(), "%s: scenario says what a user does and expects" % sid)
+        need(EVIDENCE_RX.search(str(s.get("link") or "")) or kind == "explore" and str(s.get("hypothesis") or "").strip(),
+             "%s: link names the path from the change (file:line -> file:line)%s" % (sid, ", or hypothesis" if kind == "explore" else ""))
+        x = s.get("check")
+        need(isinstance(x, dict) and x.get("type") in ("command", "manual"), "%s: check is a command or manual" % sid)
+        errs = ["%s: `%s` belongs inside `check`" % (sid, k) for k in sorted(set(s) & (set(CHECK_KEYS["command"].split()) | {"obstacle"}))]
+        errs += unknown_keys(sid, x) + (command_errors(sid, x, task.project) if x["type"] == "command" else text_errors(sid, x, "ask", "why"))
+        need(not errs, "; ".join(errs))
+        missing = [f for f, h in task.disposables(x.get("disposable", [])).items() if h is None]
+        need(not missing, "%s: disposable file not found in %s: %s" % (sid, task.h("disposable"), ", ".join(missing)))
+    all_of(found, one)
+    return True
+
+
+def record_final(task, contract, data):
+    subject = task.subject(contract)
+    run = latest(task, subject)
+    need(run, "there is no complete `run` for this state of the code yet")
+    near = nearby_run(task, subject)
+    ids = [s["id"] for _, s in scenarios(task, subject)]
+    need(not ids or near, "the nearby scenarios were not run (v1rus-accept run %s --nearby)" % task.slug)
+    rows = {c["label"]: c for c in (near or {}).get("checks", [])}
+    given = data.get("nearby") or []
+    need(isinstance(given, list) and all(isinstance(r, dict) for r in given), "nearby is a list of objects")
+    for r in given:
+        r.pop("by", None)
+    data["nearby"] = given + [{"id": i, "verdict": "confirmed", "evidence": rows[i].get("log") or "", "by": "script"} for i in ids
+                              if i not in {r.get("id") for r in given} and rows[i]["verdict"] in ("pass", "needs_human")]
+
+    def criterion(r):
+        cited(r, r["id"])
+        if r["verdict"] == "obstacle":
+            need(any(x.get("obstacle") for c, _, x in checks_of(contract) if c == r["id"]),
+                 "%s: the contract names no obstacle; the author adds it by an amendment" % r["id"])
+
+    def beside(r):
+        if r.get("by") != "script":
+            cited(r, r["id"])
+        if r["verdict"] == "older":
+            need(rows[r["id"]]["verdict"] == "fail" and rows[r["id"]].get("base") == "error",
+                 "%s: `older` is only for a failure whose base could not be run" % r["id"])
+
+    def words_for_people():
+        need(str(data.get("headline") or "").strip() and len(one_line(data["headline"])) <= 200, "headline is one sentence, up to 200 characters")
+        s = data.get("summary")
+        need(isinstance(s, list) and 1 <= len(s) <= 3 and all(isinstance(x, str) and x.strip() for x in s), "summary is one to three sentences")
+        for k in ("try_it", "differences"):
+            need(isinstance(data.get(k, []), list) and all(isinstance(x, str) for x in data.get(k, [])), "%s is a list of sentences" % k)
+        t = data.get("tester", {})
+        need(isinstance(t, dict) and isinstance(t.get("steps", []), list)
+             and all(isinstance(x, dict) and x.get("do") and x.get("expect") for x in t.get("steps", [])),
+             'tester.steps is a list of {"do", "expect"}')
+    changes = [t["id"] for t in test_changes(task, contract)]
+    all_of([
+        lambda: all_of(listed(data, "criteria", [c["id"] for c in contract["criteria"]], ("confirmed", "not_proved", "obstacle", "broken"),
+                              ("not_proved", "obstacle", "broken")), criterion),
+        lambda: all_of(listed(data, "nearby", ids, ("confirmed", "older", "not_proved"), ("older", "not_proved")), beside),
+        lambda: all_of(listed(data, "test_changes", changes, ("justified", "unjustified"), ("justified", "unjustified")), lambda r: cited(r, r["id"])),
+        words_for_people], lambda group: group())
+    return True
+
+
+def judged_state(task, contract, mode):
+    return task.contract_key(contract) if mode == "contract" else task.subject(contract)
+
+
+def cmd_record(task, args):
+    contract = task.working() if args.mode == "contract" else task.committed()
+    check_contract(task, contract)
+    raw = sys.stdin.read()
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise Invalid("record: stdin is not JSON: %s" % e)
+    need(isinstance(data, dict), "an object")
+    data = json.loads(runner.redact(json.dumps(data, ensure_ascii=False)))
+    if args.mode != "contract" and task.dirty():
+        raise Invalid("uncommitted product files: %s" % ", ".join(task.dirty()[:10]))
+    key = judged_state(task, contract, args.mode)
+    started, draft = read_json(task.h("brief-%s.json" % args.mode), {}), task.h("draft-%s.json" % args.mode)
+    if started.get("key", key) != key:
+        raise Invalid("the %s changed while you worked: call `brief %s %s` again and look at what is new"
+                      % ("contract" if args.mode == "contract" else "code or the contract", task.slug, args.mode))
+    if args.fix:
+        old = read_json(draft, {})
+        need(old.get("key") == key, "there is no record of this state to correct; send the whole one")
+        data = merged(old["data"], data)
+    try:
+        sent, full = data, json.loads(json.dumps(data))       # the recorders fill in what the script knows; a draft keeps what was sent
+        ok = (record_contract(task, contract, full) if args.mode == "contract" else
+              record_nearby(task, contract, full, args.mode) if args.mode in SEARCHES else record_final(task, contract, full))
+    except Invalid as e:
+        write_json(draft, {"key": key, "data": data})
+        raise Invalid("%s\nSend only the corrected parts: `record %s %s --fix` with the same shape (rows by `id`, null removes a field)"
+                      % (e, task.slug, args.mode))
+    data = full
+    write_json(draft, {"key": key, "data": sent})     # an accepted record can be corrected the same way
+    if args.mode == "contract":
+        data["disposables"], data["ids"] = task.disposables(contract_files(contract)), criterion_ids(task, contract)
+    if args.mode in SEARCHES:
+        data["texts"] = digest(task.criteria(contract))
+    data.update({"for": key, "at": now(), "ok": ok, "commit": task.head()})
+    if started.get("t"):
+        data["seconds"] = round(time.time() - started["t"])
+        os.remove(task.h("brief-%s.json" % args.mode))
+    write_json(task.h("reviews", args.mode + ".json"), task.records(args.mode) + [data])
+    if args.mode == "contract" and ok and contract["version"] > 1 and approved_versions(task):
+        keep_version(task, contract)              # an amendment counts from its review on
+    print("recorded: %s%s" % (args.mode, "" if ok else " (rejected; the contract needs changes)"))
+    return PASS if ok else FAIL
+
+
+# --------------------------------------------------------------------------- the verdict
+
+def latest(task, subject):
+    return next((r for r in reversed(task.runs()) if r["subject"] == subject and r["mode"] in ("full", "confirm")), None)
+
+
+def nearby_run(task, subject):
+    """The last nearby run, when it covers exactly the scenarios and files recorded now."""
+    r = next((r for r in reversed(task.runs()) if r["subject"] == subject and r["mode"] == "nearby"), None)
+    if r and r.get("scenarios") == digest([s for _, s in scenarios(task, subject)]) and r.get("files") == task.disposables(scenario_files(task, subject)):
+        return r
+    return None
+
+
+def objections(task, contract):
+    """Criteria whose checks no review has accepted as they are now, with what the last review said about them."""
+    past, fine = task.records("contract"), accepted_before(task, contract)
+    if contract["flow"] == "light" or not past:
+        return []
+    said = {r["id"]: r for r in past[-1]["criteria"]}
+    return [dict({"id": c["id"]}, **{k: v for k, v in said.get(c["id"], {}).items() if k in ("verdict", "reason", "better")})
+            for c in contract["criteria"] if c["id"] not in fine]
+
+
+def refused_twice(task, contract):
+    """No third round over the checks: after two refusals in a row the final judgement decides about them too. A wish without a
+    criterion stays open; only a mission goes on with it, since nobody can add a criterion at night, and the report names it."""
+    past = task.records("contract")[-2:]
+    return len(past) == 2 and not any(r["ok"] for r in past) and (contract["flow"] == "mission" or not past[-1]["missing"])
+
+
+def judged_with_the_result(task, contract):
+    return refused_twice(task, contract) and bool(task.record_for("final", task.subject(contract)))
+
+
+def contract_accepted(task, contract):
+    """Why the contract does not count yet, or None."""
+    review = task.record_for("contract", task.contract_key(contract))
+    if contract["flow"] != "light" and not (review and review["ok"]) and judged_with_the_result(task, contract):
+        return None
+    if review:
+        return None if review["ok"] else "the acceptor rejected the contract"
+    late = (contract.get("frozen") or {}).get("late")
+    if contract["flow"] == "light" and not late and task.record_for("full", task.subject(contract)):
+        return None                               # in the light flow the one judgement covers it
+    return "the acceptor has not reviewed this version of the contract"
+
+
+def evaluate(task, contract):
+    """Everything known about the current state of the code, and what is still missing."""
+    subject, missing = task.subject(contract), []
+    product, base = task.product_id(), task.base(contract)[0]
+    run, near = latest(task, subject), nearby_run(task, subject)
+    final = max([r for r in (task.record_for("final", subject), task.record_for("full", subject)) if r], key=lambda r: r["at"], default=None)
+    answers, files = task.answers(subject), task.evidence(task.product_id(base), product)
+    if not run:
+        missing.append("a complete `run` for this state of the code")
+    why = contract_accepted(task, contract)
+    if why:
+        missing.append(why)
+    for kind, _ in searches_due(task, contract):
+        missing.append("the %s search for what else could have broken" % ("obvious" if kind == "nearby" else "non-obvious"))
+    if scenarios(task, subject) and not near:
+        missing.append("a `run --nearby` of the recorded scenarios")
+    if not final:
+        missing.append("the acceptor's judgement")
+    if final and near and near["at"] > final["at"]:
+        missing.append("a judgement of the nearby results that came after it")
+    judged = {r["id"]: r for r in (final or {}).get("criteria", [])}
+    texts, criteria = task.criteria(contract), []
+    rows = {c["label"]: c for c in (run or {}).get("checks", [])}
+    for c in contract["criteria"]:
+        out = []
+        for i, x in enumerate(c["checks"]):
+            label = "%s.%d" % (c["id"], i + 1)
+            row = dict(rows.get(label) or {"verdict": "not_proved", "reason": "not run"}, label=label, check=x)
+            if run:                               # also what failed later, in a run of single checks
+                flaky(row, run, task.runs())
+            row["files"] = [f for f in files if f["item"] in (c["id"], label)] if x["type"] not in ("command", "manual") else []
+            if x["type"] == "screenshot" and not x.get("obstacle") and run:
+                row["verdict"], row["reason"], row["pictures"] = judge_pictures(task, x, row.get("taken", []), row["files"], task.head())
+            if x["type"] == "evidence" and not x.get("obstacle") and row["verdict"] == "needs_human" and not row["files"]:
+                row.update(verdict="not_proved", reason="nothing is attached")
+            if x.get("obstacle") and judged.get(c["id"], {}).get("verdict") != "obstacle":
+                row.update(verdict="not_proved", reason="the acceptor has not confirmed the obstacle: " + x["obstacle"])
+            apply_answer(row, answers.get(label) or answers.get(c["id"]))
+            out.append(row)
+        shown = [r for r in out if r["check"].get("gate") is not False] or out
+        verdict = min((r["verdict"] for r in shown), key=ORDER.index)
+        j, reason = judged.get(c["id"]), ""
+        own = answers.get(c["id"])
+        if j and j["verdict"] in ("not_proved", "broken") and not all("answer" in r for r in shown):
+            lowered = "fail" if j["verdict"] == "broken" else "not_proved"
+            if ORDER.index(lowered) < ORDER.index(verdict):
+                verdict, reason = lowered, j["reason"]
+                if own and own["answer"] in ("ok", "accept-risk"):       # the developer decided about this very criterion
+                    verdict, reason = "risk", "%s%s" % (reason, " — " + own["note"] if own.get("note") else "")
+        elif not j and final:
+            verdict = min(verdict, "not_proved", key=ORDER.index)
+        criteria.append({"id": c["id"], "text": texts.get(c["id"], ""), "verdict": verdict, "reason": reason, "judged": j, "checks": out})
+    nearby, nj = [], {r["id"]: r for r in (final or {}).get("nearby", [])}
+    nrows = {c["label"]: c for c in (near or {}).get("checks", [])}
+    for kind, s in scenarios(task, subject):
+        row = dict(nrows.get(s["id"]) or {"verdict": "not_proved", "reason": "not run"}, id=s["id"], kind=kind, scenario=s)
+        if near:
+            flaky(row, near, task.runs())
+        j = nj.get(s["id"])
+        if j and j["verdict"] == "older":
+            row.update(verdict="pre_existing", reason=j["reason"])
+        elif j and j["verdict"] == "not_proved" and row["verdict"] in ("pass", "needs_human", "unverified", "pre_existing"):
+            row.update(verdict="not_proved", reason=j["reason"])
+        apply_answer(row, answers.get(s["id"]))
+        nearby.append(row)
+    changes, tj = test_changes(task, contract), {r["id"]: r for r in (final or {}).get("test_changes", [])}
+    for t in changes:
+        j = tj.get(t["id"], {})
+        t.update(verdict=j.get("verdict", "not_judged"), reason=j.get("reason", ""))
+        a = answers.get(t["id"])
+        if a and t["verdict"] == "unjustified" and a["answer"] in ("ok", "accept-risk"):
+            t.update(verdict="accepted", answer=a)
+    seen = {c["verdict"] for c in criteria} | {n["verdict"] for n in nearby if n["verdict"] != "pre_existing"}
+    if any(t["verdict"] == "unjustified" for t in changes):
+        seen.add("fail")
+    if any(t["verdict"] == "accepted" for t in changes):
+        seen.add("risk")
+    code = worst_exit(seen)
+    return {"subject": subject, "exit": code if not missing or code in (FAIL, ERROR) else FAIL, "missing": missing, "criteria": criteria,
+            "nearby": nearby, "refused": refused_before(task, subject, final), "test_changes": changes, "run": run, "final": final, "base": base,
+            "base_note": task.base(contract)[1], "waiting": waiting_items(criteria, nearby)}
+
+
+def refused_before(task, subject, final):
+    """What an acceptor refused on this very code before another one accepted it."""
+    now_ok = {r["id"] for r in (final or {}).get("criteria", []) if r["verdict"] == "confirmed"}
+    return list(dict.fromkeys((r["id"], one_line(r.get("reason"))) for kind in ("final", "full") for rec in task.records(kind)
+                              if rec.get("for") == subject and rec != final for r in rec.get("criteria", [])
+                              if r["verdict"] in ("not_proved", "broken") and r["id"] in now_ok))
+
+
+def apply_answer(row, a):
+    """The developer's decision, shown as theirs."""
+    if not a:
+        return
+    if a["answer"] == "wrong":
+        row.update(verdict="fail", reason=a.get("note") or "the developer says it is wrong", answer=a)
+    elif a["answer"] == "accept-risk" and row["verdict"] != "pass":
+        row.update(verdict="risk", reason="%s%s" % (row.get("reason") or "", " — " + a["note"] if a.get("note") else ""), answer=a)
+    elif a["answer"] == "ok" and row["verdict"] in ("needs_human", "unverified"):
+        row.update(verdict="pass", reason=a.get("note") or "", answer=a)
+
+
+def waiting_items(criteria, nearby):
+    out = [(r["label"], r) for c in criteria for r in c["checks"] if r["verdict"] in ("needs_human", "unverified", "risk")
+           and r["check"].get("gate") is not False]
+    out += [(c["id"], {"verdict": "risk", "reason": c["reason"], "check": {"type": "manual", "ask": c["text"], "why": ""}}) for c in criteria
+            if c["verdict"] == "risk" and not any(r["verdict"] == "risk" for r in c["checks"])]
+    return out + [(n["id"], n) for n in nearby if n["verdict"] in ("needs_human", "unverified", "risk")]
+
+
+# --------------------------------------------------------------------------- report
+
+L = {
+    "ru": {"PASS": "Готово", "FAIL": "Не готово", "ERROR": "Проверки не смогли выполниться", "PARTIAL": "Готово, ждёт вас",
+           "pass": "доказано", "fail": "сломано", "error": "проверка не сработала", "not_proved": "не доказано",
+           "unverified": "нельзя проверить здесь", "needs_human": "ждёт вас", "risk": "риск принят вами",
+           "pre_existing": "было сломано и раньше", "justified": "обосновано", "unjustified": "не обосновано",
+           "accepted": "принято вами", "not_judged": "не оценено",
+           "report": "Отчёт", "verdict": "Итог", "of": "доказано критериев: %d из %d", "of_wait": ", ждут вас: %d", "missing": "Ещё не сделано",
+           "need": "Что нужно от вас", "nothing": "Ничего.", "answer": "Ответьте агенту в чате обычным предложением.",
+           "changed": "Что изменилось", "try": "Как посмотреть самому", "proved": "Как это проверено", "nearby": "Проверено рядом",
+           "none": "Сценариев нет: %s", "left_out": "Не вошло в проверку", "older": "Проблемы, которые были до этой задачи",
+           "unproved": "Что не проверено", "all_checked": "Непроверенного нет.", "later": "Не проверено автором и отложено", "decisions": "Допущения и решения",
+           "how": "Как сделано (со слов автора)", "tests": "Изменения тестов и сборки", "amend": "Изменения контракта", "was": "было", "now": "стало",
+           "process": "Ход проверки", "cost": "Запусков: %d (%d с). Вызовов приёмщика: %d (%d с).", "commit": "Коммит", "base": "сравнение с",
+           "blocked": "Остановлено", "why": "Причина", "tried": "Что пробовали", "question": "Вопрос к вам", "dirty": "Незакоммиченные файлы",
+           "done_so_far": "Состояние критериев", "last": "Последний сбой", "late": "Контракт составлен после начала работы: %s",
+           "side_before": "Было", "side_after": "Стало", "side_design": "Макет", "side_diff": "Разница", "side_by_side": "Рядом",
+           "diff_note": "Чёрное — без изменений.", "taken_by_agent": "снято агентом", "more": "Ещё снимки", "details": "Подробности",
+           "commands": "Команда и лог", "was_wrong": "Без исправления проверка падает", "now_right": "Сейчас проходит", "log_note": "Логи хранятся 14 дней.",
+           "carried": "Поиск сделан на %s; потом были только исправления (строк: %d), найденные сценарии прогнаны заново, нового поиска не было",
+           "small": "неочевидные поломки отдельно не искали, изменение маленькое (строк: %d) и не задевает рискованных мест",
+           "wish": "Есть в просьбе, но не вошло в критерии: %s",
+           "refused_before": "%s: другой приёмщик сначала отказал на этом же коде: %s", "untracked": "Не добавлены в git: %s", "tracked": "Записано в трекер", "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
+           "steps": "Шаги", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
+           "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
+           "by_author": "от автора", "by_you": "ваше решение", "red": "без исправления падает", "log": "лог", "look": "посмотрите и скажите, верно ли",
+           "risks": "Принятые риски", "criterion": "Критерий", "method": "Проверка", "result": "Результат", "scenario": "Сценарий", "reason": "Почему"},
+    "en": {"PASS": "Done", "FAIL": "Not done", "ERROR": "The checks could not run", "PARTIAL": "Done, waiting for you",
+           "pass": "proved", "fail": "broken", "error": "the check did not work", "not_proved": "not proved",
+           "unverified": "cannot be checked here", "needs_human": "waits for you", "risk": "risk accepted by you",
+           "pre_existing": "was broken before", "justified": "justified", "unjustified": "not justified",
+           "accepted": "accepted by you", "not_judged": "not judged",
+           "report": "Report", "verdict": "Result", "of": "%d of %d criteria proved", "of_wait": ", %d wait for you", "missing": "Still to do",
+           "need": "What is needed from you", "nothing": "Nothing.", "answer": "Answer the agent in chat in one sentence.",
+           "changed": "What changed", "try": "See it yourself", "proved": "How it was proved", "nearby": "Checked nearby",
+           "none": "No scenarios: %s", "left_out": "Left out", "older": "Problems from before this task",
+           "unproved": "Not verified", "all_checked": "Nothing is left unverified.", "later": "Not verified by the author, and left for later", "decisions": "Assumptions and decisions",
+           "how": "How it was done (from the author)", "tests": "Changes of tests and build", "amend": "Changes of the contract", "was": "was", "now": "now",
+           "process": "The checking itself", "cost": "Runs: %d (%d s). Acceptor calls: %d (%d s).", "commit": "Commit", "base": "compared with",
+           "blocked": "Stopped", "why": "Reason", "tried": "What was tried", "question": "Question for you", "dirty": "Uncommitted files",
+           "done_so_far": "State of the criteria", "last": "Last failure", "late": "The contract was written after the work had begun: %s",
+           "side_before": "Before", "side_after": "After", "side_design": "Design", "side_diff": "Difference", "side_by_side": "Side by side",
+           "diff_note": "Black means no change.", "taken_by_agent": "taken by the agent", "more": "More pictures", "details": "Details",
+           "commands": "Command and log", "was_wrong": "Without the fix the check fails", "now_right": "Now it passes", "log_note": "Logs are kept for 14 days.",
+           "carried": "The search was made on %s; only fixes came after it (lines: %d), its scenarios were run again, nobody searched anew",
+           "small": "nobody searched for non-obvious breakage, the change is small (lines: %d) and touches no risky place",
+           "wish": "Asked for, but no criterion covers it: %s",
+           "refused_before": "%s: another acceptor refused it first, on the same code: %s", "untracked": "Not added to git: %s", "tracked": "Recorded in the tracker", "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
+           "steps": "Steps", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
+           "too_big": "Pictures left out: %d, the file would be too big.",
+           "by_author": "from the author", "by_you": "your decision", "red": "fails without the fix", "log": "log", "look": "look and say whether it is right",
+           "risks": "Accepted risks", "criterion": "Criterion", "method": "Check", "result": "Result", "scenario": "Scenario", "reason": "Why"},
+}
+
+
+def words(contract):
+    return L.get(contract.get("language"), L["en"])
+
+
+def noted_lines(task):
+    """ASSUMPTION: and DECISION: lines of the task's own files, copied as they are."""
+    out = []
+    for name in ("requirements.md", "debug.md", "decisions.md"):
+        for line in read_text(task.p(name)).splitlines():
+            m = re.search(r"\b(?:ASSUMPTION|DECISION)\s*:\s*\S.*", line)
+            if m and m.group(0).strip("*_ ") not in out:
+                out.append(m.group(0).strip("*_ "))
+    return out
+
+
+def left_over(task):
+    """What the task's own notes say was not verified or left for later: `Not verified:` / `Not checked:` lines, follow-ups."""
+    out = []
+    names = ["requirements.md", "debug.md", "decisions.md", "progress.md"]
+    names += sorted(os.path.join("history", n) for n in (os.listdir(task.p("history")) if os.path.isdir(task.p("history")) else []) if n.endswith(".md"))
+    for name in names:
+        out += [m.group(0) for m in re.finditer(r"\bNot (?:verified|checked)\s*:\s*\S.*", read_text(task.p(name)))]
+    out += [m.group(1) for m in re.finditer(r"^\s*[-*] (\S.*)$", read_text(task.p("followups.md")), re.M)]
+    return list(dict.fromkeys(one_line(x).strip("*_ ") for x in out))
+
+
+def amended(task, contract):
+    """[{version, criterion, reason, was, now}] of every changed criterion, first against current form."""
+    known = approved_versions(task)
+    first = known.get(min(known)) if known else None
+    by_id = lambda c: {x["id"]: x["checks"] for x in (c or {}).get("criteria", [])}
+    old, new = by_id(first), by_id(contract)
+    out = []
+    for a in contract.get("amendments", []):
+        cid = a.get("criterion")
+        out.append({"version": a["version"], "criterion": cid, "reason": a["reason"], "was": old.get(cid), "now": new.get(cid)})
+    told = {a["criterion"] for a in out}
+    if contract["version"] > 1:                   # a change nobody named shows up by itself
+        out += [{"version": contract["version"], "criterion": i, "reason": "?", "was": old.get(i), "now": new.get(i)}
+                for i in new if i not in told and old and old.get(i) != new.get(i)]
+    return out
+
+
+def facts(task, contract, blocked=None):
+    """Everything both reports are made of. Verdicts, counts and changes are the script's; headline, summary and tester
+    steps the acceptor's; `how` the author's, marked as such."""
+    t = words(contract)
+    e = evaluate(task, contract)
+    final = e["final"] or {}
+    author = read_json(task.p("narrative.json"), {})
+    author = {k: [one_line(x) for x in author.get(k, []) if isinstance(x, str)] for k in ("how", "technical")} if isinstance(author, dict) else {}
+    done = sum(1 for c in e["criteria"] if c["verdict"] == "pass")
+    files = task.untracked()
+    waits = sum(1 for c in e["criteria"] if c["verdict"] in ("needs_human", "unverified"))
+    runs = task.runs()
+    calls = [r for k in MODES for r in task.records(k)]
+    subject, say = e["subject"], lambda text: pages.say(text, contract["language"])
+    why, lines = explore_wanted(task, contract)
+    small = None if why else t["small"] % lines
+    e["missing"] = [say(m) for m in e["missing"]]
+    for row in e["criteria"] + e["nearby"] + [r for c in e["criteria"] for r in c["checks"]]:
+        row["reason"] = say(row.get("reason") or "")
+    for row in e["test_changes"]:
+        row["what"] = "; ".join(say(x) for x in row["what"].split("; "))
+    return {"t": t, "e": e, "slug": task.slug, "blocked": blocked, "headline": one_line(final.get("headline")) or title(task),
+            "summary": final.get("summary", []), "verdict": OVERALL[e["exit"]], "count": t["of"] % (done, len(e["criteria"])) + (t["of_wait"] % waits if waits else ""),
+            "try_it": final.get("try_it", []), "tester": final.get("tester", {}), "differences": final.get("differences", []),
+            "none": {k: (task.record_for(k, subject) or {}).get("none_because") or (small if k == "explore" and not task.record_for(k, subject) else None)
+                     for k in SEARCHES},
+            "left_out": [one_line(x) for k in ("nearby", "explore") for x in (task.record_for(k, subject) or {}).get("left_out", [])]
+            + list(dict.fromkeys(t["carried"] % (r["commit"][:10], r["carried"]) for r in (task.record_for(k, subject) for k in SEARCHES)
+                                 if r and r.get("carried") is not None)),
+            "tracked": [a for a in read_json(task.h("adapters.json"), []) if a["event"] == "defect.found" and (a.get("id") or a.get("url"))],
+            "decisions": noted_lines(task), "later": left_over(task) + ([t["untracked"] % ", ".join(files[:10])] if files else [])
+            + [t["refused_before"] % x for x in e["refused"]]
+            + [t["wish"] % one_line(x) for x in (task.records("contract") or [{}])[-1].get("missing", [])], "author": author, "amended": amended(task, contract),
+            "late": (contract.get("frozen") or {}).get("late"), "commit": task.head(), "language": contract["language"], "at": now(),
+            "branch": (git(task.top, "symbolic-ref", "-q", "--short", "HEAD", check=False) or "").strip(), "title": title(task),
+            "excerpts": {x["file"]: read_text(task.h(x["file"])).splitlines()[:30] for c in e["criteria"] for r in c["checks"] for x in r["files"]
+                         if os.path.splitext(x["file"])[1] in (".txt", ".log", ".json", ".md", ".csv")},
+            "cost": t["cost"] % (len(runs), sum(r.get("seconds", 0) for r in runs), len(calls), sum(r.get("seconds", 0) for r in calls))}
+
+
+def title(task):
+    for name in ("requirements.md", "debug.md"):
+        m = re.search(r"^#\s+(.+)$", read_text(task.p(name)), re.M)
+        if m:
+            return one_line(m.group(1))
+    return task.slug
+
+
+def md(text):
+    return re.sub(r"([\\`*\[\]<>|])", r"\\\1", one_line(text))
+
+
+def method(row, t):
+    x = row["check"]
+    if x["type"] == "command":
+        out = x["proves"]
+        if (row.get("red") or {}).get("proved"):
+            out += " (%s)" % t["red"]
+        return out
+    return x.get("ask") or x.get("proves") or x.get("reason") or x["type"]
+
+
+def what_to_do(item, row, t):
+    x = row.get("check") or row["scenario"]["check"]
+    if row["verdict"] == "unverified":
+        return "%s — %s" % (x.get("ask") or x.get("proves") or row.get("scenario", {}).get("scenario", ""), row["reason"])
+    return x.get("ask") or "%s — %s" % (x.get("proves") or row.get("scenario", {}).get("scenario", ""), t["look"])
+
+
+def render_md(f):
+    t, e = f["t"], f["e"]
+    out = ["# " + md(f["headline"]), ""]
+    if f["blocked"]:
+        return render_blocked(f, out)
+    out += [md(s) for s in f["summary"]] + ([""] if f["summary"] else [])
+    out += ["**%s: %s.** %s." % (t["verdict"], t[f["verdict"]], f["count"]), ""]
+    if e["missing"]:
+        out += ["## " + t["missing"], ""] + ["- " + md(m) for m in e["missing"]] + [""]
+    risks = [(i, r) for i, r in e["waiting"] if r["verdict"] == "risk"]
+    if risks:
+        out += ["## " + t["risks"], ""] + ["- **%s** — %s" % (i, md(what_to_do(i, r, t) + ". " + (r.get("reason") or ""))) for i, r in risks] + [""]
+    need_ = [(i, r) for i, r in e["waiting"] if r["verdict"] == "needs_human"]
+    out += ["## " + t["need"], ""] + ["- **%s** — %s" % (i, md(what_to_do(i, r, t))) for i, r in need_]
+    out += ["", t["answer"], ""] if need_ else [t["nothing"], ""]
+    if f["differences"]:
+        out += ["## " + t["changed"], ""] + ["- " + md(x) for x in f["differences"]] + [""]
+    if f["try_it"]:
+        out += ["## " + t["try"], ""] + ["%d. %s" % (i + 1, md(x)) for i, x in enumerate(f["try_it"])] + [""]
+    out += criteria_table(f)
+    out += ["## " + t["nearby"], ""]
+    if e["nearby"]:
+        out += ["| | %s | %s | %s |" % (t["scenario"], t["reason"], t["result"]), "|---|---|---|---|"]
+        out += ["| %s | %s | %s | %s |" % (n["id"], md(n["scenario"]["scenario"]), md(n["scenario"].get("link") or n["scenario"].get("hypothesis")),
+                                         t[n["verdict"]] + reason_of(n)) for n in e["nearby"]] + [""]
+    out += [md(t["none"] % one_line(v)) + "\n" for v in f["none"].values() if v]
+    if f["left_out"]:
+        out += ["%s: %s" % (t["left_out"], md("; ".join(f["left_out"]))), ""]
+    old = [n for n in e["nearby"] if n["verdict"] == "pre_existing"]
+    if old:
+        out += ["### " + t["older"], ""] + ["- %s — %s" % (md(n["scenario"]["scenario"]), md(n["reason"])) for n in old] + [""]
+    out += ["## " + t["unproved"], ""]
+    open_ = not_verified(f)
+    out += ["- **%s** — %s: %s" % (i, t[v], md(why)) for i, v, why in open_] or [t["all_checked"]]
+    out.append("")
+    if f["decisions"]:
+        out += ["## " + t["decisions"], ""] + ["- " + md(x) for x in f["decisions"]] + [""]
+    if f["tracked"]:
+        out += ["## " + t["tracked"], ""] + ["- %s — %s" % (md(a["title"]), md(" ".join(x for x in (a.get("id"), a.get("url")) if x))) for a in f["tracked"]] + [""]
+    if f["later"]:
+        out += ["## " + t["later"], ""] + ["- " + md(x) for x in f["later"]] + [""]
+    if any(f["author"].values()):
+        out += ["## " + t["how"], ""] + ["- " + md(x) for k in ("how", "technical") for x in f["author"].get(k, [])] + [""]
+    if e["test_changes"]:
+        out += ["## " + t["tests"], ""] + ["- `%s` — %s: %s%s" % (c["path"].replace("`", "'"), md(c["what"]), t[c["verdict"]], reason_of(c))
+                                         for c in e["test_changes"]] + [""]
+    if f["amended"]:
+        out += ["## " + t["amend"], ""]
+        for a in f["amended"]:
+            out += ["- **%s**, v%d — %s" % (a["criterion"], a["version"], md(a["reason"])),
+                    "  - %s: %s" % (t["was"], md(short_checks(a["was"]))), "  - %s: %s" % (t["now"], md(short_checks(a["now"])))]
+        out.append("")
+    out += ["## " + t["process"], "", f["cost"]] + ([md(t["late"] % f["late"])] if f["late"] else [])
+    out += ["%s `%s`, %s `%s`.%s" % (t["commit"], f["commit"][:10], t["base"], e["base"][:10], " " + md(e["base_note"]) if e["base_note"] else ""), ""]
+    return "\n".join(out)
+
+
+def criteria_table(f):
+    t, e = f["t"], f["e"]
+    out = ["## " + t["proved"], "", "| | %s | %s | %s |" % (t["criterion"], t["method"], t["result"]), "|---|---|---|---|"]
+    for c in e["criteria"]:
+        out.append("| %s | %s | %s | **%s**%s |" % (c["id"], md(c["text"]), "<br>".join(md(method(r, t)) for r in c["checks"]),
+                                                   t[c["verdict"]], reason_of(c)))
+    return out + [""]
+
+
+def reason_of(row):
+    return " — " + md(row["reason"])[:300] if row.get("reason") and row["verdict"] not in ("pass", "justified") else ""
+
+
+def not_verified(f):
+    """[(item, verdict, why)]: everything not proved, for the visible part of the report."""
+    out = []
+    for c in f["e"]["criteria"]:
+        rows = [r for r in c["checks"] if r["verdict"] != "pass" and r["check"].get("gate") is not False]
+        out += [(r["label"], r["verdict"], r.get("reason") or method(r, f["t"])) for r in rows]
+        if c["reason"]:
+            out.append((c["id"], c["verdict"], c["reason"]))
+    return out + [(n["id"], n["verdict"], n.get("reason") or n["scenario"]["scenario"]) for n in f["e"]["nearby"]
+                  if n["verdict"] not in ("pass", "pre_existing")]
+
+
+def short_checks(checks):
+    return "; ".join(x.get("run") or x.get("ask") or x.get("proves") or x["type"] for x in checks or []) or "—"
+
+
+def render_blocked(f, out):
+    t, b = f["t"], f["blocked"]
+    out += ["**%s.** %s" % (t["blocked"], f["count"]) + ".", "", "## " + t["question"], "", md(b["question"] or b["reason"]), "",
+            "## " + t["why"], "", md(b["reason"]), ""]
+    if b["tried"]:
+        out += ["## " + t["tried"], "", md(b["tried"]), ""]
+    if b["dirty"]:
+        out += ["## " + t["dirty"], ""] + ["- `%s`" % p.replace("`", "'") for p in b["dirty"][:20]] + [""]
+    out += ["## " + t["done_so_far"], ""] + ["- **%s** — %s: %s%s" % (c["id"], md(c["text"]), t[c["verdict"]], reason_of(c)) for c in f["e"]["criteria"]]
+    bad = [r for c in f["e"]["criteria"] for r in c["checks"] if r["verdict"] in ("fail", "error")]
+    if bad:
+        out += ["", "## " + t["last"], "", "- %s — %s" % (bad[-1]["label"], md(bad[-1]["reason"]))]
+    if f["decisions"]:
+        out += ["", "## " + t["decisions"], ""] + ["- " + md(x) for x in f["decisions"]]
+    return "\n".join(out + [""])
+
+
+def skeleton(task):
+    """A contract to report a task by that was stopped before it had a valid one."""
+    ids = criteria_of(read_text(task.p("requirements.md"))) or criteria_of(read_text(task.p("debug.md")))
+    lang = "ru" if re.search("[а-яё]", read_text(task.p("requirements.md")) + read_text(task.p("debug.md")), re.I) else "en"
+    return {"schema": SCHEMA, "version": 1, "kind": "feature", "flow": "light", "language": lang, "base": task.head(),
+            "criteria": [{"id": i, "checks": [{"type": "pending", "milestone": "-"}]} for i in ids]}
+
+
+def inputs_id(task, contract):
+    """What a report was made from; a later run, record or answer makes it stale."""
+    subject = task.subject(contract)
+    runs = [r["id"] for r in task.runs() if r["subject"] == subject]
+    return digest([subject, runs, [task.records(k) for k in MODES], read_json(task.h("answers.json"), []), read_json(task.h("evidence.json"), []),
+                   read_text(task.p("narrative.json")), noted_lines(task), left_over(task)])[:16]
+
+
+def cmd_report(task, args):
+    if args.blocked:
+        contract = None
+        for get in (task.working, task.committed):
+            with contextlib.suppress(Invalid):
+                c = get()
+                check_contract(task, c)
+                task.base(c)
+                contract = c
+                break
+        contract = contract or skeleton(task)
+        blocked = {"reason": args.blocked, "tried": args.tried or "", "question": args.question or "", "dirty": task.dirty()}
+        blocked = {k: runner.redact(v) if isinstance(v, str) else v for k, v in blocked.items()}
+    else:
+        contract, blocked = task.committed(), None
+        check_contract(task, contract)
+        refuse_secrets(task)
+    if blocked or not evaluate(task, contract)["missing"]:
+        for d in defects(task, evaluate(task, contract), blocked):
+            tell(task, "tracker", "defect.found", d["fingerprint"], dict(d, language=contract["language"], commit=task.head()))
+    f = facts(task, contract, blocked)
+    write_text(task.p("REPORT.md"), runner.redact(render_md(f)))
+    write_text(task.h("REPORT.html"), runner.redact(pages.report(f, not_verified(f), what_to_do)))
+    paths = [task.h("REPORT.html"), task.p("REPORT.md")]
+    if f["tester"].get("steps") and not blocked:
+        write_text(task.h("TESTER.html"), pages.tester(f, not_verified(f), task.home))
+        paths.insert(1, task.h("TESTER.html"))
+    elif os.path.exists(task.h("TESTER.html")):
+        os.remove(task.h("TESTER.html"))
+    write_json(task.h("report.json"), {"at": now(), "subject": f["e"]["subject"], "from": inputs_id(task, contract), "blocked": bool(blocked),
+                                       "verdict": f["verdict"], "headline": f["headline"]})
+    if blocked:
+        set_status(task, "blocked")
+        ended(task, f, "task.blocked", {"question": blocked["question"]})
+    print("\n".join(paths))
+    return PASS
+
+
+def ended(task, f, event, more):
+    """The end of a task for the tracker, and its page for the viewer; each once per state of the code."""
+    e, page = f["e"], task.h("REPORT.html")
+    shots = [task.h(p[k]) for c in e["criteria"] for r in c["checks"] for p in r.get("pictures", []) for k in ("before", "after") if p.get(k)]
+    key = "%s-%s" % (e["subject"], event)
+    tell(task, "tracker", event, key, dict({
+        "title": f["headline"], "summary": f["summary"], "verdict": f["verdict"], "count": f["count"], "language": f["language"], "branch": f["branch"],
+        "commit": f["commit"], "report": page, "pictures": shots[:12],
+        "waiting": [{"item": i, "ask": what_to_do(i, r, f["t"])} for i, r in e["waiting"] if r["verdict"] in ("needs_human", "unverified")]}, **more))
+    tell(task, "show", event, key, {"title": f["headline"], "path": page})
+
+
+def write_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = "%s.%d.part" % (path, os.getpid())     # then renamed: never written through a link that was committed there
+    with open(part, "w", encoding="utf-8", errors="backslashreplace") as f:
+        f.write(text)
+    os.replace(part, path)
+
+
+# --------------------------------------------------------------------------- finish
+
+def unfinished(task, contract):
+    """(reasons, evaluation): why the task is not finished at this commit, or []."""
+    e = evaluate(task, contract)
+    out = list(e["missing"])
+    why = silent_change(task, contract)
+    if why:
+        out.append(why)
+    if not contract.get("frozen"):
+        out.append("the contract is not frozen")
+    if task.dirty():
+        out.append("uncommitted product files: %s" % ", ".join(task.dirty()[:5]))
+    if contract["flow"] == "mission" and (not e["run"] or e["run"]["mode"] != "confirm"):
+        out.append("the mission runner's own `run --confirm`")
+    if e["exit"] in (FAIL, ERROR) and not out:
+        out += ["%s is %s: %s" % (i, v, one_line(w)[:200]) for i, v, w in not_verified({"e": e, "t": words(contract)}) if v not in ("risk", "needs_human")]
+        out += ["%s: %s, not justified" % (c["path"], c["what"]) for c in e["test_changes"] if c["verdict"] == "unjustified"]
+    r = read_json(task.h("report.json"), {})
+    if r.get("blocked") or r.get("from") != inputs_id(task, contract) or not os.path.exists(task.h("REPORT.html")):
+        out.append("a report of this state (v1rus-accept report %s)" % task.slug)
+    hits = secrets_in(task)
+    if hits:
+        out.append("a value that looks like a secret at %s:%d" % hits[0][:2])
+    return out, e
+
+
+def cmd_finish(task, args):
+    contract = task.committed()
+    check_contract(task, contract)
+    why, e = unfinished(task, contract)
+    if why:
+        print("not finished:")
+        for w in why:
+            print("  - " + w)
+        if not args.check and read_json(task.h("finish.json")):
+            os.remove(task.h("finish.json"))
+        return e["exit"] if e["exit"] in (FAIL, ERROR) else FAIL
+    n = len(e["waiting"])
+    line = "finished, waiting for you (%d)" % n if e["exit"] == PARTIAL else "finished"
+    if not args.check:
+        write_json(task.h("finish.json"), {"subject": e["subject"], "commit": task.head(), "verdict": OVERALL[e["exit"]], "waiting": n, "at": now()})
+        set_status(task, line)
+        ended(task, facts(task, contract), "task.finished", {})
+    print("%s: %s" % (line, read_json(task.h("report.json"), {}).get("headline", "")))
+    return e["exit"]
+
+
+def set_status(task, text):
+    """The `Status:` line of STATE.md; nothing else writes it."""
+    path = task.p("STATE.md")
+    if not os.path.exists(path):
+        return
+    old = read_text(path)
+    line = "- Status: " + text
+    new = re.sub(r"^- Status:.*$", lambda m: line, old, count=1, flags=re.M)
+    if new == old and line not in old:
+        new = re.sub(r"^(# .*\n+)", lambda m: m.group(1) + line + "\n", old, count=1) if re.match(r"# ", old) else line + "\n" + old
+    write_text(path, new)
+
+
+# --------------------------------------------------------------------------- the other commands
+
+def starting_point(task):
+    """Where this task's work began: the newest of the last accepted task on the branch and the fork from a main branch.
+    Work committed before `init` is inside it, so the late contract and the changed tests show."""
+    head, found = task.head(), []
+    refs = ["refs/%s%s" % (w, b) for b in ("main", "master", "develop") for w in ("remotes/origin/", "heads/")] + ["refs/remotes/origin/HEAD"]
+    for ref in refs:
+        found.append((git(task.top, "merge-base", "HEAD", ref, check=False) or "").strip())
+    for path in glob.glob(os.path.join(glob.escape(os.path.dirname(task.home)), "*", "finish.json")):
+        found.append(str(read_json(path, {}).get("commit") or ""))
+    best = None
+    for sha in found:
+        if re.fullmatch(r"[0-9a-f]{40,64}", sha) and task.is_ancestor(sha, head) and (best is None or task.is_ancestor(best, sha)):
+            best = sha
+    return best or head
+
+
+def cmd_init(task, args):
+    if os.path.exists(task.p("acceptance.json")):
+        raise Invalid("the contract exists: %s/acceptance.json" % task.rel)
+    contract = {"schema": SCHEMA, "slug": task.slug, "version": 1, "kind": args.kind, "flow": args.flow, "language": args.language,
+                "base": starting_point(task), "criteria": [], "amendments": []}
+    ids = task.criteria(contract)
+    if not ids:
+        raise Invalid("write the criteria first (`- **AC-1** — ...` in requirements.md, or debug.md for a bug)")
+    contract["criteria"] = [{"id": i, "checks": []} for i in ids]
+    write_json(task.p("acceptance.json"), contract)
+    write_json(task.h("dirty.json"), {p: task.file_id(p) for p in task.dirty(everything=True)})
+    write_json(task.h("start.json"), {"base": contract["base"], "product": task.product_id(contract["base"])})
+    print("%s/acceptance.json: %d criteria, base %s; report home %s" % (task.rel, len(ids), contract["base"][:10], task.home))
+    return PASS
+
+
+def cmd_validate(task, args):
+    check_contract(task, task.working())
+    print("the contract is valid")
+    return PASS
+
+
+def planning(task, path):
+    return path.startswith((task.prefix + ".claude/tasks/", task.prefix + "design/")) or path == task.prefix + CONFIG
+
+
+def cmd_freeze(task, args):
+    contract = task.working()
+    if contract.get("frozen"):
+        raise Invalid("the contract is frozen already; change it by an amendment")
+    check_contract(task, contract)
+    start = read_json(task.h("start.json"), {}).get("base")
+    if start and start != contract["base"] and task.is_ancestor(start, task.head()):
+        raise Invalid("`base` is not the commit `init` wrote (%s)" % start)
+    diff = git(task.top, "diff", "--name-only", "-z", "--no-renames", contract["base"], "HEAD").split("\0")
+    early = sorted({p for p in diff + task.dirty() if p and not planning(task, p)})
+    if early and not args.late:
+        raise Invalid("product files changed before the contract: %s. Use --late \"<reason>\" when the work had to begin first."
+                      % ", ".join(early[:10]))
+    if contract["flow"] == "mission":             # at night nobody corrects it; elsewhere the review runs beside the code, `finish` needs it
+        review = task.record_for("contract", task.contract_key(contract))
+        if not (review and review["ok"]) and not refused_twice(task, contract):
+            raise Invalid("the acceptor has to accept the contract first (mode contract)")
+    refuse_secrets(task)
+    contract["frozen"] = {"at": now()}
+    if args.late:
+        contract["frozen"]["late"] = one_line(args.late)
+    write_json(task.p("acceptance.json"), contract)
+    keep_version(task, contract)
+    print("frozen, version %d; commit it before the product code" % contract["version"])
+    if contract["flow"] == "full" or args.late and contract["flow"] == "light":
+        print("then start the acceptor in mode contract beside the coding")
+    tell(task, "tracker", "task.started", "start", {"title": title(task), "kind": contract["kind"], "language": contract["language"],
+                                                    "criteria": [{"id": i, "text": x} for i, x in task.criteria(contract).items()]})
+    waiting = unapproved(task, contract)
+    if waiting:
+        print("the developer has to allow on this machine: v1rus-accept approve %s (%s)" % (task.slug, ", ".join(k for k, _ in waiting)))
+    return PASS
+
+
+def cmd_amendment(task, args):
+    """For the mission runner: may the contract on stdin have become the present one?"""
+    new = task.working()
+    check_contract(task, new)
+    raw = sys.stdin.read()
+    if raw.strip():
+        old = parse_contract(raw)
+        if contract_id(old) == contract_id(new) and bool(old.get("frozen")) == bool(new.get("frozen")):
+            return PASS
+        if old.get("frozen") and not new.get("frozen"):
+            raise Invalid("`frozen` was removed")
+        if new["version"] <= old.get("version", 0):
+            raise Invalid("a change needs a higher `version` and an entry in `amendments`")
+        told = len(old.get("amendments", []))
+        if new.get("amendments", [])[:told] != old.get("amendments", []) or new.get("base") != old.get("base") or new["flow"] != old.get("flow"):
+            raise Invalid("earlier amendments, base and flow stay as they are")
+    review = task.record_for("contract", task.contract_key(new))
+    if not (review and review["ok"]) and not (new["flow"] == "mission" and refused_twice(task, new)):
+        raise Invalid("the acceptor has not accepted this version (mode contract)")
+    return PASS
+
+
+def cmd_restored(task, args):
+    """For the mission runner, after it put an older contract back: the versions above it never counted."""
+    version = task.working()["version"]
+    for path in glob.glob(os.path.join(glob.escape(task.h("contracts")), "*.json")):
+        name = os.path.basename(path)[:-5]
+        if name.isdigit() and int(name) > version:
+            os.remove(path)
+    return PASS
+
+
+def cmd_brief(task, args):
+    """Facts for the acceptor. Leaves out the author's own account on purpose."""
+    contract = task.working() if args.mode == "contract" else task.committed()
+    check_contract(task, contract)
+    if args.mode in SEARCHES:
+        last = task.record_for(args.mode, task.subject(contract))
+        if last and last.get("carried") is None:
+            raise Invalid("no new search is needed: it is recorded for this state of the code. Record nothing for this mode")
+        if args.mode == "explore" and not explore_wanted(task, contract)[0]:
+            raise Invalid("no new search is needed: a small change without risky places. Record nothing for this mode")
+        if last:
+            raise Invalid("no new search is needed: only %d lines changed since the search on %s, and its scenarios are run again by `run --nearby`. "
+                          "Record nothing for this mode" % (last["carried"], last["commit"][:10]))
+    base, note = task.base(contract)
+    out = {"mode": args.mode, "project": task.project, "language": contract["language"], "kind": contract["kind"], "flow": contract["flow"],
+           "request": task.p("request.md"), "criteria": task.p(task.criteria_file(contract)), "contract": task.p("acceptance.json"),
+           "contract_version": contract["version"], "report_home": task.home, "disposable_files_go_to": task.h("disposable"),
+           "diff": "git -C %s diff -M %s HEAD" % (task.top, base[:12]), "base": base, "commit": task.head()}
+    if note:
+        out["base_note"] = note
+    if args.mode == "contract" and contract["version"] > 1:
+        out["amended"] = amended(task, contract)
+    if args.mode == "contract":
+        out["accepted_before"] = sorted(accepted_before(task, contract))
+    if args.mode in ("final", "full"):
+        e = evaluate(task, contract)
+        out["search_first"] = not task.record_for("nearby", e["subject"])
+        out["contract_objections"] = objections(task, contract)
+        out["results"] = [{k: r.get(k) for k in ("label", "verdict", "reason", "log", "tests", "red") if k in r} for c in e["criteria"] for r in c["checks"]]
+        out["pictures"] = [dict({k: task.h(p[k]) for k in ("before", "after", "design") if k in p}, label=r["label"], state=p["state"], taken_by=p["by"])
+                           for c in e["criteria"] for r in c["checks"] for p in r.get("pictures", [])]
+        out["attached"] = [dict(f, file=task.h(f["file"])) for f in task.evidence(task.product_id(base), task.product_id())]
+        out["nearby"] = [{"id": n["id"], "scenario": n["scenario"]["scenario"], "verdict": n["verdict"], "reason": n.get("reason"),
+                          "base": n.get("base"), "log": n.get("log")} for n in e["nearby"]]
+        review = task.record_for("contract", task.contract_key(contract)) or {}
+        now_, seen = task.disposables(contract_files(contract)), review.get("disposables", {})
+        out["check_files_changed_since_review"] = sorted(f for f, h in now_.items() if seen.get(f) and seen[f] != h)
+        out["test_changes"] = [{k: c[k] for k in ("id", "path", "what")} for c in e["test_changes"]]
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    write_json(task.h("brief-%s.json" % args.mode), {"t": time.time(), "key": judged_state(task, contract, args.mode)})
+    return PASS
+
+
+def cmd_attach(task, args):
+    contract = task.committed()
+    check_contract(task, contract)
+    known = {i for c, label, x in checks_of(contract) for i in (c, label) if x["type"] in ("evidence", "screenshot")}
+    if args.item not in known:
+        raise Invalid("%s takes no files; those that do: %s" % (args.item, ", ".join(sorted(known)) or "none"))
+    src, ext = os.path.realpath(args.file), os.path.splitext(args.file)[1].lower()
+    if not os.path.isfile(src) or ext not in ATTACHABLE:
+        raise Invalid("attach takes a picture, a video or plain text (%s)" % " ".join(ATTACHABLE))
+    for path in (src, os.path.abspath(args.file)):
+        if PRIVATE_RX.search(path) or SECRET_FILE_RX.search(path):
+            raise Invalid("this file may hold secrets: %s" % args.file)
+    states = {s for c, label, x in checks_of(contract) if args.item in (c, label) and x["type"] == "screenshot" for s in x.get("states", ["default"])}
+    if args.state and states and args.state not in states:
+        raise Invalid("%s has no state %s; there are %s" % (args.item, args.state, ", ".join(sorted(states))))
+    if task.dirty() and args.side != "before":
+        raise Invalid("uncommitted product files: the attachment would not belong to a commit")
+    with open(src, "rb") as f:
+        data = f.read()
+    if ext in PICTURES and not data.startswith(PICTURES[ext]):
+        raise Invalid("not a %s picture: %s" % (ext[1:], args.file))
+    if ext in (".txt", ".log", ".json", ".md", ".csv"):
+        data = clean_text(task, data.decode("utf-8", "replace"), check_env(task)).encode("utf-8")
+    name = store(task, data, ext)
+    base = task.base(contract)[0]
+    item = {"item": args.item, "file": name, "note": runner.redact(one_line(args.note)), "at": now(), "by": "agent",
+            "product": task.product_id(base if args.side == "before" else "HEAD")}
+    item.update({k: v for k, v in (("side", args.side), ("screen", args.screen), ("state", args.state)) if v})
+    write_json(task.h("evidence.json"), read_json(task.h("evidence.json"), []) + [item])
+    print("attached to %s" % args.item)
+    return PASS
+
+
+def cmd_answer(task, args):
+    contract = task.committed()
+    check_contract(task, contract)
+    e, was = evaluate(task, contract), read_json(task.h("finish.json"), {})
+    known = {i for c in e["criteria"] for i in [c["id"]] + [r["label"] for r in c["checks"]]}
+    known |= {n["id"] for n in e["nearby"]} | {t["id"] for t in e["test_changes"]}
+    if args.item not in known:
+        raise Invalid("no item %s; there are %s" % (args.item, ", ".join(sorted(known))))
+    item = {"item": args.item, "answer": args.answer, "note": runner.redact(one_line(args.note)), "for": e["subject"], "at": now()}
+    later = was.get("subject") not in (None, e["subject"]) and not e["final"]
+    if later:                                     # the code moved on since; the answer is about what the report showed
+        item["for"] = was["subject"]
+    write_json(task.h("answers.json"), read_json(task.h("answers.json"), []) + [item])
+    if later:
+        print("recorded for the accepted state %s; its report stays as it was" % was["commit"][:10])
+        return PASS if args.answer != "wrong" else FAIL
+    cmd_report(task, argparse.Namespace(blocked=None, tried=None, question=None))
+    if was.get("subject") == e["subject"] or args.answer != "wrong":
+        return cmd_finish(task, argparse.Namespace(check=False))
+    return FAIL
+
+
+def cmd_adapters(task, args):
+    if unapproved_settings(task) and task.config().get("adapters"):
+        print("the project's adapters wait for the developer's approval (v1rus-accept approve <slug>)")
+    code = PASS
+    for capability in CAPABILITIES:
+        command, where = adapter(task, capability)
+        line = "%-8s %s" % (capability, "%s (%s)" % (command, where) if command else "not connected")
+        if command and args.test:
+            _, why = call_adapter(task, capability, command, {"event": "ping"})
+            line += " — " + (why or "answers")
+            code = ERROR if why else code
+        print(line)
+    return code
+
+
+def cmd_approve(task, args):
+    try:
+        contract = task.committed()
+    except Invalid:
+        contract = task.working()
+    check_contract(task, contract)
+    items = unapproved(task, contract)
+    known = read_json(approvals_file(), {})
+    for k, text in items:
+        print("allowed: %s: %s" % (k, text))
+        known.setdefault(project_key(task), []).append(digest([k, text]))
+    if items:
+        write_json(approvals_file(), known)
+    else:
+        print("nothing needs an approval")
+    return PASS
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    ap = argparse.ArgumentParser(prog="v1rus-accept", description=__doc__.split("\n")[0])
+    ap.add_argument("--project", default=os.getcwd())
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add(name, fn, slug=True):
+        p = sub.add_parser(name)
+        if slug:
+            p.add_argument("slug")
+        else:
+            p.set_defaults(slug="none")
+        p.add_argument("--project", default=argparse.SUPPRESS)
+        p.set_defaults(fn=fn)
+        return p
+    p = add("init", cmd_init)
+    p.add_argument("--kind", choices=("feature", "bugfix"), default="feature")
+    p.add_argument("--flow", choices=FLOWS, default="light")
+    p.add_argument("--language", choices=tuple(L), default="ru")
+    add("validate", cmd_validate)
+    add("freeze", cmd_freeze).add_argument("--late")
+    p = add("run", cmd_run)
+    p.add_argument("--wait", action="store_true", help="with --nearby: up to five minutes for both searches to be recorded")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--milestone")
+    g.add_argument("--only")
+    g.add_argument("--nearby", action="store_true")
+    g.add_argument("--confirm", action="store_true")
+    add("rehearse", cmd_rehearse).add_argument("--command")
+    add("amendment", cmd_amendment)
+    add("restored", cmd_restored)
+    add("brief", cmd_brief).add_argument("mode", choices=MODES)
+    p = add("record", cmd_record)
+    p.add_argument("mode", choices=MODES)
+    p.add_argument("--fix", action="store_true", help="stdin holds only the corrected parts of the record sent last")
+    add("searches", cmd_searches)
+    p = add("attach", cmd_attach)
+    p.add_argument("item")
+    p.add_argument("file")
+    p.add_argument("--note", required=True)
+    p.add_argument("--side", choices=("before", "after"))
+    p.add_argument("--screen")
+    p.add_argument("--state", help="a state of the screenshot check")
+    p = add("answer", cmd_answer)
+    p.add_argument("item")
+    p.add_argument("answer", choices=("ok", "wrong", "accept-risk"))
+    p.add_argument("--note", default="")
+    add("approve", cmd_approve)
+    add("adapters", cmd_adapters, slug=False).add_argument("--test", action="store_true")
+    p = add("report", cmd_report)
+    p.add_argument("--blocked")
+    p.add_argument("--tried")
+    p.add_argument("--question")
+    add("finish", cmd_finish).add_argument("--check", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        return args.fn(Task(args.project, args.slug), args)
+    except Invalid as e:
+        print("INVALID: %s" % e, file=sys.stderr)
+        return INVALID
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -318,20 +318,24 @@ def matches(path: str, globs: list[str], cwd: str = "") -> bool:
 
 # A command that may write files: redirection into a file, in-place editors, copies, scripts.
 SHELL_WRITE = re.compile(
-    r"(?<![0-9&])>>?\s*(?!&|/dev/null)"
+    r"(?<![0-9&>=-])>>?(?!>)(?!\s*(?:&|/dev/null|/tmp/|\d))"
     r"|\bsed\s+(?:-\w+\s+)*-[a-zA-Z]*i"
     r"|\bperl\s+-\w*i"
     r"|\btee\b"
     r"|\b(?:cp|mv|install|touch|patch|ln)\s"
     r"|\bgit\s+(?:apply|checkout|restore|mv)\b"
-    r"|\b(?:python3?|node|ruby|perl|bash|sh)\b[^|;&\n]*(?:<<|\s-c\s|\s-e\s|\s-\s|\s-$)"
+    r"|\b(?:python3?|node|ruby|perl|bash|sh)\b[^|;&\n]{0,400}(?:<<|\s-c\s|\s-e\s|\s-\s|\s-$)"
 )
 ASSIGN = re.compile(r"(?:^|[\s;&(])([A-Za-z_][A-Za-z0-9_]*)=(['\"]?)([^\s'\";&|]+)\2")
-PATH_WORD = re.compile(r"[\w.@+~${}/-]*[\w}]")
+PATH_WORD = re.compile(r"[\w.@+~${}/-]+")
+# A text written with cat or tee: its target counts, what the text mentions does not.
+NOTE = re.compile(r"^([^\n]*\b(?:cat|tee)\b[^\n|]*<<-?[ \t]*(['\"]?)(\w+)\2[^\n]*)\n.*?^\t*\3[ \t]*$", re.M | re.S)
 
 
 def shell_paths(command: str) -> list[str]:
     """Path-like words of a command that may write files; [] for one that only reads."""
+    if "<<" in command:
+        command = NOTE.sub(r"\1", command)
     if not SHELL_WRITE.search(command):
         return []
     names = {}
@@ -348,7 +352,7 @@ def shell_paths(command: str) -> list[str]:
 
     paths = []
     for word in PATH_WORD.findall(command):
-        word = expand(word)
+        word = expand(word.rstrip("-.@+~${/"))
         if "." in word or "/" in word or word[:1].isupper():
             while word.startswith("./"):
                 word = word[2:]                 # "./.github/x" -> ".github/x": keep a dot-directory's dot

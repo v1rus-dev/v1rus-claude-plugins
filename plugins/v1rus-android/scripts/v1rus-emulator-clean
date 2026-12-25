@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""v1rus-emulator-clean: remove the temporary disks a killed Android emulator left in /tmp/android-$USER. Linux only.
+
+    v1rus-emulator-clean [--dry-run]   clean now
+    v1rus-emulator-clean install       a user service that cleans as soon as an emulator closes (systemd)
+    v1rus-emulator-clean uninstall     remove that service
+    v1rus-emulator-clean --service     what the service runs: clean, and wait for closed files that are still young
+    v1rus-emulator-clean --hook        SessionStart: clean; offer the service once when there was a lot
+
+An emulator started with a throwaway state keeps its disks there as emulator-XXXXXX[.qcow2] and removes them on a
+clean exit; one that was killed leaves them, gigabytes each time, in memory where /tmp is a tmpfs.
+A file goes only when no process has it open. While any emulator runs, a file younger than YOUNG seconds stays too: it
+may be created and not opened yet. Only the user's own regular files with the emulator's name pattern, never links.
+The service runs a copy in ~/.local/share/v1rus: the plugin's own folder changes with every version.
+"""
+import getpass
+import glob
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+
+NAME = re.compile(r"emulator-[A-Za-z0-9]{6}(\.qcow2)?")
+EMULATOR = re.compile(rb"(qemu-system|emulator)")
+VERSION = 1                                     # raise it with any change here: the service's copy follows
+YOUNG = 60
+MUCH = 500 * 10**6                              # freeing this much is worth offering the service
+UNIT = "v1rus-emulator-clean"
+SERVICE = """[Unit]
+Description=Remove temporary files left by closed Android emulators
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Let a burst of changes settle; the path unit starts it again for later ones.
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/bin/env python3 "%s" --service
+TimeoutStartSec=300
+Nice=10
+"""
+PATH = """[Unit]
+Description=Watch for closed Android emulators
+
+[Path]
+# Fires when a file here is closed after writing, also when the kernel closes it for a killed emulator.
+PathChanged=/tmp/android-%u
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def home(variable, *default):
+    return os.environ.get(variable) or os.path.join(os.path.expanduser("~"), *default)
+
+
+def places():
+    """(folder of the user's units, the copy the service runs)"""
+    return (os.path.join(home("XDG_CONFIG_HOME", ".config"), "systemd", "user"),
+            os.path.join(home("XDG_DATA_HOME", ".local", "share"), "v1rus", UNIT))
+
+
+def listed(folder):
+    """{(device, inode): (name, stat)} of the emulator's files in an open folder"""
+    out = {}
+    for name in os.listdir(folder):
+        try:
+            st = os.stat(name, dir_fd=folder, follow_symlinks=False)
+        except OSError:
+            continue
+        if NAME.fullmatch(name) and stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
+            out[(st.st_dev, st.st_ino)] = (name, st)
+    return out
+
+
+def processes():
+    """(the emulator's files open in any of the user's processes, whether an emulator runs)"""
+    used, emulator = set(), False
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            if os.stat(d).st_uid != os.getuid():
+                continue
+            with open(d + "/comm", "rb") as f:
+                emulator = emulator or bool(EMULATOR.match(f.read()))
+            for fd in os.scandir(d + "/fd"):
+                try:                             # by name first: a stat of a file on a dead network mount hangs
+                    if NAME.fullmatch(os.path.basename(os.readlink(fd.path))):
+                        st = os.stat(fd.path)
+                        used.add((st.st_dev, st.st_ino))
+                except OSError:
+                    pass
+        except OSError:
+            continue
+    return used, emulator
+
+
+def clean(dry=False):
+    """-> (files removed, their bytes, whether closed files stay only because they are young)"""
+    path = os.environ.get("V1RUS_EMULATOR_TMP") or "/tmp/android-" + getpass.getuser()
+    try:                                         # /tmp is everybody's: only a real folder of the user, never a link
+        folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return 0, 0, False
+    try:
+        # The files before the processes: whoever made a listed file is seen, or is gone.
+        files = listed(folder) if os.fstat(folder).st_uid == os.getuid() else {}
+        if not files:
+            return 0, 0, False
+        used, emulator = processes()
+        count, size, young = 0, 0, False
+        for key, (name, st) in files.items():
+            if key in used:
+                continue
+            if emulator and time.time() - st.st_mtime < YOUNG:
+                young = True
+                continue
+            try:
+                if not dry:
+                    os.unlink(name, dir_fd=folder)
+            except OSError as e:
+                print("%s: %s" % (name, e), file=sys.stderr)
+                continue
+            count += 1
+            size += st.st_blocks * 512
+        return count, size, young
+    finally:
+        os.close(folder)
+
+
+def systemctl(*args):
+    try:
+        return subprocess.run(["systemctl", "--user"] + list(args), capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 1, "", str(e))
+
+
+def put_service():
+    """Write the units and the copy they run."""
+    units, copy = places()
+    os.makedirs(units, exist_ok=True)
+    os.makedirs(os.path.dirname(copy), exist_ok=True)
+    for kind, text in ((".service", SERVICE % copy.replace("%", "%%")), (".path", PATH)):
+        with open(os.path.join(units, UNIT + kind), "w", encoding="utf-8") as f:
+            f.write(text)
+    shutil.copyfile(os.path.abspath(__file__), copy + ".new")
+    os.replace(copy + ".new", copy)
+
+
+def installed_version():
+    try:
+        with open(places()[1], encoding="utf-8") as f:
+            return int(re.search(r"^VERSION = (\d+)$", f.read(), re.M).group(1))
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def install():
+    if systemctl("show-environment").returncode:
+        print("no user systemd manager here; the cleaning at session start goes on without the service", file=sys.stderr)
+        return 1
+    put_service()
+    systemctl("daemon-reload")
+    r = systemctl("enable", "--now", UNIT + ".path")
+    if r.returncode:
+        print(r.stderr.strip(), file=sys.stderr)
+        return 1
+    systemctl("start", "--no-block", UNIT + ".service")
+    print("installed: %s.path in %s" % (UNIT, places()[0]))
+    return 0
+
+
+def uninstall():
+    units, copy = places()
+    systemctl("disable", "--now", UNIT + ".path")
+    for path in (os.path.join(units, UNIT + ".path"), os.path.join(units, UNIT + ".service"), copy):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    systemctl("daemon-reload")
+    print("removed")
+    return 0
+
+
+def hook():
+    size = clean()[1]
+    if os.path.exists(os.path.join(places()[0], UNIT + ".path")):
+        if installed_version() < VERSION:       # never back: projects may use different versions of the plugin
+            put_service()
+            systemctl("daemon-reload")
+        return
+    data = os.environ.get("CLAUDE_PLUGIN_DATA")
+    if size < MUCH or not data or not shutil.which("systemctl"):
+        return
+    offered = os.path.join(data, "emulator-clean-offered")
+    if os.path.exists(offered):
+        return
+    os.makedirs(data, exist_ok=True)
+    open(offered, "w").close()
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
+          "v1rus-android removed %.1f GB of temporary disks that killed Android emulators had left in /tmp. This runs at "
+          "every session start. Tell the developer once, and offer a user service that does it as soon as an emulator "
+          "closes: `python3 \"%s\" install`. Run it only on their yes." % (size / 1e9, os.path.abspath(__file__))}}))
+
+
+def main():
+    args = sys.argv[1:]
+    if not sys.platform.startswith("linux"):
+        if "--hook" not in args:
+            print("Linux only", file=sys.stderr)
+        return 0
+    if args == ["install"]:
+        return install()
+    if args == ["uninstall"]:
+        return uninstall()
+    if args == ["--hook"]:
+        try:
+            hook()
+        except Exception:                        # never in the way of a session
+            pass
+        return 0
+    if args not in ([], ["--dry-run"], ["--service"]):
+        print(__doc__, file=sys.stderr)
+        return 2
+    count, size, young = clean(dry=args == ["--dry-run"])
+    while young and args == ["--service"]:       # another emulator runs; the folder may not change again
+        time.sleep(YOUNG / 4)
+        more, bytes_, young = clean()
+        count, size = count + more, size + bytes_
+    if count:
+        print("%s %d emulator files, %.1f MB" % ("would remove" if args == ["--dry-run"] else "removed", count, size / 1e6))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

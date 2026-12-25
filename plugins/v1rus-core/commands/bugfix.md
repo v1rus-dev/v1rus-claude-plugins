@@ -29,12 +29,14 @@ apart before treating it as an environment gap.
    writes `requirements-raw.md`. Otherwise the text is the bug description.
 2. Short kebab-case `<slug>` (`crash-on-empty-cart`, `abc-123`).
 3. `STATE.md` exists → resume: report the phase, continue from the first unchecked item.
-4. Otherwise create the folder and `STATE.md` (template below).
+4. Otherwise create the folder, `STATE.md` (template below) and `request.md`: the developer's own words, unedited; append
+   the interview answers later. The acceptor judges the result against it.
 5. Not on `feature/*` or `fix/*` → create `fix/<slug>` and record it.
 
 ```
 # Bug-fix State — <slug>
 
+- Status: in progress
 - Bug: <short title>
 - Mode: bug
 - Branch: fix/<slug>
@@ -53,9 +55,11 @@ apart before treating it as an environment gap.
 ## Checklist
 - [ ] debug               (root cause + reproduction in debug.md)
 - [ ] confirmation-gate
+- [ ] contract            (acceptance.json frozen and committed)
 - [ ] regression-test-red (failing test reproduces the bug)
 - [ ] fix-green           (test passes, suite green)
 - [ ] quality             (finalize PASS)
+- [ ] acceptance          (v1rus-accept finish)
 - [ ] report
 
 ## Test loop log
@@ -65,7 +69,7 @@ apart before treating it as an environment gap.
 After every phase: tick the item and append `<!-- CHECKPOINT: <phase> DONE @ <ISO-date> -->` to the
 artifact (disk only). Three milestone commits: `[<slug>] debug: <summary>` → `[<slug>] fix:
 <summary>` → `[<slug>] docs: bug-fix report`. Subagents never commit. Never `--no-verify`, never force;
-the branch is pushed once, after the report commit.
+the branch is pushed once, after the report commit, or with the blocked report.
 
 ## Phase 2 — Reproduce and locate the root cause (main session)
 
@@ -82,6 +86,7 @@ Write `debug.md`:
 - **Reproduction steps** — ordered, deterministic.
 - **Observed vs expected.**
 - **Root cause** — the code path with `file:line`, and why it misbehaves.
+- **Acceptance criteria** — `- **AC-1** — <observable behaviour>`: AC-1 is always the bug itself; then whatever else the report asks for.
 - **Affected modules** and the **proposed fix** (one paragraph).
 - **Regression test target** — location per the stack profile, the project command that runs it,
   and the **red assertion**: what is compared, the value expected and the wrong value the bug gives today.
@@ -103,6 +108,11 @@ Otherwise record `Complexity: N` and log `Confirmation: auto (complexity N) — 
 A no-device unit or integration test that reproduces the bug makes the failing test **mandatory**.
 Only a bug unreachable without a device gets a tracked exception in Notes (with an issue reference);
 then skip Phase 4. Never skip the test silently. Tick `confirmation-gate`.
+
+**Contract.** Follow stages 1–3 of the `v1rus-core:acceptance` skill now, before any product code: flow `light` up to complexity 6
+without a risk flag, else `full`. The check of the bug's criterion is the regression test, with a `red` proof; the test file does not exist
+yet, so `{"mode": "pending"}` is right here and Phase 5 fills it. Commit it with `debug.md`; tick `contract`. In the `full` flow start the acceptor (stage 4) once Phase 5 has
+filled the red proof, beside the first `reviewer` of Phase 6.
 
 ## Phase 4 — Red — `test-writer`
 
@@ -134,23 +144,28 @@ profile's finalizer checklist): fix only the root cause, minimal diff. Then loop
 Three iterations in a row without a new failure fixed → blocked: report the failing output and what was
 tried. Leave without green otherwise only on a stop condition: ask, record in Notes.
 
-**→ Milestone `fix`:** commit the production change and the regression test as `[<slug>] fix: <bug
+Fill the pending `red` proof by an amendment (reason `planned`): the command, the test file as overlay, and a distinctive part of the failing
+line of *Red proof* as `match` (a regular expression: escape `( ) [ ] . * +`, or leave them out).
+
+**→ Milestone `fix`:** commit the production change, the regression test and `acceptance.json` as `[<slug>] fix: <bug
 summary>`. Later fixes are amended into it.
 
 ## Phase 6 — Quality — `finalize` skill
 
-Invoke the `finalize` skill with the slug and `debug.md` as the context artifact. Its fixes are
+Invoke the `finalize` skill with the slug and `debug.md` as the context artifact. In the same message as its first `reviewer` start the
+acceptors that `v1rus-accept searches <slug>` names (stage 6 of the `acceptance` skill). Its fixes are
 amended into the `fix` commit; re-run the Phase 5 loop once after them. ESCALATE → show the unresolved
 findings after one more fix round, then ask: continue, back to the fix, or accept with the risk in Notes.
 Tick `quality`.
 
-## Phase 7 — Report → Milestone `docs: report`
+## Phase 7 — Acceptance and report → Milestone `docs: report`
 
-Write `REPORT.md` yourself: the bug, the root cause, the fix, the regression test with its *Red proof*, verification (test
-iterations, finalize result, accepted risks), agent bindings. Tick `report`, commit `REPORT.md`,
-`STATE.md`, `debug.md`, `test-results-*` and the finalize receipts (staged by name; agent memory stays
+Follow stages 7–9 of the `v1rus-core:acceptance` skill: the script proves the checks and the red proof on the committed code and runs
+the scenarios of the search, an independent acceptor judges. Not accepted → back to Phase 5 with the reasons.
+Put the root cause and the fix in one or two sentences into `narrative.json`; the script writes `REPORT.md`, never you. Tick
+`acceptance` and `report`, commit `REPORT.md`, `acceptance.json`, `narrative.json`, `STATE.md`, `debug.md`, `test-results-*` and the finalize receipts (staged by name; agent memory stays
 local) as `[<slug>] docs: bug-fix report`. Push the branch (`git push -u origin <branch>`, no PR unless asked) and
-announce the path to `REPORT.md`. The report leads with every `ASSUMPTION:` from the run.
+close with the final message the `acceptance` skill describes.
 
 ## Resume
 

@@ -162,41 +162,33 @@ Steps:
    hashes provided in chat), use it to narrow the set; otherwise use the full git-log output.
    If a single hash → use it directly. If multiple hashes → collect all of them; revert in
    reverse order (newest first).
-2. **Temporarily revert the fix** without committing. For each fix commit, check if it is a
-   merge commit (`git show --no-patch --format="%P" <hash>` returns two hashes):
+2. **Take the fix out in a separate worktree.** The developer's working tree is never reset, reverted
+   or cleaned: it may hold work that is not committed. Only the new test is copied over:
    ```bash
-   # Single non-merge commit:
-   git revert <fix-commit-hash> --no-commit
-
-   # Merge commit — must specify mainline parent:
-   git revert <fix-commit-hash> -m 1 --no-commit
-
-   # Multiple commits — revert in reverse order:
-   git revert <hash-N> ... <hash-1> --no-commit
+   wt=$(mktemp -d)/red
+   git worktree add --detach "$wt" HEAD
+   cp --parents <new-test-file> "$wt"/        # from the repository root; no --parents on macOS: mkdir -p, then cp
+   git -C "$wt" revert --no-commit <hash-N> ... <hash-1>   # newest first; a merge commit alone, with -m 1
    ```
-3. Run **only the new regression test** (use the narrowest filter available):
+   A merge commit is one for which `git show --no-patch --format="%P" <hash>` prints two hashes. A fix that is
+   not committed yet needs no revert: `HEAD` is already the code without it.
+3. Run **only the new regression test** there (use the narrowest filter available):
    ```bash
-   # Kotlin — run single test class
-   ./gradlew :module:test --tests "*.ClassName"
-   # Swift — run single test
-   swift test --filter Suite/testMethod
+   # Kotlin: run a single test class
+   (cd "$wt" && ./gradlew :module:test --tests "*.ClassName")
+   # Swift: run a single test
+   (cd "$wt" && swift test --filter Suite/testMethod)
    ```
-4. **If RED** (test fails) → contract verified. Restore tracked files to pre-revert state
-   while keeping the untracked test file intact (it has not been committed yet):
-   ```bash
-   git reset --hard HEAD
-   ```
-   Record the verification in the write-tests receipt (`.claude/tasks/<slug>/write-tests.md`,
-   append one line):
+   Untracked local files the build needs (an SDK path, say) are missing there; name the missing one in the
+   receipt when the build cannot start, and do not count that as RED.
+4. **Remove that worktree, and only it**, whatever the result: `git worktree remove --force "$wt"`.
+5. **If RED** (the test's own assertion fails; a compile error is not RED) → contract verified. Record it in the
+   write-tests receipt (`.claude/tasks/<slug>/write-tests.md`, append one line):
    `Regression contract: VERIFIED — test RED on revert of fix commits (<hash-1>…<hash-N>), GREEN with fix.`
    Proceed to Phase 5.1 (full test suite).
-5. **If GREEN on buggy code** → the test does NOT capture the regression. It is ineffective.
-   Discard both the revert changes AND the test file — the test is structurally wrong and
-   should not be salvaged; the next implementation pass needs a different approach:
-   ```bash
-   git reset HEAD -- . && git checkout -- . && git clean -fd
-   ```
-   (`git clean -fd` intentionally removes the untracked test file here.)
+6. **If GREEN on buggy code** → the test does NOT capture the regression. It is structurally wrong and should not
+   be salvaged; the next implementation pass needs a different approach. Delete the test this run created, by
+   name; in a file that existed before, take out only the added test.
    Before returning to the caller, produce a Coverage Diagnosis (see Phase 6.5) that explains:
    - What the test asserts and why that assertion passes even without the fix
    - What aspect of the bug the test missed (wrong entry point, wrong layer, assertion
@@ -207,13 +199,9 @@ Steps:
    has a concrete direction for addressing the test design, not just the fix.
    Do NOT continue to Phase 5.1.
 
-**Conflict handling:** if `git revert` produces a merge conflict, accept the buggy side
-(`--theirs`) to ensure the working tree contains the original broken code:
-```bash
-git checkout --theirs <conflicting-file>
-git add <conflicting-file>
-```
-Then run step 3. Do NOT resolve toward the fix side — that would produce a false GREEN.
+**Conflict handling:** if `git revert` conflicts, take the buggy side in the worktree
+(`git -C "$wt" checkout --theirs <file>`), then run step 3. Do NOT resolve toward the fix side: that would
+produce a false GREEN.
 
 ### 5.1 Run tests
 

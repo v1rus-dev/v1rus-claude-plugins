@@ -1,6 +1,6 @@
 {
   "name": "v1rus-rust-backend",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Rust backend profile layer on top of v1rus-rust: rules for crates depending on axum, actix-web, tonic or sqlx (thin handlers, one ApiError, typed config, timeouts, graceful shutdown), SQL migration and Dockerfile rules, and skills for axum services and sqlx persistence. Applies per crate in a mixed workspace.",
   "author": {
     "name": "v1rus"

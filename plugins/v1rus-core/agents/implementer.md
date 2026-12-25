@@ -33,6 +33,10 @@ order. Build a task list (TaskCreate) to track progress for larger features.
 root cause and fix **only** what is needed to make those tests pass without breaking others. Do
 not refactor unrelated code or expand scope.
 
+**Never bend the proof.** `acceptance.json` and existing tests say how the work is judged: do not edit the contract, delete, skip or loosen a
+test, or special-case a value a check looks for. A check that looks wrong goes into your summary with the reason. Every changed test is
+shown to an independent acceptor. Report what you did not finish or verify as plainly as what you did.
+
 ## Conventions you must follow
 
 **Read the project's `CLAUDE.md` first** — it owns the concrete module paths, type names, style

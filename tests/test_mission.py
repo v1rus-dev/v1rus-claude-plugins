@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["V1RUS_GATE_DIR"] = ""             # never the real queue of this computer
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "plugins" / "v1rus-core" / "scripts" / "v1rus-mission"
 HOOKS = ROOT / "plugins" / "v1rus-core" / "hooks" / "mission-hooks.py"
@@ -57,6 +58,12 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({"session_id": "sess-" + n, "is_error": False, "subtype": "success", "result": "ok",
                           "total_cost_usd": 1.5}))
         sys.exit(0)
+    if action.startswith("sh:"):               # a session of the test's own making, then this outcome
+        outcome, script = action[3:].split(":", 1)
+        subprocess.run(["bash", "-ec", script], check=True)
+        if outcome:
+            subprocess.run(mark + outcome.split(","), check=True)
+        ok()
     if action == "done":
         commit(); subprocess.run(mark + ["done"], check=True); ok()
     if action == "done_and_stop":
@@ -332,6 +339,11 @@ class MissionCase(unittest.TestCase):
 
     def state(self):
         return json.loads((self.proj / ".claude/tasks/demo/runtime/runner.json").read_text())
+
+
+def sed(expr, path):
+    """An edit in place, for GNU and BSD sed alike."""
+    return "sed -i.bak '%s' %s && rm %s.bak; " % (expr, path, path)
 
 
 def step(sid, after=(), check="true", ms="M1"):
@@ -749,8 +761,24 @@ class TestRunner(MissionCase):
                               capture_output=True, text=True).stdout
         self.assertIn("rejected-2", refs)
 
-    def test_plan_growth_pauses_and_resume_accepts_it(self):
+    def test_a_plan_that_grew_once_goes_on_without_a_person(self):
         self.mission([step("S1")])
+        r = self.run_mission(["replan", "plan_big"] + ["done"] * 7)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr + self.log())
+        self.assertIn("grew from 1 to 6 steps", self.log())
+        self.assertIn("grew from 1 to 6 steps", self.task_file("decisions.md"))
+        self.assertNotIn("paused", self.log())
+        self.assertEqual(self.state()["growth_accepted"], 1)
+
+    def test_a_plan_that_grows_again_pauses(self):
+        self.mission([step("S1")], budget={"growth_factor": 1}, found=[self.found_entry(step="S1")])
+        r = self.run_mission(["done", "triage", "replan", "plan_big"])
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr + self.log())
+        self.assertIn("the next growth pauses it", self.log())
+        self.assertEqual(self.state()["pause"]["reason"], "growth")
+
+    def test_plan_growth_pauses_and_resume_accepts_it(self):
+        self.mission([step("S1")], budget={"growth_accepts": 0})
         r = self.run_mission(["replan", "plan_big"])
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertEqual(self.state()["pause"]["reason"], "growth")
@@ -780,7 +808,7 @@ class TestRunner(MissionCase):
         self.assertNotIn("paused", self.log())
 
     def test_found_work_from_a_step_is_still_growth(self):
-        self.mission([step("S1")], budget={"growth_factor": 1}, found=[self.found_entry(step="S1")])
+        self.mission([step("S1")], budget={"growth_factor": 1, "growth_accepts": 0}, found=[self.found_entry(step="S1")])
         r = self.run_mission(["done", "triage"])
         self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
         self.assertEqual(self.state()["pause"]["reason"], "growth")
@@ -874,7 +902,7 @@ class TestRunner(MissionCase):
         self.assertEqual(self.data()["budget"]["cost_usd"], 100)
 
     def test_stop_during_a_pause_keeps_the_rebaseline(self):
-        self.mission([step("S1")])
+        self.mission([step("S1")], budget={"growth_accepts": 0})
         self.assertEqual(self.run_mission(["replan", "plan_big"]).returncode, 6)
         subprocess.run([sys.executable, str(RUNNER), "stop", "demo", "--project", str(self.proj)], check=True,
                        capture_output=True)
@@ -1239,7 +1267,8 @@ class TestVerification(MissionCase):
         self.mission([step("S1")])
         m = vm.Mission(str(self.proj), "demo")
         late = self.proj.parent / "late"
-        for cmd in ("timeout 60 sh -c 'sleep 2; touch %s' && true", "setsid sh -c 'sleep 2; touch %s'; true"):
+        own = '"%s" -c "import os, subprocess; os.%%s; subprocess.call([\'sh\', \'-c\', \'sleep 2; touch %%%%s\'])"' % sys.executable
+        for cmd in (own % "setpgid(0, 0)" + " && true", own % "setsid()" + "; true"):       # macOS has no timeout and setsid commands
             self.assertIsNone(vm.execute(m, cmd % late, 0.01)[0])
         time.sleep(2.5)
         self.assertFalse(late.exists())

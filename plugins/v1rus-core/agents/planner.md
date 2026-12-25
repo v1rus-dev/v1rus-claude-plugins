@@ -103,6 +103,14 @@ Do not detail work you cannot yet see clearly. Smaller T3 work: one milestone, t
 mission steps: one coherent piece of a few hundred lines in about 5–20 files, never one per function or
 file. Every planned unit names the ACs it serves.
 
+## Output 1a — the checks in `acceptance.json`
+
+When the task folder has this file (made by the orchestrator, one entry per criterion), fill in `checks`: for every criterion the
+narrowest command that shows the behaviour and **would fail without it**. Read the contract reference first:
+`${CLAUDE_PLUGIN_ROOT}/skills/acceptance/references/contract.md`. A build or a text search proves no behaviour; `manual` only for what no
+command can show. Below complexity 7 a check may be disposable. T3: name the `milestone` of each check; what cannot be written yet is `pending`
+with its milestone. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-accept" validate <slug>` until it is valid; never `freeze` or `record`.
+
 ## Output 2 — `test-plan.md`
 
 Write it in every pipeline run. In the build-only band (1–6) it states the band and the verification
