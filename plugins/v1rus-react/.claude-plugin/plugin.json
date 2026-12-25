@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "v1rus-react",
   "displayName": "v1rus React",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Web frontend layer for v1rus: React with the Next.js App Router in TypeScript. Server components by default with \"use client\" at the leaves, feature folders beside the route tree, server state in server components or TanStack Query, URL state, the screen-state and accessibility checklist, Tailwind over design tokens, react-hook-form + zod, next-intl, performance, Vitest + Testing Library + Playwright, and the web pipeline profile. No agents: core's implementer and verifier do the work.",
   "author": {
     "name": "v1rus"

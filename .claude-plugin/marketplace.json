@@ -56,7 +56,7 @@
     {
       "name": "v1rus-rust",
       "source": "./plugins/v1rus-rust",
-      "description": "Rust core: per-crate rules for every crate, std crates, CLIs and publishable libraries; cargo check after edits and a clippy + tests gate before stopping; crate-profile detection naming the layers a project needs; rust-analyzer LSP; skills for errors, async, tests, dependency audit, fix loop, scaffolding. Pulls in v1rus-core.",
+      "description": "Rust core: per-crate rules for every crate, std crates, CLIs and publishable libraries; a clippy + tests gate before stopping; crate-profile detection naming the layers a project needs; rust-analyzer LSP; skills for errors, async, tests, dependency audit, fix loop, scaffolding. Pulls in v1rus-core.",
       "category": "language"
     },
     {

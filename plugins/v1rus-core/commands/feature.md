@@ -69,12 +69,17 @@ area, the obvious next step) plus free input.
      migration, a public API / DB schema / CLI contract, a new or bumped dependency.
    - **T3** — several features or milestones, long work: after the plan it runs as a background
      mission, milestone by milestone, one fresh session per step, revising its own plan as the work
-     reveals what it missed (`feature-pipeline` Phase 3a).
+     reveals what it missed (`feature-pipeline` Phase 3a). A task the developer calls a night mission («ночная миссия», «я спать»,
+     «меня не будет») is T3 whatever its size. They are still here → one opening interview, everything in it. They said they
+     are gone or want no questions → ask nothing: assumptions instead, the plan counts as approved, a one-way door stays closed and goes into the report.
 4. Create `.claude/tasks/<slug>/` and write `STATE.md` from the template in the `feature-pipeline`
-   skill: probe results, `Mode: manual | jira`, `Tier: T<n> — <reason>`, stack, bindings.
+   skill: probe results, `Mode: manual | jira`, `Tier: T<n> — <reason>`, stack, bindings. Write `request.md` next to it:
+   the developer's own words, unedited (Jira mode: the key and the summary). The acceptor judges the result against it.
 5. Not on a `feature/*` branch → create `feature/<slug>`, say so, record it.
 
 ## Phase 2 — Requirements
+
+Append every interview answer to `request.md`, in the developer's words.
 
 Goal: `.claude/tasks/<slug>/requirements.md` you could hand to the planner with no open questions.
 
@@ -133,4 +138,4 @@ inputs and outputs, endpoints, edge cases, error / empty / loading states; the d
 ## Phase 3 — Hand off
 
 Invoke the `feature-pipeline` skill with the `<slug>`; it runs plan → design? → confirmation gate →
-development → tests → verify → quality → report.
+development → tests → verify → quality → acceptance → report. The task is finished when `v1rus-accept finish` says so, not before.

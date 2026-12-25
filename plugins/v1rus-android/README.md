@@ -34,6 +34,7 @@ claude plugin install v1rus-android@v1rus-dev
 | `skills/android-pipeline-profile` | The stack profile for the stack-agnostic feature pipeline: layer vocabulary, `architecture-plan.md` sections, the "area → skill" table, the presentation pattern, where tests live, the compile check, escalation targets, the finalizer checklist |
 | `rules/android-source.md` | Injected before an Android source file is edited |
 | `hooks/hooks.json` + `hooks/path-rules.py` | Delivery of the path-scoped rules from `rules/`: a plugin cannot ship `.claude/rules/*.md`, so the hook injects the matching rule before `Write`/`Edit` |
+| `scripts/v1rus-emulator-clean` | Linux: removes the temporary disks a killed Android emulator left in `/tmp/android-$USER` (gigabytes, in memory where `/tmp` is a tmpfs). Runs at session start; `install` adds a user service that does it when an emulator closes (within about a minute if another one is running), `uninstall` removes it. The first session that finds a lot offers the service once |
 
 ## What is deliberately absent
 

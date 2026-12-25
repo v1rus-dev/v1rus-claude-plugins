@@ -115,9 +115,10 @@ iterating, the whole workspace at acceptance; feature matrix and targets from th
 5. Profile extras: sqlx offline data (`cargo sqlx prepare`), regenerated uniffi bindings, firmware
    `cargo build --release` for the target
 
-`v1rus-core:verifier` runs the full set. In a session the `v1rus-rust` hooks already run
-`cargo check` after each `.rs` edit and clippy + tests on changed crates before stopping; they do not
-replace acceptance. Never read `target/`.
+`v1rus-core:verifier` runs the full set. While coding run `cargo check -p <crate>` after a coherent piece
+of work, not after every edit. The `v1rus-rust` hook runs clippy + tests on changed crates once, before the
+session stops; it does not replace acceptance and is off in a mission. There a step's `check` is
+`cargo check -p <crate> --all-targets` plus the crate's tests, a milestone's `check` runs 1–3 over the workspace. Never read `target/`.
 
 ## Finalize stack checklist
 

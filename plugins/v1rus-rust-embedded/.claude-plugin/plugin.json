@@ -1,6 +1,6 @@
 {
   "name": "v1rus-rust-embedded",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Embedded Rust profile layer on top of v1rus-rust: for crates on esp-hal, embassy, cortex-m or embedded-hal it replaces the std rules (no anyhow, no tracing, no heap by default) with no_std rules: static tasks and peripherals ownership, defmt or esp-println logging, panic handlers, timing, flashing, size, host-side testing. ESP32 via esp-hal first.",
   "author": {
     "name": "v1rus"

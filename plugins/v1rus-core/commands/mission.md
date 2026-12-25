@@ -8,6 +8,12 @@ through the `v1rus-mission` runner, milestone by milestone; the mission revises 
 reveals what it missed (planning sessions), inside the fixed requirements. Call it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-mission"` (below: `RUNNER`). Input:
 **$ARGUMENTS** (empty means `status`). Speak to the developer in their language (default Russian).
 
+**Nobody is there.** Every mission works as if the developer were away until it ends: all questions, access and approvals come before the
+start, nothing waits for an answer afterwards. Reversible doubt → decide and log an `ASSUMPTION:`; a step that needs a person is parked and
+the independent ones go on; what only a person can judge stands in the report. A "night mission" («ночная миссия», «я спать», «меня не будет») is the same mission, said aloud: the
+task runs at T3 whatever its size, `pause_between_milestones` is `false`, a cost cap is set only when the developer names one. Without those words nothing works differently.
+Whoever starts a mission says "you can go" only after the runner logged `session 1`: until then the preflight, the approvals and the clean copy may still need the developer.
+
 Where it runs: on Linux with a running user systemd manager `RUNNER run <slug> --detach` starts the
 runner as a user service (`v1rus-mission-<slug>-<id>`, shown by `RUNNER status`), so closing or evicting
 the session that launched it does not end the mission; systemd restarts it after an abnormal death (killed
@@ -19,6 +25,24 @@ exits normally) for it. Elsewhere the runner is only detached
 from the terminal and ends with the launching session's cgroup or process tree; `runner.log` says which
 way it started. A network outage is checked every minute and the session resumes once it is back; a
 request blocked by region or VPN (HTTP 403) blocks the mission instead of waiting.
+
+Several missions share the computer by load (Linux, macOS, Windows). One session with its checks is a turn. The runner
+measures the peak memory and the average processor use of its last five turns (`runtime/weight.json`), and a turn
+starts when the memory peaks of the missions at work and its own fit into the missions' memory, enough memory and disk
+are free, and at most one heavy mission per 16 GB of memory works at once. Heavy means a quarter of the processor or
+more on average, the processor time of those turns divided by their length: a build now and then does not make a
+mission heavy, a lasting load does, but only once it outweighs the light time in those turns: after long light turns
+that can take hours. A mission is also heavy until two turns are measured (again after an update from 6.30, which kept
+peaks), and always on macOS, Windows and without a user service, where nothing is measured.
+A light mission passes a heavy one that waits, but may take the memory it waits for only three times. Waiting costs
+no tokens and wakes no watcher; `runner.log` says `waiting for the computer: <why>`, a desktop notification comes after
+half an hour. On Linux as a user service all missions together also have a memory cap (55 % of the memory and 20 % as
+swap) and give way when the processor is busy; a build the kernel kills for memory does not end the mission: the check
+runs again, the session goes on. `~/.config/v1rus/limits.json` changes the numbers: `{"heavy_missions": 2,
+"min_memory_mb": 4096, "min_disk_mb": 1024, "max_memory_mb": 16384, "max_swap_mb": 6144}` (`"max_memory_mb": 0`: no
+cap; the next start of any mission sets the caps, also for those already running); `"missions": 4` there caps how many
+work at once whatever they weigh. A `v1rus-mission.slice` the person configured in systemd is left alone;
+macOS and Windows have the turns only.
 
 History on the branch: after a session that committed, the runner amends its status update into that
 session's last commit, with the outcome as a `Mission: <event>` trailer, so a step is one commit, not
@@ -37,7 +61,11 @@ removed from the unpushed history while the mission is stopped; tell the develop
 
 What counts as done: the runner trusts no session. It re-runs a step's quick check (over 3 minutes: at the end of the milestone), lets the milestone check prove the steps, refuses `done` with files left
 uncommitted, needs a passing review receipt to close a milestone, runs every milestone check once more after
-the final session, and blocks what fails the same way three times. What a blocked step left uncommitted is put
+the final session, and blocks what fails the same way three times. A task with a contract (`acceptance.json`) is done only when every
+acceptance check passed in the runner's own run and an independent acceptor confirmed each criterion; what only a person can judge
+is listed in the report as waiting and stops nothing. Before the first session the runner checks that every command is allowed and that a clean copy of the project builds. A command that needs
+the developer's approval blocks right there: `v1rus-accept approve <slug>`, then resume. A copy that does not build only moves the checks into the project folder. A check of the contract
+that stays red after three repairs does not keep the next milestones from being built; the final session has to settle it. What a blocked step left uncommitted is put
 into a named stash (see `blocker.md`), so that the independent steps start clean.
 
 - **`status [slug]`** — run `RUNNER status [slug]` and summarise in a few lines: state, the active
@@ -50,12 +78,16 @@ into a named stash (see `blocker.md`), so that the independent steps start clean
   watching it; the runner itself continues the session that was cut off. **Paused** (nothing is broken;
   the mission waits for a look): say what tripped it and what resuming means, then run it on the
   developer's go:
-  - `growth` / `milestones` — the plan grew past twice its planned size on its own (sub-steps of a
+  - `growth` / `milestones` — the plan grew past twice its size for the second time (the first time the mission goes on and logs a `DECISION:`; sub-steps of a
     split and work the developer added are not counted): show the steps it added
     (`git log -p` of `mission.json` since the pause's milestone started, the `PLAN:` entries in
     `decisions.md`); resuming accepts the plan as it is now;
   - `replans` — a milestone needed more than three plan revisions in a row without a step done (the
     plan does not converge): show `failed.md` and the open found work; resuming allows three more;
+  - `killed` — the runner or its session was killed three times in a row on one step without a new commit,
+    usually for memory: say what else uses the memory; resuming goes on with the same session;
+  - `starved` — a check failed three times because memory or disk ran out, not because of the code: say what to
+    free; resuming runs the check again (also when the disk stayed nearly full for an hour);
   - `cost` — the cost cap is reached: resuming needs a higher `budget.cost_usd` in `mission.json`
     (the developer names it; commit `[<slug>] mission: raise cost cap`);
   - `between` — a milestone is done and the mission waits before the next one, as asked in the
