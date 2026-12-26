@@ -10,7 +10,11 @@ NOT_RUN = re.compile(r"build|compile|lint|fmt|format|type-?check|tsc|install|cle
 RUNNERS = {"pytest", "py.test", "nosetests", "vitest", "jest", "mocha", "ava", "karma", "jasmine", "ctest", "rspec", "phpunit", "pest",
            "bats", "gotestsum", "ginkgo", "cargo-nextest", "wtr", "web-test-runner"}
 WRAPPERS = {"env", "time", "nice", "ionice", "nohup", "exec", "command", "xvfb-run", "npx", "bunx", "pnpx", "cross-env", "dotenv", "caffeinate",
-            "stdbuf", "sudo", "!", "{", "then", "do", "if"}
+            "stdbuf", "sudo", "!", "{", "then", "do", "if", "else", "elif", "while", "until"}
+# What guards and prepares the real commands of a line. Only as a plain word: `./test` is a script of the project.
+PLUMBING = {"test", "[", "[[", "/bin/test", "/usr/bin/test", "/bin/[", "/usr/bin/[", "cd", "pushd", "popd", "export", "unset", "set", "shopt", "local",
+            "declare", "readonly", "source", ".", "trap", "ulimit", "umask", "true", "false", ":", "echo", "printf", "sleep", "wait", "exit", "return",
+            "command", "type", "which", "hash", "fi", "done", "esac", "}"}
 VIA = {("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("hatch", "run"), ("rye", "run"), ("bundle", "exec"), ("pnpm", "exec"),
        ("pnpm", "dlx"), ("yarn", "dlx"), ("yarn", "exec"), ("npm", "exec"), ("bun", "x"), ("mise", "exec"), ("direnv", "exec")}
 SCRIPTED = {"npm", "pnpm", "yarn", "bun", "turbo", "nx", "lerna", "moon", "make", "gmake", "just", "task", "ninja", "rake", "melos",
@@ -58,6 +62,8 @@ def bare(words):
     words = list(words)
     while words:
         w = base(words[0])
+        if w == "command" and re.match(r"-\w*[vV]", "".join(words[1:2])):
+            break                                 # `command -v pytest` only asks whether it is there
         if re.match(r"[A-Za-z_]\w*=", words[0]) or w in WRAPPERS:
             words.pop(0)
             while words and w in WRAPPERS and words[0].startswith("-"):
@@ -77,6 +83,26 @@ def bare(words):
     return words
 
 
+def plumbing(words):
+    """Shell plumbing, no work of its own: a guard, a change of folder or variable, a syntax check (`bash -n x.sh`)."""
+    words = bare(words)
+    if not words or words[0] in PLUMBING:
+        return True
+    tool, options = base(words[0]), []
+    for w in words[1:]:
+        if not w.startswith("-"):
+            break
+        options.append(w)
+    if tool in SHELLS:
+        return any(re.fullmatch(r"-[a-z]*n[a-z]*", w) for w in options)
+    return bool({"node": {"-c", "--check"}, "ruby": {"-c"}, "perl": {"-c"}, "php": {"-l"}}.get(tool, set()) & set(options))
+
+
+def work(command):
+    """The simple commands of a shell line that do something, without the plumbing between them."""
+    return [bare(s) for s in segments(command) if not plumbing(s)]
+
+
 def named(word):
     """A script or task name that says it runs tests."""
     name = base(word)
@@ -85,7 +111,7 @@ def named(word):
 
 def one_runs(words):
     words = bare(words)
-    if not words:
+    if plumbing(words):
         return False
     tool, rest = base(words[0]), words[1:]
     plain = [w for w in rest if not w.startswith(("-", "+"))]
@@ -100,6 +126,8 @@ def one_runs(words):
         if tool == "node" and "--test" in rest:
             return True
         return bool(first) and (one_runs(plain) if base(first) in SCRIPTED or base(first) in RUNNERS else named(first))
+    if {"--version", "--help"} & set(rest[:rest.index("--")] if "--" in rest else rest):
+        return False                              # `cargo nextest --version && ...`: is it installed?
     if tool == "unittest":
         return True
     if tool in RUNNERS:
@@ -179,24 +207,24 @@ def runs_whole(command, suite):
         return False
     if clean(command) == clean(suite):
         return True
-    mine, its = segments(command), segments(suite)
-    if any(runs_whole(w, suite) for s in map(bare, mine) if s and base(s[0]) in SHELLS and "c" in "".join(x for x in s[1:2] if x[0] == "-")
+    mine, its = work(command), work(suite)
+    if any(runs_whole(w, suite) for s in mine if base(s[0]) in SHELLS and "c" in "".join(x for x in s[1:2] if x[0] == "-")
            for w in s[2:]):
         return True
     tests = [s for s in its if one_runs(s)]
-    folder = lambda segs: [s for s in segs if s[0] == "cd"]
-    if any(s not in folder(its) and s[1:] not in ([], ["."]) and not s[1].startswith("/") for s in folder(mine)):
+    folder = lambda line: [s for s in segments(line) if s[0] == "cd"]
+    if any(s not in folder(suite) and s[1:] not in ([], ["."]) and not s[1].startswith("/") for s in folder(command)):
         return False                              # in a sub-folder it is a part of the project
     if tests:                                     # its slowest command alone is a run of the suite; a build before it is not
         return any(covers(s, t) for s in mine for t in tests)
-    return all(any(covers(s, t) for s in mine) for t in its)
+    return bool(its) and all(any(covers(s, t) for s in mine) for t in its)
 
 
 def contains(suite, slow):
     """`suite` has every test command of `slow` in it. An option in only one of them (`--ignored`, `-short`, `--runslow`) counts
     as another choice of tests: both commands were planned, so the difference is there on purpose."""
     same = lambda s: (base(s[0]), sorted(s[1:]))
-    mine, its = [same(s) for s in map(bare, segments(suite)) if s], [s for s in map(bare, segments(slow)) if s]
+    mine, its = [same(s) for s in work(suite)], work(slow)
     its = [same(s) for s in its if one_runs(s)] or [same(s) for s in its]
     return bool(its) and all(s in mine for s in its)
 
