@@ -47,7 +47,7 @@ Read this existing test for style and conventions: {path to example test}
 - Write complete, compilable test files — no TODOs, no placeholders
 - Follow the project's existing naming, assertion, setup and test-double conventions exactly;
   do not introduce a new mocking library
-- Cover happy path, edge cases, and error paths as specified in the test case list
+- Write the cases of the test case list and no others; compile them, do not run them
 - Place test files in the correct test source set / test target and package
 - Each test function tests exactly one behavior; names describe behavior, not implementation
 - {language requirements below}

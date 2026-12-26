@@ -110,8 +110,8 @@ spec must name every screen state, the focus behaviour for dialogs and navigatio
 - **Location:** beside the source (`OrderRow.tsx` → `OrderRow.test.tsx`) or a mirrored tests tree —
   follow the project. Browser specs live in their own directory.
 - **Components and hooks:** Vitest + Testing Library + `user-event`; queries by role and label.
-- **Network:** MSW at the transport boundary, not a mocked hook or fetch module; the failure path is
-  covered for every load.
+- **Network:** MSW at the transport boundary, not a mocked hook or fetch module; a load worth a test
+  has its failure path in it.
 - **Server components, route handlers, server actions:** unit-test the extracted logic and the handler
   directly; cover the rendered page in Playwright.
 - **Flows:** Playwright with role locators and web-first assertions; no arbitrary waits.

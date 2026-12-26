@@ -13,7 +13,7 @@ how they are written when warranted.
 
 - `test/` mirrors `lib/`: `lib/data/repositories/order_repository_impl.dart` →
   `test/data/repositories/order_repository_impl_test.dart`.
-- One test file per production file, `<name>_test.dart`. One `group` per class, one `test` per behaviour.
+- A file that has tests has one test file, `<name>_test.dart`. One `group` per class, one `test` per behaviour.
 - Test names state the behaviour, not the method: `emits error state when repository fails`.
 
 ## Doubles
@@ -47,7 +47,7 @@ blocTest<OrderListBloc, OrderListState>(
   from it carry value equality (`Equatable`, every distinguishing field in `props` — `bloc-conventions`).
   A state comparison that fails for no visible reason is usually a missing `props` entry, and one that
   passes when it should not is usually a state that omits the field being changed.
-- Cover the **error path** for every load: `Err(<AppError case>)` in, error state out. A bloc test suite
+- In a bloc worth a test cover the **error path** too: `Err(<AppError case>)` in, error state out. A bloc test suite
   with only happy paths tests nothing that breaks in production.
 - **Effects are asserted separately** from state — collect from the `effects` stream and assert what was
   emitted (`bloc-conventions`). An effect asserted through state means the effect was wrongly put in state.

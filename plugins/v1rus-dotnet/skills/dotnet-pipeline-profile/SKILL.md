@@ -116,7 +116,7 @@ collection, the existing `ProblemDetails` extensions — before proposing a new 
 - Framework: **xUnit**. Unit tests construct the class with fakes and never use a container.
 - Integration: **`WebApplicationFactory<Program>`** over the real pipeline with a **Testcontainers**
   database — never the EF in-memory provider. Replace an external with `RemoveAll<T>()` first.
-- Assert the failure paths: each `DomainError` case, and the `ProblemDetails` status and `code`.
+- In what is worth a test assert the failure paths too: the `DomainError` cases that do harm, the `ProblemDetails` status and `code`.
 - A schema change requires a **migration test**; `TimeProvider` is faked, never waited on.
 - Detail: `dotnet-testing`.
 

@@ -5,6 +5,7 @@
     v1rus-accept validate <slug>
     v1rus-accept freeze <slug> [--late REASON]          the contract is fixed, before product code changes
     v1rus-accept run <slug> [--milestone M | --nearby | --confirm | --only AC-N]
+    v1rus-accept proved <slug> --command CMD            did a check with this very command pass on this code (for the mission runner)
     v1rus-accept brief <slug> contract|nearby|explore|final|full      what the acceptor needs, for that mode
     v1rus-accept record <slug> contract|nearby|explore|final|full     the acceptor's JSON on stdin (acceptor only); --fix: only what changes
     v1rus-accept searches <slug>             which searches for side effects still have to be started, and why
@@ -636,6 +637,42 @@ def check_contract(task, contract):
         raise Invalid("the contract is not valid:\n  " + "\n  ".join(errs))
 
 
+def suites_of(task):
+    """{"suite": command, "slow": command} of a mission whose runner runs them itself (mission.json version 3)."""
+    m = task.mission()
+    if not isinstance(m, dict) or not runner.gated(m):
+        return {}
+    return {k: m[k] for k in ("suite", "slow") if isinstance(m.get(k), str) and m[k].strip()}
+
+
+def is_run(x, command):
+    return x.get("type") == "command" and command and runner.commands.clean(x.get("run")) == runner.commands.clean(command)
+
+
+def suite_errors(task, contract):
+    """A whole suite is run once and its result shared, so a check that wants it has to be recognisable as that run."""
+    errs, first, suites = [], {}, suites_of(task)
+    for k, suite in suites.items():
+        for _, label, x in checks_of(contract):
+            if x.get("type") != "command":
+                continue
+            if is_run(x, suite):
+                same = first.setdefault(k, (label, x))
+                if any(x.get(f) != same[1].get(f) for f in ("expect", "disposable")):
+                    errs.append("%s: the same whole-suite run as %s needs the same `expect` and `disposable`, then it runs once for both" % (label, same[0]))
+            elif not any(is_run(x, other) for other in suites.values()) and runner.commands.runs_whole(x["run"], suite):
+                errs.append("%s: runs the whole %s of the mission again: name only the tests that show this criterion; a criterion about the whole suite "
+                            "itself has exactly the command of `%s` in mission.json, that run is shared" % (label, k, k))
+    return errs
+
+
+def check_suites(task, contract):
+    """While the contract is written; later the mission may extend its suite, which makes no accepted check invalid."""
+    errs = suite_errors(task, contract)
+    if errs:
+        raise Invalid("the contract is not valid:\n  " + "\n  ".join(errs))
+
+
 def approved_versions(task):
     """{version: contract} as they were frozen or reviewed: from the report home, else from the branch's history."""
     out = {}
@@ -1214,6 +1251,11 @@ def cmd_run(task, args):
         raise Invalid("unknown milestone %s" % args.milestone)
     todo = [(cid, label, x) for cid, label, x in checks_of(contract) if (not args.only or args.only in (cid, label))
             and (not args.milestone or x["type"] in ("command", "pending") and due(x, args.milestone, order))]
+    slow = suites_of(task).get("slow")
+    if args.milestone and slow:
+        for _, label, _ in [t for t in todo if is_run(t[2], slow)]:
+            print("%-12s %-8s the slow tests run once, at the end of the mission" % ("later", label))
+        todo = [t for t in todo if not is_run(t[2], slow)]
     mode = "milestone" if args.milestone else "only" if args.only else "confirm" if args.confirm else "full"
     if args.only and not todo:
         raise Invalid("no check %s" % args.only)
@@ -1221,6 +1263,27 @@ def cmd_run(task, args):
         result = do_run(task, contract, todo, mode)
     print_run(result)
     return worst_exit({c["verdict"] for c in result["checks"]})
+
+
+def cmd_proved(task, args):
+    """For the mission runner: a check with this very command is green on exactly this code, so it need not run again."""
+    contract = task.committed()
+    subject = task.subject(contract)
+    rows = [c for r in task.runs() if r.get("subject") == subject and not task.dirty() for c in r["checks"]
+            if c.get("command") and c["command"] == runner.commands.clean(args.command)]
+    return PASS if rows and all(c["verdict"] == "pass" for c in rows) else FAIL
+
+
+def shared_run(task, x, row, result, runs):
+    """The row of an earlier run of the mission's whole suite on exactly this state (code, contract, env.sh), or None."""
+    if not any(is_run(x, suite) for suite in suites_of(task).values()):
+        return None
+    row["command"] = runner.commands.clean(x["run"])
+    for r in [result] + runs[::-1]:
+        for c in r["checks"]:
+            if r["subject"] == result["subject"] and c.get("command") and c.get("key") == row["key"] and c["verdict"] == "pass" and os.path.exists(task.h(c["log"])):
+                return dict({k: c[k] for k in ("verdict", "reason", "exit", "seconds", "tests", "log") if k in c}, shared=c.get("shared") or r["id"])
+    return None
 
 
 def cmd_rehearse(task, args):
@@ -1446,9 +1509,14 @@ def one_check(task, contract, label, x, copies, env, minutes, log, runs, result)
         return {"verdict": "unverified" if x.get("obstacle") else "needs_human", "reason": x.get("obstacle") or ""}
     if x.get("obstacle"):
         return {"verdict": "unverified", "reason": x["obstacle"]}
-    project = copies.get(result["commit"])
-    overlay(task, x.get("disposable", []), project)
-    row = dict(execute(task, x, project, env, minutes, task.h(log)), log=log, key=check_key(task, x))
+    row = {"key": check_key(task, x)}
+    old = shared_run(task, x, row, result, runs)
+    if old:
+        row.update(old)
+    else:
+        project = copies.get(result["commit"])
+        overlay(task, x.get("disposable", []), project)
+        row.update(execute(task, x, project, env, minutes, task.h(log)), log=log)
     flaky(row, result, runs)
     red = x.get("red")
     if red and red["mode"] == "pending" and row["verdict"] == "pass":
@@ -1473,6 +1541,7 @@ def prune(task):
     runs = task.runs()
     keep = {r["id"] for r in runs[-KEEP_RUNS:]}
     keep |= {(c.get("red") or {}).get("log", "/").split("/")[1] for r in runs[-KEEP_RUNS:] for c in r["checks"]}
+    keep |= {c["shared"] for r in runs[-KEEP_RUNS:] for c in r["checks"] if c.get("shared")}
     for r in runs:
         if r["id"] not in keep:
             for name in ("logs", "artifacts"):
@@ -2496,6 +2565,7 @@ def cmd_init(task, args):
 
 def cmd_validate(task, args):
     check_contract(task, task.working())
+    check_suites(task, task.working())
     print("the contract is valid")
     return PASS
 
@@ -2509,6 +2579,7 @@ def cmd_freeze(task, args):
     if contract.get("frozen"):
         raise Invalid("the contract is frozen already; change it by an amendment")
     check_contract(task, contract)
+    check_suites(task, contract)
     start = read_json(task.h("start.json"), {}).get("base")
     if start and start != contract["base"] and task.is_ancestor(start, task.head()):
         raise Invalid("`base` is not the commit `init` wrote (%s)" % start)
@@ -2732,6 +2803,7 @@ def main(argv=None):
     g.add_argument("--nearby", action="store_true")
     g.add_argument("--confirm", action="store_true")
     add("rehearse", cmd_rehearse).add_argument("--command")
+    add("proved", cmd_proved).add_argument("--command", required=True)
     add("amendment", cmd_amendment)
     add("restored", cmd_restored)
     add("brief", cmd_brief).add_argument("mode", choices=MODES)

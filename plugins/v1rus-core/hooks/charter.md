@@ -38,7 +38,8 @@ conflict, say so once and follow the project.
 ## Workflow and agents
 
 - Gates (`v1rus-workflow` skill): source of truth before code, `finalize` after it, acceptance by a
-  real build and tests (written from complexity 7; a bug fix always gets a regression test). A pipeline task is
+  real build and tests (written from complexity 7, only for critical behaviour; a bug fix always gets a regression test; run once at the end of the
+  work, never after every edit or step). A pipeline task is
   finished only when `v1rus-accept finish` says so (`acceptance` skill): its author never judges it.
 - Small and medium changes in the main session, closed with a short report: what changed for the user, what was run, what was not verified; a medium one
   first gets an independent look (`acceptance` skill, *Medium changes*; a hook measures the size, not you); `/feature` or `/bugfix` for large work; "night mission" («ночная миссия») means `/feature` as a mission

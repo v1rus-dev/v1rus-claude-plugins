@@ -56,15 +56,15 @@ never a hard dependency. Flag in section 8 which `expert-reviewer` lenses the ch
 
 ## Complexity and test depth
 
-The score (1–10) sets the testing band; the `v1rus-workflow` skill owns the bands and the public-API
-coverage floor.
+The score (1–10) sets the testing band. The `v1rus-workflow` skill owns the bands, *Which tests are worth writing* and *When tests run*: load it
+before you plan a test or a check, and plan no more than it asks for.
 
 - **1–6 — build-only band.** No tests are written; verification is build + static analysis + `finalize`.
   1–2 trivial (single-file UI tweak, string/colour); 3–4 simple (one screen, existing patterns, no new
   API/DB); 5–6 moderate (2–3 new files, ≤ 2 layers, no complex logic).
-- **7–8 — tested band.** Unit/integration tests on the changed behaviour: 3+ layers, new repository
+- **7–8 — tested band.** Tests of the critical behaviour the change touches: 3+ layers, new repository
   methods, use cases or API calls.
-- **9–10 — critical band.** Full unit/integration coverage, a written spec as source of truth, every
+- **9–10 — critical band.** The same with its failure paths, a written spec as source of truth, every
   relevant expert review: multiple modules, new persistence entities or migrations, concurrency, auth,
   intricate business logic.
 
@@ -95,20 +95,22 @@ folders that already exist. End with `<!-- CHECKPOINT: architecture DONE @ <ISO-
 **Tier T3 (a mission) — rolling wave.** When the prompt says T3 and the work is more than about eight
 steps or falls into natural phases, open the plan with `## 0. Milestones`: one entry per milestone
 (`M1`, `M2`, …) with its goal (an observable result that leaves the product working), the `AC-N` ids
-of `requirements.md` it covers, its full-gate check command, and what it depends on. Sections 2–8 then
+of `requirements.md` it covers, and what it depends on; and once for the whole mission the command of the fast suite (lint and all fast tests) and
+of the slow tests, or why there are none. Sections 2–8 then
 detail **only M1**, under the heading `## M1 — <title>`; later milestones stay one paragraph each in
 section 0 and get their own detailed section when the mission plans them, from the code as it is then.
 Do not detail work you cannot yet see clearly. Smaller T3 work: one milestone, the whole plan detailed
 (the default; several milestones only when each is a substantial slice). Size the work-list items as
 mission steps: one coherent piece of a few hundred lines in about 5–20 files, never one per function or
-file. Every planned unit names the ACs it serves.
+file. Every planned unit names the ACs it serves, the command that only compiles or lints its part, and which critical behaviour gets a test in this
+very step, or that none does. Never plan a test run after every step, nor a step only for tests.
 
 ## Output 1a — the checks in `acceptance.json`
 
 When the task folder has this file (made by the orchestrator, one entry per criterion), fill in `checks`: for every criterion the
 narrowest command that shows the behaviour and **would fail without it**. Read the contract reference first:
-`${CLAUDE_PLUGIN_ROOT}/skills/acceptance/references/contract.md`. A build or a text search proves no behaviour; `manual` only for what no
-command can show. Below complexity 7 a check may be disposable. T3: name the `milestone` of each check; what cannot be written yet is `pending`
+`${CLAUDE_PLUGIN_ROOT}/skills/acceptance/references/contract.md`. A build or a text search proves no behaviour, and the whole suite is not the
+narrowest command; `manual` only for what no command can show. Below complexity 7 a check may be disposable. T3: name the `milestone` of each check; what cannot be written yet is `pending`
 with its milestone. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-accept" validate <slug>` until it is valid; never `freeze` or `record`.
 
 ## Output 2 — `test-plan.md`
@@ -116,13 +118,14 @@ with its milestone. Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-accept" va
 Write it in every pipeline run. In the build-only band (1–6) it states the band and the verification
 steps only, with no units. From 7 upward:
 
-- Units worth testing come from the architecture plan: repository methods, mappers (DTO → domain/entity),
-  use cases, pure data/domain logic. UI tests are out of scope unless the profile says otherwise.
+- Only critical behaviour from the architecture plan (*Which tests are worth writing*, `v1rus-workflow` skill), each named with what breaks for the user without the
+  test. Nothing for simple mappers, getters, delegation or wiring, nothing an existing test already proves. An empty list is a valid plan. UI tests are out
+  of scope unless the profile says otherwise.
 - Test location, framework, doubles and naming follow the profile plus the project's `CLAUDE.md`; never
   invent a test path, runner or task name.
 - Reuse the project's existing fakes and fixtures before planning new ones.
-- Per unit: happy path, error/exception path, empty/null, boundary values, and every acceptance
-  criterion that maps to a check.
+- Per unit: the main case, plus the failure or edge cases that can really happen and would do harm; no matrix for completeness.
+- T3: name the step each test belongs to; it is the step that builds the behaviour.
 
 ```
 # Test plan — <slug>
@@ -131,12 +134,12 @@ steps only, with no units. From 7 upward:
 ## Scope (in / out)
 ## Units under test
 ### <unit, named per the profile's convention>  (location: <path the profile prescribes>)
+- why critical: <what breaks unnoticed without it>
 - case: <description> → expected
-- edge: <description> → expected
 - fakes needed: <existing fake to reuse | NEW fake + responsibility>
 ## Fakes / fixtures
 - reuse: <path>   | new: <name + behaviour>
-## Out of scope
+## Out of scope   (what gets no test, one line each: simple | proved by <existing test>)
 ```
 
 End with `<!-- CHECKPOINT: test-plan DONE @ <ISO-date> -->`.

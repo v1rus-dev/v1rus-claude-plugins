@@ -59,7 +59,8 @@ Regardless of stack, these hold:
 - **Style:** the project's indent and line-length settings; comments only for non-obvious decisions.
   → `v1rus-code-policies`.
 - After the implementation pass, run the profile's compile/analysis check where feasible (**commands
-  from the project's `CLAUDE.md`**, never guessed) but leave the full test run to `verifier`.
+  from the project's `CLAUDE.md`**, never guessed). No test runs while you implement; whoever called you runs them once at the end. In fix
+  mode rerun only the tests that failed.
 
 ## Commits — you do NOT commit
 

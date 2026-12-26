@@ -169,7 +169,7 @@ same plus `v1rus-react:web-pipeline-profile`'s list. Workspace files: `monorepo-
 - New tasks declare `outputs` and `env`; nothing persistent is a `dependsOn` target.
 - Session: server-side calls forward the credential, no cookie set during a render, single-flight
   refresh, logout clears server session, both cookies and client caches.
-- Where the complexity band calls for tests, a contract test exists for every endpoint the frontend
+- Where the complexity band calls for tests, a contract test exists for every endpoint of critical behaviour the frontend
   consumes, error body included.
 - Workspace-wide typecheck and lint are clean from the root.
 

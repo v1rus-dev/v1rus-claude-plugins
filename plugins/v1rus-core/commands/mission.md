@@ -59,9 +59,10 @@ in the log and the notification, never the value); the mission goes on. A false 
 the branch once themselves, which releases it. A real one: it must be replaced where it was issued and
 removed from the unpushed history while the mission is stopped; tell the developer, do not do it unasked.
 
-What counts as done: the runner trusts no session. It re-runs a step's quick check (over 3 minutes: at the end of the milestone), lets the milestone check prove the steps, refuses `done` with files left
-uncommitted, needs a passing review receipt to close a milestone, runs every milestone check once more after
-the final session, and blocks what fails the same way three times. A task with a contract (`acceptance.json`) is done only when every
+What counts as done: the runner trusts no session. After a step it runs the step's build, no tests; the whole `suite` runs once at the end of a milestone and proves its
+steps, after the milestone's review only the tests its fixes can affect, and after the final session the whole `suite` and the `slow` tests, once (*When tests run*, `v1rus-workflow` skill; a
+mission of format version 2 keeps the `check` of every step and milestone it was planned with). It refuses `done` with files left
+uncommitted, needs a passing review receipt to close a milestone, and blocks what fails the same way three times. A task with a contract (`acceptance.json`) is done only when every
 acceptance check passed in the runner's own run and an independent acceptor confirmed each criterion; what only a person can judge
 is listed in the report as waiting and stops nothing. Before the first session the runner checks that every command is allowed and that a clean copy of the project builds. A command that needs
 the developer's approval blocks right there: `v1rus-accept approve <slug>`, then resume. A copy that does not build only moves the checks into the project folder. A check of the contract
@@ -99,7 +100,7 @@ into a named stash (see `blocker.md`), so that the independent steps start clean
   the runner never unblocks a step by itself. Edit only that step's `status` in `mission.json` (outside
   a mission session the file is editable) and commit `[<slug>] mission: unblock <step>`. A step left
   `blocked` stays parked: the resumed mission runs what does not depend on it and stops again. A blocked milestone (its
-  check or review kept failing) is set back to `active`, never `todo` (its `start` commit must stay).
+  suite, check or review kept failing) is set back to `active`, never `todo` (its `start` commit must stay).
   A blocked or rejected planning session needs no edit: the runner already put the plan back where it
   started (its work is kept under `refs/v1rus-mission/<slug>/…` and in `git stash list`, as
   `blocker.md` says) and runs it again on resume. Failed-attempt counters start afresh after a block.

@@ -7,10 +7,11 @@ description: |-
 # Generate Test Plan
 
 Analyze a feature from its specification, design, or implementation and produce a structured,
-prioritized test plan as a markdown document. No tests are executed — the output is a plan ready
+prioritized test plan as a markdown document. What earns a test case is defined once, in the `v1rus-workflow` skill (*Which tests are worth
+writing*): critical behaviour and found bugs, no duplicates, nothing for simple code. No tests are executed — the output is a plan ready
 for `write-tests` / an engineer to implement as unit / integration tests later.
 
-**Scope:** plans **L2 unit / integration tests only** (no device). Instrumented UI, screenshot/visual, E2E, and manual runtime testing are out of scope — see the `v1rus-workflow` skill, *verification pyramid*.
+**Scope:** plans **L2 unit / integration tests only** (no device). Instrumented UI, screenshot/visual, E2E, and manual runtime testing are out of scope — see the `v1rus-workflow` skill, *Bands* (the pyramid).
 
 ## Output
 
@@ -59,7 +60,7 @@ Sources may be a text spec (PRD / AC / user story) or existing code — often a 
 
 ### Test-plan shape
 
-Plans describe pure-logic / API behaviour — see the `v1rus-workflow` skill, *lightweight test plan*. Produce TCs whose behaviour is fully captured by Given/When/Then — focus on input validation, state transitions, and error paths.
+Plans describe pure-logic / API behaviour — see the `v1rus-workflow` skill, *Which tests are worth writing*. Produce TCs whose behaviour is fully captured by Given/When/Then — focus on input validation, state transitions, and error paths.
 
 ## Test Plan Format
 
@@ -99,7 +100,7 @@ Device-dependent types (instrumented UI, screenshot/visual, E2E) are **out of sc
 
 #### Selection heuristic
 
-Per acceptance criterion: pick the **smallest scope that catches a real failure of that AC**. Climb only when needed. When in doubt, prefer the cheaper type.
+Per acceptance criterion that needs a test: pick the **smallest scope that catches a real failure of that AC**. Climb only when needed. When in doubt, prefer the cheaper type.
 
 | AC shape | Type |
 |---|---|
@@ -111,7 +112,7 @@ This heuristic is the canonical reference for picking a TC type within this plug
 
 ### Priority
 
-Priority framework — see the `v1rus-workflow` skill, *test priority framework*.
+Priorities P0–P2 — see the `v1rus-workflow` skill, *Which tests are worth writing*.
 
 ### Tier
 
@@ -147,4 +148,5 @@ Downstream stages consume this section:
 - Number test cases sequentially: TC-1, TC-2, TC-3 ...
 - Each test case asserts exactly one thing — split multi-outcome verifications.
 - Mark inferred behaviour with `[inferred from code]`.
-- Target 15-30 test cases for a medium feature; every TC must earn its place.
+- No target number: a handful is normal. Each TC names what breaks unnoticed without it; what gets none (simple, or proved by an existing test) is one line in
+  Findings, so that every criterion is mapped.

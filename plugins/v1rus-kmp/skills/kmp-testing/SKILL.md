@@ -18,7 +18,7 @@ description: |-
   test dependency stack by hand.
 - **`kotlin.test` assertions only.** Do not add JUnit 4 or 5 directly — a KMP `commonTest` source set
   that depends on a JVM-only test framework stops being multiplatform.
-- **One test class per production class**, named `<ProductionClass>Test`, in the mirrored package.
+- **A class that has tests has one test class**, named `<ProductionClass>Test`, in the mirrored package.
 
 ## No mocking libraries — handwritten fakes
 

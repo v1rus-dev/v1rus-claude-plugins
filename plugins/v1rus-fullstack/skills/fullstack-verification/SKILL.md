@@ -41,7 +41,7 @@ bytes, and the gap between them is where these bugs live:
 - a numeric id serialised as a number on one route and a string on another,
 - a field an interceptor stripped after the handler returned it.
 
-Rules: one per endpoint that the web app consumes, including the error body (provoke the failure,
+Rules: one per endpoint whose contract is critical to the web app (`v1rus-core:v1rus-workflow`, "Which tests are worth writing"), including the error body (provoke the failure,
 parse the error response with the error schema). Request payloads get the mirror check — the
 frontend's request builder output parses against the request schema. Keep them in the backend's
 test suite so they run with its database, and make the contract package the only source of the

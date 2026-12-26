@@ -103,14 +103,14 @@ before proposing a raw value.
 ## Tests
 
 - Location: **`test/` mirrors `lib/`** — `lib/data/repositories/order_repository_impl.dart` →
-  `test/data/repositories/order_repository_impl_test.dart`. One test file per production file, named
+  `test/data/repositories/order_repository_impl_test.dart`. A file that has tests has one test file, named
   `<file>_test.dart`.
 - Blocs: **`bloc_test`**, asserting the exact emitted state sequence; effects asserted separately.
 - Doubles: **`mocktail`** for collaborators whose calls are asserted; **handwritten fakes** when the
   double carries behaviour — keep reusable ones in `test/fakes/` and reuse them.
 - Data layer: mock the Retrofit API *interface* (not the generated implementation); a Drift schema bump
   requires a **migration test**.
-- Widgets: widget tests for screen states rather than golden-by-default.
+- Widgets: where a screen is worth a test, its critical states rather than golden-by-default.
 - Detail: `flutter-testing`.
 
 ## Verification

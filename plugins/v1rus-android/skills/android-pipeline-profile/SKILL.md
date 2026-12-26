@@ -133,7 +133,7 @@ system back gesture — since a design spec that ignores them produces a screen 
   writing a new fake.
 - API tests use Ktor **`MockEngine`**; DAO tests use an in-memory Room database or a fake DAO; DataStore
   and preferences use an in-memory implementation of the project's storage interface.
-- Naming: one test class per production class, `<ProductionClass>Test`, mirrored package.
+- Naming: a class that has tests has one test class, `<ProductionClass>Test`, mirrored package.
 - Out of scope for the pipeline's test phases — state this explicitly in the plan: instrumented
   (`src/androidTest`) tests, Compose UI tests, screenshot tests, and anything needing a device.
 - Detail: `v1rus-android:android-testing`.

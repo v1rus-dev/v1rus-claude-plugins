@@ -15,15 +15,16 @@ author fixes it (`v1rus-workflow` skill, *author fixes broken tests*).
 
 ## Scope the run to the change — do not reflexively run everything
 
-A full multi-minute suite after every edit is waste. Pick the level from what the change can
-affect (the rule is defined once in the `v1rus-workflow` skill, *test re-run scope*):
+A full multi-minute suite after every edit is waste. **Whether tests are due at all** is defined once in the `v1rus-workflow` skill, *When tests
+run*: in the middle of the work L0 and L1 only. When they are due, pick the level from what the change can affect:
 
 | Change | What to run |
 |---|---|
 | Config, rules, markdown only | nothing — no build, no tests |
 | Annotation-only, pure rename/move, import cleanup, dead-code removal, comment/string edits | L0 compile of the affected module only |
-| Logic, behaviour or signature change | L0 + L1 + L2 for the affected module(s) |
-| Large change, cross-module change, or the final pre-PR gate | L0 + L1 + full relevant suite |
+| Logic, behaviour or signature change, fixes of a review | L0 + L1 + only the tests the change can affect |
+| The end of the implementation or of a milestone (outside a mission; there the runner does it) | L0 + L1 + the whole suite, once |
+| A red run before this one | only what failed |
 
 When several review findings are being fixed, **batch them** and check once — not once per finding.
 
@@ -48,7 +49,7 @@ pre-existing violation outside the diff — report it separately as untouched de
 
 ## L2 — Tests
 
-Run the tests covering the changed behaviour. Below complexity 7 no tests were written for the
+Run the tests covering the changed behaviour, once. Below complexity 7 no tests were written for the
 change, so L2 here means "the existing suite for the affected module still passes", not "new tests
 exist".
 

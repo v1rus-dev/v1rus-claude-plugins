@@ -188,7 +188,7 @@ acquired. Find gaps while the developer is still there:
 ### What no tier cuts
 
 1. **L0 — it compiles.** Phase 6 always runs at least a build-only verify.
-2. **Complexity bands.** Tests from complexity 7 (`v1rus-workflow` skill).
+2. **Complexity bands.** Tests of critical behaviour from complexity 7 (`v1rus-workflow` skill).
 3. **Security surface.** If the diff touches auth, tokens, crypto, permissions, payments or a data
    migration, an `expert-reviewer` with `lens: security` runs and its critical findings are fixed.
 4. **Non-negotiables.** Branch discipline, no `--no-verify`, no force push, no PR unless asked,
@@ -242,7 +242,7 @@ CLAUDE.md and existing layout, and state that in your artifact`. Reviewers do no
 - [ ] confirmation-gate
 - [ ] development
 - [ ] tests-written     ("skipped — complexity N" when ≤6)
-- [ ] verified          (tests green at ≥7, build-only at ≤6)
+- [ ] verified          (whole suite green once at ≥7, build-only at ≤6)
 - [ ] quality           (finalize PASS; T1: one review round)
 - [ ] acceptance        (v1rus-accept finish)
 - [ ] report
@@ -309,29 +309,32 @@ sessions, not here.
 
    ```json
    {
-     "version": 2, "slug": "<slug>", "branch": "<branch from STATE.md>",
+     "version": 3, "slug": "<slug>", "branch": "<branch from STATE.md>",
      "goal": "<one sentence>",
-     "preflight": "<build command that must be green before the first session>",
+     "preflight": "<build command that must be green before the first session, no tests>",
+     "suite": "<lint and all fast tests of the project: the runner runs it once at the end of every milestone and of the mission>",
+     "slow": "<device, end-to-end, load tests: the runner runs them once, at the end of the mission>",
      "model": "sonnet",
      "pause_between_milestones": false,
      "budget": {"cost_usd": 0},
      "milestones": [
        {"id": "M1", "title": "<slice>", "goal": "<observable result of the slice>",
-        "covers": ["AC-1", "AC-2"], "check": "<full gate of the slice>", "notes": "", "status": "todo"},
-       {"id": "M2", "title": "...", "goal": "...", "covers": ["AC-3"], "check": "...", "notes": "", "status": "todo"}
+        "covers": ["AC-1", "AC-2"], "notes": "", "status": "todo"},
+       {"id": "M2", "title": "...", "goal": "...", "covers": ["AC-3"], "notes": "", "status": "todo"}
      ],
      "steps": [
        {"id": "M1.S1", "milestone": "M1", "title": "<imperative>", "after": [], "covers": ["AC-1"],
         "acceptance": "<observable result, checkable without judgement>",
-        "check": "<quick project command: the touched modules build, their tests pass>",
-        "notes": "<files, plan section, tests to write>", "status": "todo",
+        "build": "<compile or lint of the touched part, no tests>",
+        "tests": "<the critical behaviour that gets a test, and the command that runs only it> | none: <why>",
+        "notes": "<files, plan section>", "status": "todo",
         "model": "<only \"session\" for a risk-flag step>", "mcp": false}
      ]
    }
    ```
 
    **Milestones (rolling wave).** A milestone is a coherent slice that leaves the product working, with
-   its own goal, the ACs it covers and a full-gate `check`. Only the first milestone gets steps now;
+   its own goal and the ACs it covers. Only the first milestone gets steps now;
    later milestones stay an outline in `architecture-plan.md` and are planned by the mission when they
    start, from the code as it is then. **Default: one milestone** with all its steps (the mission then
    runs as a flat list: no planning or close sessions, one `finalize` at the end). Several milestones
@@ -343,19 +346,20 @@ sessions, not here.
    `covers`: every step and milestone names the `AC-N` ids of `requirements.md` it serves; the runner
    rejects unknown ids. Work that serves no AC is not planned.
 
-   **What is checked when.** The milestone's `check` is the proof: the whole scenario of the slice, every
-   test it needs, and it must fail while the slice is not done. It proves all steps of the milestone at once, so
-   put everything slow there: the full suite, device or end-to-end runs, screenshots.
-   A step's `check` only shows that nothing is broken: the touched modules build and their tests pass, in a
-   minute or two. It may be green before the step is done; never invent a test or a text search to make a step
-   look proved. The runner stops a step check after 3 minutes (`step_check_min`) and runs it in full at the end of
-   the milestone instead. When nothing can be checked before the milestone ends (only documents changed, or the
-   result shows only together with later steps), write `"later": "<why>"` instead of a `check`, or next to one that
-   covers only a part. When nothing but a person can check the result, `"manual": "<why>"`; the step
-   is then reported as not verified. The runner rejects a step with none of the three.
-   A milestone whose own result cannot be fully checked yet carries `"proved_in": "<later milestone>"` and
-   `"unproved": "<what is open and why>"`; that later milestone covers the same AC and its `check` must exercise
-   the open part. First try to cut the milestones so that each is provable on its own.
+   **Tests are planned here, and sparingly** (*Which tests are worth writing* and *When tests run* in the `v1rus-workflow` skill are the
+   rule; the format enforces it). No plan has tests after every step:
+   - A step's `build` compiles or lints the touched part; `validate` refuses a test run in it, in `preflight` and a `check` on a
+     step or milestone. The runner stops it after 10 minutes (`step_build_min`) and runs it at the end of the milestone instead.
+   - A step's `tests` says which critical behaviour of this step gets a test and how to run only that, or `none: <why>`; `none` is the
+     usual answer. The session runs them once, at its end. The test belongs to the step that builds the behaviour, no separate test steps by default.
+   - `suite` and `slow` belong to the mission, not to a milestone or step. Find what is slow in the project's `CLAUDE.md` and build files and keep it
+     out of `suite`; without slow tests write `"no_slow": "<why>"` instead of `slow`. The runner proves a milestone with `suite` and the
+     contract's checks due by it: a slice's scenario is a fast test in the suite, or a check in `acceptance.json` with this milestone.
+   - Nothing to build (only documents changed), or the result shows only together with later steps → `"later": "<why>"` instead of `build` or next to
+     it. Only a person can check the result → `"manual": "<why>"`; the step is reported as not verified. A step with none of the three is rejected.
+   - A milestone whose own result cannot be fully checked yet carries `"proved_in": "<later milestone>"` and `"unproved": "<what is open and
+     why>"`; that later milestone covers the same AC and brings the test or contract check of the open part. First try to cut the
+     milestones so that each is provable on its own.
 
    `model`: step sessions execute a plan that already made the decisions, so the mission runs them on
    `"sonnet"`. The only per-step override is `"model": "session"` for a step with a risk flag (auth,
@@ -370,12 +374,11 @@ sessions, not here.
    an hour of work. Never a step per function or file; merge similar small changes into one step. Every
    session first spends a good share of its tokens re-reading the task (live missions: 20–50% of the
    input), so a step much smaller than this mostly pays for orientation; one much larger lets the
-   context grow past what a session handles well. A step that turns out too big splits itself. Tests at complexity ≥7 are part of
-   the step whose behaviour they cover, or their own step right after it. No step for reviews: the
+   context grow past what a session handles well. A step that turns out too big splits itself. No step for reviews: the
    runner runs a close session per milestone and the final one.
 
    The interview's answers set `pause_between_milestones` and `budget.cost_usd` (0: no cap). Add other
-   `budget` keys only to override the defaults (a step check of at most 3 minutes (`step_check_min`), 3 sessions per step without progress, sessions per
+   `budget` keys only to override the defaults (a step's build of at most 10 minutes (`step_build_min`), 3 sessions per step without progress, sessions per
    milestone ≤ 3 × its steps + 3, a milestone review only from 300 changed lines (`close_min_lines`), a pause when for the second time (`growth_accepts`: 1) a milestone grows past 2 × its planned steps (sub-steps
    of a split and work the developer added do not count) or the milestone count doubles, or when a milestone
    needs more than 3 replans in a row without a step done; no wall-clock limit). Anything the
@@ -386,7 +389,8 @@ sessions, not here.
    sub-steps; work the plan missed is reported with the step and planned by a planning session (or filed
    as a follow-up when no AC needs it); a red check queues a fix step. `requirements.md` never changes.
    **Contract.** Each command check in `acceptance.json` names the `milestone` that has to make it green; the runner runs it there and
-   all of them after the final session. What cannot be written yet is `pending` with its milestone; the planning session of that milestone fills it.
+   all of them after the final session. A check names only the tests of its criterion, never the whole suite; a criterion about the whole suite
+   has exactly the command of `suite` (or `slow`), and that one run counts for both. What cannot be written yet is `pending` with its milestone; the planning session of that milestone fills it.
 2. `RUNNER validate <slug>`; fix until OK. When `freeze` asked for an approval, get it from the developer now: at night nobody can give it.
 3. Commit `mission.json` with the `plan` milestone (amend it if the milestone is already committed).
 4. `RUNNER run <slug> --detach`, wait until `runtime/runner.log` shows `session 1` or a stop (preflight, approvals and a clean copy are tried first; a
@@ -404,16 +408,17 @@ profile's finalizer checklist (the implementer cleans up after itself before ret
 binding names a project agent (`agent-resolution.md`, invariant 2), use it under the same contract. Checkpoint
 `development`.
 
-### 5. Tests — `test-writer` (complexity ≥7)
+### 5. Tests — `test-writer` (complexity ≥7, and `test-plan.md` names units)
 Inputs: `test-plan.md`, the implemented code, stack + profile. Writes tests where and how the profile
 prescribes, reusing existing fakes. Checkpoint `tests-written`.
 
 ### 6. Verify — `verifier` ⇄ `implementer`
-The test-run agent is `v1rus-core:verifier`, given the profile's *Verification* checks. Complexity ≥7: full build + tests. Complexity ≤6: build-only (L0).
+The test-run agent is `v1rus-core:verifier`, given the profile's *Verification* checks. Complexity ≥7: full build + the whole suite, once, with
+the slow tests the task needs (*When tests run*, `v1rus-workflow` skill). Complexity ≤6: build-only (L0).
 1. Spawn it; it writes `test-results-<n>.md` and returns PASS or FAIL with trimmed output.
 2. PASS → tick `verified`.
 3. FAIL → log the iteration in *Test loop log*, re-spawn `implementer` with the exact failures (fix
-   only those), increment `<n>`, repeat. Iterations are not committed.
+   only those), increment `<n>`, repeat with only what failed. Iterations are not committed.
 
 Three iterations in a row without a new failure fixed → stop condition 3 (blocked): report the failing
 output and what was tried. Leave the loop without green otherwise only on a stop condition (a
@@ -427,7 +432,7 @@ Invoke the `finalize` skill with the slug and `architecture-plan.md` as the cont
 the review-and-fix rounds (built-in `/code-review`, `reviewer`, `/simplify`, `expert-reviewer` lenses
 by trigger, `/check` between rounds) and exits PASS or ESCALATE. At T1 one `reviewer` pass instead. In the same message as the first
 `reviewer` start the acceptors that `v1rus-accept searches <slug>` names (stage 6 of the `acceptance` skill).
-- Fixes it makes are amended into the `feat` commit; complexity ≥7 → re-run Phase 6 once after them.
+- Fixes it makes are amended into the `feat` commit; complexity ≥7 → one run of the tests they can affect, not Phase 6 again.
 - ESCALATE → one more implementation round on the unresolved findings; still ESCALATE → it is a stop
   condition (blocked): show the findings and ask whether to continue, go back, or accept with the risk
   recorded in Notes.

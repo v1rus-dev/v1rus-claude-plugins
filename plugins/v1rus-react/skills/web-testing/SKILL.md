@@ -57,8 +57,8 @@ A route handler is testable directly by calling it with a `Request` and assertin
 - **Stub at the network boundary with MSW**, not by mocking the fetch module or the query hook. Mocking
   the hook tests the mock; stubbing the transport exercises the real fetcher, the real schema validation
   and the real error mapping — which is where the bugs are.
-- Handlers live in one place and are overridden per test for the error and empty cases. **Cover the
-  failure path for every load**: a suite with only happy paths tests nothing that breaks in production.
+- Handlers live in one place and are overridden per test for the error and empty cases. In what is
+  worth a test **include the failure path**: a suite with only happy paths tests nothing that breaks in production.
 - Assert the request where it matters (the right body, the right query) — a mutation that silently sends
   the wrong payload passes every render assertion.
 
@@ -92,7 +92,7 @@ A route handler is testable directly by calling it with a `Request` and assertin
 - Do not test the framework or the library — that a `Link` navigates or a query hook caches is not your
   test.
 - Do not add a test that only exercises a move, a rename or a repackaging with no behaviour change
-  (`v1rus-core:v1rus-workflow`, "public-API coverage").
+  (`v1rus-core:v1rus-workflow`, "Which tests are worth writing").
 
 ## Running
 

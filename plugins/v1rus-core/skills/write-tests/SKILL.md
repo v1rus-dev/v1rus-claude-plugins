@@ -15,6 +15,9 @@ delegates to the `v1rus-core:test-writer` agent, which loads the stack's convent
 (Kotlin or Swift). UI targets (Compose / SwiftUI) are out of
 scope — no device/UI tests. The skill's job is discovery, planning, delegation, and verification.
 
+**What deserves a test** is defined once, in the `v1rus-workflow` skill (*Which tests are worth writing*): critical behaviour and found bugs, no duplicates, nothing for
+simple code, also when the request says "increase coverage" (say what you left out and why). An explicit list from the developer wins.
+
 **Author-fixes-broken-tests rule** — see the `v1rus-workflow` skill, *author fixes broken tests*. Skipping or `@Ignore`-ing without a tracked follow-up issue is not allowed.
 
 **Disambiguation:**
@@ -46,9 +49,8 @@ Check standard test locations — Kotlin: `src/test/`, `src/androidTest/`, `src/
 
 ### 1.4 Identify untested code
 
-**Skip in Regression Mode.** Compare the public API surface against existing test coverage: no references → fully untested; partial references missing edge cases → partially tested; comprehensive coverage → skip.
-
-Public-API coverage gate — see the `v1rus-workflow` skill, *public-API coverage*.
+**Skip in Regression Mode.** List the critical behaviour of the target, then look for a test at any level that already proves it (a caller's test counts): none → a gap; some
+harmful failure missing → a gap for that case only; proved → skip. Simple code is not a gap.
 
 ### 1.5 Check for existing test plan
 
@@ -92,18 +94,18 @@ Other ecosystems (Java-only, JS/TS, Rust, etc.) are out of scope for `write-test
 
 **Normal Mode:**
 
-For each untested or partially tested class/function, determine:
+For each gap in critical behaviour, determine:
 
-- **What to test:** public API, edge cases, error paths, state transitions
+- **What to test:** the behaviour, and the failures that can really happen and would do harm
 - **Test type:** unit (isolated, mocked dependencies) or integration (real collaborators)
 - **Dependencies to mock/fake:** which collaborators need test doubles
-- **Input scenarios:** happy path, boundary values, null/empty, error conditions
+- **Input scenarios:** the fewest that prove it
 
 ### 3.2 Prioritize
 
 **Skip this phase in Regression Mode** — a regression scenario is always a single focused test case; no prioritization is needed.
 
-Test priority — see the `v1rus-workflow` skill, *test priority framework*. If the target is large (more than 5 classes to test), present the list with a one-line note on each (complexity, risk surface) and ask the user which to prioritize; recommend starting with the highest-complexity / highest-risk subset. If the target is small (5 or fewer classes), proceed without asking.
+Priorities — see the `v1rus-workflow` skill, *Which tests are worth writing*. If the target is large (more than 5 classes to test), present the list with a one-line note on each (complexity, risk surface) and ask the user which to prioritize; recommend starting with the highest-complexity / highest-risk subset. If the target is small (5 or fewer classes), proceed without asking.
 
 ### 3.3 Lightweight plan
 
@@ -152,7 +154,7 @@ per-language requirements. Fill in the `{…}` placeholders and keep the section
 **Regression Mode only — skip in Normal Mode.**
 
 A regression test written after the fix is green "by construction" and may assert something
-that would have been green even before the fix. Before running the full test suite, verify
+that would have been green even before the fix. Before running it with the fix, verify
 the contract: the test MUST fail on the original buggy code.
 
 Steps:
@@ -185,7 +187,7 @@ Steps:
 5. **If RED** (the test's own assertion fails; a compile error is not RED) → contract verified. Record it in the
    write-tests receipt (`.claude/tasks/<slug>/write-tests.md`, append one line):
    `Regression contract: VERIFIED — test RED on revert of fix commits (<hash-1>…<hash-N>), GREEN with fix.`
-   Proceed to Phase 5.1 (full test suite).
+   Proceed to Phase 5.1.
 6. **If GREEN on buggy code** → the test does NOT capture the regression. It is structurally wrong and should not
    be salvaged; the next implementation pass needs a different approach. Delete the test this run created, by
    name; in a file that existed before, take out only the added test.
@@ -205,7 +207,7 @@ produce a false GREEN.
 
 ### 5.1 Run tests
 
-Run the test suite for the target module using the build system already in the project — Gradle (`./gradlew :module:test`), SwiftPM (`swift test`, optionally `--filter <Suite>/<method>`), or Xcode (`xcodebuild test -scheme <Scheme> -destination 'platform=macOS' -only-testing:<TestTarget>/<TestClass>/<testMethod>`). No-device unit / integration tests only — instrumented / Compose UI / device tests are out of scope.
+Run the new tests once, by filter (Regression Mode: with the tests of the fixed code), using the build system already in the project — Gradle (`./gradlew :module:test`), SwiftPM (`swift test`, optionally `--filter <Suite>/<method>`), or Xcode (`xcodebuild test -scheme <Scheme> -destination 'platform=macOS' -only-testing:<TestTarget>/<TestClass>/<testMethod>`). No-device unit / integration tests only — instrumented / Compose UI / device tests are out of scope.
 
 ### 5.2 Handle failures
 
@@ -228,7 +230,7 @@ If tests fail, classify each failure:
 
 For test bugs:
 1. Delegate the fix to `test-writer` with the failure output and the test file path
-2. Re-run the tests
+2. Re-run only what failed
 3. Repeat up to 3 times total
 
 If tests still fail after 3 attempts — produce a Coverage Diagnosis (see Phase 6.5)
