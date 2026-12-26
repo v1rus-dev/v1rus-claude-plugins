@@ -91,13 +91,34 @@ class TestCommands(unittest.TestCase):
         self.assertTrue(tc.runs_whole("bash -lc 'cd /repo && pytest -x'", "pytest"))
         self.assertFalse(tc.runs_whole("cat > notes.md <<'EOF'\npytest\nEOF\ngit add notes.md; git commit -m 'run pytest'", "pytest"))
 
+    def test_shell_plumbing_is_no_test_run_and_hides_none(self):
+        guards = ('test -n "$DB_URL"', "test -d dir", "[ -x scripts/test.sh ]", "[[ -f tests/a.sh ]]", "cd tests", "export TEST=1", "set -euo pipefail",
+                  "bash -n scripts/demo-e2e.sh", "sh -eun scripts/test.sh", "command -v pytest >/dev/null", "which jest", "node --check tests/run.test.js",
+                  "cargo nextest --version", "! test -e x", "source scripts/test-env.sh")
+        whole, one = "cargo nextest run --workspace", "cargo nextest run -p a one_test"
+        for g in guards:
+            self.assertFalse(tc.runs_tests(g), g)
+            self.assertFalse(tc.runs_tests(g + " && cargo check -p x"), g)
+            self.assertTrue(tc.runs_tests(g + " && " + one), g)
+            self.assertFalse(tc.runs_whole("%s && %s" % (g, one), "%s && %s" % (g, whole)), g)
+            self.assertFalse(tc.runs_whole(g + " && ./other.sh", g + " && ./ci.sh"), g)
+        for g in ('test -n "$DB_URL"', "export TEST=1", "bash -n scripts/demo-e2e.sh"):
+            self.assertTrue(tc.runs_whole(whole, "%s && %s" % (g, whole)), g)
+            self.assertTrue(tc.runs_whole("%s && %s" % (g, whole), whole), g)
+            self.assertTrue(tc.runs_whole("./ci.sh | cat", g + " && ./ci.sh"), g)
+            self.assertFalse(tc.contains("%s && %s" % (g, whole), "%s && %s" % (g, "./e2e.sh")), g)
+        self.assertFalse(tc.runs_whole("cd /x/b && ./ci.sh", "cd /x/a && ./ci.sh"))
+        for cmd in ("if [ -d a ]; then cargo check; else cargo test; fi", "./test", "scripts/test -x", "bash scripts/test.sh -n", "bash -c 'test -d a && pytest'"):
+            self.assertTrue(tc.runs_tests(cmd), cmd)
+
     def test_slow_tests_chosen_by_an_option_are_not_in_the_suite(self):
         for suite, slow in (("cargo test --workspace", "cargo test --workspace -- --ignored"), ("go test -short ./...", "go test ./..."),
                             ("cargo nextest run", "cargo nextest run --run-ignored=only"), ("go test ./...", "go test -tags=slow ./..."),
-                            ("pytest", "pytest --runslow"), ("npm test", "npm run e2e"), ("./gradlew check", "./gradlew connectedCheck")):
+                            ("pytest", "pytest --runslow"), ("npm test", "npm run e2e"), ("cd app && npm test", "cd e2e && npm test"),
+                            ("./ci.sh", "export SLOW=1 && ./ci.sh"), ("pytest", "RUN_SLOW=1 pytest"), ("./gradlew check", "./gradlew connectedCheck")):
             self.assertFalse(tc.contains(suite, slow), slow)
         for suite, slow in (("ruff check . && pytest && pytest --runslow", "pytest --runslow"), ("npm test", "npm test"), ("./ci.sh && ./e2e.sh", "./e2e.sh"),
-                            ("npm test && npm run e2e", "npm run build && npm run e2e")):
+                            ("npm test && npm run e2e", "npm run build && npm run e2e"), ("npm test && cd e2e && npm test", "cd e2e && npm test")):
             self.assertTrue(tc.contains(suite, slow), slow)
 
     def test_a_wrapper_gives_itself_away_by_its_output(self):
