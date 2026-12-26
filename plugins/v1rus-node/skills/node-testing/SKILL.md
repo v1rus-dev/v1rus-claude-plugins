@@ -135,8 +135,8 @@ const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
 ## What not to test
 
 Nest's own wiring, the ORM's query builder, `class-validator`'s decorators, and getters. A test that
-would only fail if a framework changed is maintenance with no signal. The public-API coverage floor
-and what counts as trivial are `v1rus-core:v1rus-workflow`, "public-API coverage".
+would only fail if a framework changed is maintenance with no signal. What deserves a test at all is
+`v1rus-core:v1rus-workflow`, "Which tests are worth writing".
 
 ## Running
 

@@ -50,6 +50,9 @@ record:
 Also flag: acceptance criteria that cannot actually be checked; "handle / wire / update
 appropriately" hand-waving; missing failure modes; a task that hides days of work.
 
+Missing tests are a gap only for critical behaviour (*Which tests are worth writing*, `v1rus-workflow` skill); never ask for tests of simple code, tests
+after every step or a separate test task.
+
 Cap 15 items, ordered by how badly each would derail implementation.
 
 ## Output

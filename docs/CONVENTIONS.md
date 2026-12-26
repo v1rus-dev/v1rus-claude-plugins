@@ -15,6 +15,7 @@ plugins/v1rus-<name>/
   .lsp.json                    optional LSP servers (v1rus-rust: rust-analyzer)
   commands/<command>.md        v1rus-core only: /feature, /bugfix, /review, /mvp-init, /mission, mission-step
   scripts/v1rus-mission        v1rus-core only: the mission runner (stdlib Python)
+  scripts/test-commands.py     v1rus-core only: tells a command that runs tests from a build, for any stack (loaded by the runner, v1rus-accept and mission-hooks.py)
   scripts/v1rus-clean          v1rus-core only: removes old files of finished missions and reports (stdlib Python; also a SessionStart hook)
   scripts/v1rus-accept         v1rus-core only: acceptance checks, records and reports (stdlib Python; `scripts/accept-patterns.json` holds the per-language test patterns)
   scripts/v1rus-opendesign     v1rus-core only: starts a local OpenDesign and orders screens (stdlib Python)

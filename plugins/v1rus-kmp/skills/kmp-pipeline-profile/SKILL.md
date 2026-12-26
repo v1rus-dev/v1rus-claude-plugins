@@ -105,7 +105,7 @@ raw value.
 - Doubles: **handwritten fakes**, no mocking libraries. Reuse the project's existing fakes package
   before writing a new fake.
 - API tests use Ktor **`MockEngine`**; storage tests use the project's in-memory fake.
-- Naming: one test class per production class, `<ProductionClass>Test`.
+- Naming: a class that has tests has one test class, `<ProductionClass>Test`.
 - Out of scope for the pipeline's test phases: Compose UI tests — say so explicitly in the plan.
 - Detail: `kmp-testing`.
 

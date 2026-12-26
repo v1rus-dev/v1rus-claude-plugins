@@ -169,7 +169,7 @@ dispatches the reload event. The `AppBar` is hoisted **outside** the state `swit
 works while loading and while failed. One effect (`ShowMessage`) travels on the effect stream so the
 pattern exists from the first screen. The bloc holds no `BuildContext`.
 
-Slice tests — `bloc_test` on loading→content and loading→error, a widget test per state — are written when the complexity band calls for them (`v1rus-workflow`); the state coverage above is required either way.
+Slice tests — `bloc_test` on loading→content and loading→error of the critical path — are written when the complexity band calls for them (`v1rus-workflow`); the state coverage above is required either way.
 
 ## 8. Project `CLAUDE.md` inputs
 

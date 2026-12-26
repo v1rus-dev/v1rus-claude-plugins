@@ -88,7 +88,9 @@ The critic rejects, as blockers or majors, plans that try to pass without substa
 - **Hand-waving verbs** — "handle errors appropriately", "wire it up", "update the relevant files",
   "as needed" with no concrete target. Demand the actual file, contract, or behaviour.
 - **Unfalsifiable acceptance** — any task `check` that a human has to judge ("looks right", "works
-  well"). Demand a test name, grep, or build target.
+  well"). Demand a build target, a grep, or the test of critical behaviour.
+- **Too many tests** — tests of simple code, a second test of what one already proves, test runs after every task, tasks only for tests
+  (`v1rus-workflow` § Which tests are worth writing, § When tests run). Demand they go; never demand more tests than that.
 - **Missing failure modes** — happy path only. Demand the error/edge/empty/concurrent cases the
   change can hit.
 - **Invisible scope** — a one-line task that hides a subsystem. Demand it be split or sized

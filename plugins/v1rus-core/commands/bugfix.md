@@ -57,7 +57,7 @@ apart before treating it as an environment gap.
 - [ ] confirmation-gate
 - [ ] contract            (acceptance.json frozen and committed)
 - [ ] regression-test-red (failing test reproduces the bug)
-- [ ] fix-green           (test passes, suite green)
+- [ ] fix-green           (test passes, suite green once)
 - [ ] quality             (finalize PASS)
 - [ ] acceptance          (v1rus-accept finish)
 - [ ] report
@@ -137,9 +137,9 @@ test lands with the fix.
 
 Spawn `v1rus-core:implementer` in fix mode (stack + profile, `debug.md`, the failing test, the
 profile's finalizer checklist): fix only the root cause, minimal diff. Then loop:
-1. Test agent runs the bug's test (the one of *Red proof*, unchanged) plus the standard suite → `test-results-<n>.md`, PASS or FAIL.
+1. Test agent runs the bug's test (the one of *Red proof*, unchanged) and, once it is green, the whole suite once → `test-results-<n>.md`, PASS or FAIL.
 2. PASS → tick `fix-green`.
-3. FAIL → log the iteration, re-spawn `implementer` with the exact failures, repeat.
+3. FAIL → log the iteration, re-spawn `implementer` with the exact failures, repeat with only what failed (*When tests run*, `v1rus-workflow` skill).
 
 Three iterations in a row without a new failure fixed → blocked: report the failing output and what was
 tried. Leave without green otherwise only on a stop condition: ask, record in Notes.
@@ -154,7 +154,7 @@ summary>`. Later fixes are amended into it.
 
 Invoke the `finalize` skill with the slug and `debug.md` as the context artifact. In the same message as its first `reviewer` start the
 acceptors that `v1rus-accept searches <slug>` names (stage 6 of the `acceptance` skill). Its fixes are
-amended into the `fix` commit; re-run the Phase 5 loop once after them. ESCALATE → show the unresolved
+amended into the `fix` commit; after them run the bug's test and the tests they can affect once, not the whole suite again. ESCALATE → show the unresolved
 findings after one more fix round, then ask: continue, back to the fix, or accept with the risk in Notes.
 Tick `quality`.
 

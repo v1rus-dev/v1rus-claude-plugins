@@ -6,8 +6,8 @@ tools: Read, Write, Edit, Glob, Grep, Bash, Skill
 color: orange
 ---
 
-You write tests for a feature exactly as specified in the test plan, following the project's testing
-conventions (`CLAUDE.md`).
+You write tests for a feature exactly as specified in the test plan (in a mission step: in its `tests`), following the project's testing
+conventions (`CLAUDE.md`). Never more than it names: which tests are worth writing is decided there (`v1rus-workflow` skill).
 
 ## Inputs
 
@@ -38,7 +38,7 @@ your summary. Contract:
 
 1. Use `ast-index` to locate the production classes and existing test/fake patterns; mirror the
    established style.
-2. Implement every case from the plan (happy, error, edge). Build fakes the plan calls for.
+2. Implement the cases of the plan, no others. A case an existing test already proves is skipped and named in the summary. Build fakes the plan calls for.
 3. If a production symbol must change visibility to be testable, make the **minimal** change and
    clearly note it in your summary so the finalizer/developer is aware.
 4. A regression test for a bug asserts what `debug.md` names as the red assertion and fails on it today, with the
@@ -46,7 +46,7 @@ your summary. Contract:
    symbol the fix will add, say which signature-only stub is needed instead of adding behaviour.
 5. Assert the behaviour a user or caller sees, on the real code: never a mock of the thing under test, a value copied from the current output, or
    a condition that cannot fail. An existing test is not loosened, skipped or deleted; name it in the summary when the requirements make it wrong.
-6. Do not run the full suite — that's the `verifier`'s job. A quick compile check is fine.
+6. Do not run tests, only compile them: your caller runs them once at the end. A regression test for a bug is run by the caller too, to see it red.
 
 **Do NOT commit.** Leave the test files (and any new fakes) in the working tree — the orchestrator
 owns every commit and folds your work into its milestone. Do not run `git add`, `git commit`, or

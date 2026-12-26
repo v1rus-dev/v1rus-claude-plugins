@@ -73,6 +73,13 @@ one independent look, about a minute, no contract and no pages:
 Nothing is committed for it. A task that grows (several criteria, a migration, a new screen flow) belongs in `/feature`: say so.
 `"look": false` in `.claude/acceptance.config.json` turns it off for a project.
 
+## Tests in the contract
+
+A check names the narrowest test of its criterion; the whole suite belongs to the end of a milestone and of the task (*When tests run*, `v1rus-workflow`
+skill). In a mission the runner runs it: `validate` and `freeze` refuse a check that runs it again in another form. A criterion about the whole suite itself has exactly the
+command of `suite` or `slow` in `mission.json`; that run then counts for the runner, for every check with the same command and for a later `run` on the same code,
+and `slow` waits for the end of the mission. No criterion is dropped for it.
+
 ## Starting the acceptor
 
 Always a new `v1rus-core:acceptor`, never a continued one, never you in its place: if the agent cannot run, the task is blocked. The

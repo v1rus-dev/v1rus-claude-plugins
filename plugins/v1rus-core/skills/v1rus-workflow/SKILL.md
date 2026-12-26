@@ -1,7 +1,7 @@
 ---
 name: v1rus-workflow
 description: |-
-  v1rus gates and testing strategy for code-modifying work: preparation, quality, acceptance and PR gates, complexity bands (tests from 7 up), the L0–L2 pyramid and routing by task type. Load before coding, when deciding on tests, or before calling work done.
+  v1rus gates and testing strategy for code-modifying work: preparation, quality, acceptance and PR gates, complexity bands (tests from 7 up), when tests run and which are worth writing, the L0–L2 pyramid, routing by task type. Load before coding, when deciding on tests, or before calling work done.
 ---
 
 # Workflow and testing
@@ -53,7 +53,9 @@ fix always gets a regression test that fails before the fix.
 |---|---|---|
 | 1–6 | build-only | L0 build + L1 static analysis + `finalize`. No tests written. |
 | 7–8 | tested | + L2 unit/integration tests on the changed behaviour, written and run |
-| 9–10 | critical | + full unit/integration coverage + requirements and plan reviewed + the relevant `expert-reviewer` lenses |
+| 9–10 | critical | + the failure paths of that behaviour + requirements and plan reviewed + the relevant `expert-reviewer` lenses |
+
+The band says whether tests are written, *Which tests are worth writing* says which.
 
 "Simple" is expressed by a low score, never by skipping the strategy. Skipping it entirely needs a
 real reason (no code at all).
@@ -62,17 +64,42 @@ real reason (no code at all).
 **L1** static analysis (lint, types, review, dependency audit) → **L2** unit/integration tests.
 L0 gates everything; no code change → no L0.
 
-**Public-API floor (bands ≥7 only).** A modified public symbol (Kotlin non-`internal`/`private`,
-Swift `public`/`open`, TS `export`) must be exercised by a test. Trivial, no test: pure data
-carriers, logic-free builder DSLs, re-exports. A move/rename/import-only change is not a
-modification. Matching: `Foo` ↔ `FooTest`/`FooTests`/`Foo.test`, else the symbol in a test of the
-same module, else `@CoveredBy("...")`; no match → write a test or annotate trivial before
-`finalize` passes.
+## Which tests are worth writing
 
-**Priorities:** P0 release-critical (crash, data loss, security, payment, auth); P1 one test per
-AC-N, named after it; P2 one happy path per surface; P3 edges (boundaries, empty, locale/time
-zone, large input, races). For a pure-logic surface (API, library, CLI) cover input validation,
-state transitions and error paths — the default shape.
+The single definition; plans, reviews and agents refer to it and never ask for more.
+
+- **Critical behaviour**: what costs the user or the business when it breaks unnoticed. Money, login and permissions, data that can
+  be lost or corrupted, the main scenario of an acceptance criterion, state and concurrency that are easy to get wrong, a
+  public contract others build on.
+- **A found bug** keeps its regression test, at any complexity.
+- **No duplicates**: what another test already proves, at any level, gets no second one. A test of the caller covers the callee.
+- **Simple things get no test**: getters, plain mappers, delegation, data carriers, DI wiring, constants, layout. No test per class, per
+  method or per criterion for its own sake.
+- Failure and edge cases are planned when they can really happen and would do harm, not to complete a matrix.
+
+**Public API (bands ≥7).** A modified public symbol with critical behaviour is exercised by a test, its own or a caller's. Everything
+else in a public API is simple by the rule above and needs neither a test nor an annotation.
+
+**Priorities** order the tests that are worth writing: P0 crash, data loss, security, payment, auth; P1 the main scenario of a criterion; P2 the rest.
+
+## When tests run
+
+The single definition too. The point: each test run answers a new question; the same answer is not bought twice.
+
+| Moment | What runs |
+|---|---|
+| in the middle of the work | compile, lint. No tests |
+| the end of a step (the end of a piece of work) | once: the build, and only the tests of the critical behaviour this step changed. Nothing critical → no tests |
+| a red test | fix it, then rerun only what failed |
+| the end of a milestone (a task without milestones: after the implementation) | the whole suite, once |
+| after fixes of a review | only the tests these fixes can affect, not the whole suite again |
+| the end of a mission (a task without milestones: before it is reported) | the whole suite and the slow tests (device, end-to-end, load), once, mandatory |
+
+- A task without milestones has one whole-suite run for both ends when nothing but review fixes came in between; the slow tests it has
+  run in that same pass, or are reported as not run.
+- The red run of a regression test before the fix is a proof, not a test run in the middle of the work: it stays.
+- In a mission the runner runs the suite and the slow tests itself; sessions never do. A plan states them in `mission.json` (`feature-pipeline` skill, 3a).
+- Less running never means less proof: the ends are mandatory, a test is never weakened, and what did not run is reported as not verified.
 
 **Author fixes broken tests in the same run — non-negotiable.** `@Ignore`/`xit`/`t.Skip` only with
 a tracked-issue link in the annotation. No "merge red", no "fix later".
@@ -80,10 +107,9 @@ a tracked-issue link in the annotation. No "merge red", no "fix later".
 **Disposable checks** are fine below complexity 7 and for a one-off check of a migration or
 temporary behaviour: they prove the criterion once and never enter the repository (`acceptance` skill). "No tests written" never means "not proved". Different from the rule above: that one is about others' tests you broke.
 
-**Re-run scope.** Logic, behaviour or signature change → the affected module's tests.
+**Re-run scope.** When a run is due (*When tests run*): logic, behaviour or signature change → the tests it can affect.
 No-logic change (annotations, rename/move, imports, dead code, comments, string resources) → a
-compile is enough. Config/markdown only → nothing. Batch review fixes and verify once; full suite
-only after the main implementation, after a large change, and before the PR.
+compile is enough. Config/markdown only → nothing. Batch review fixes and verify once.
 
 **Test infrastructure is the project's.** Runner, task names and commands come from the project's
 `CLAUDE.md` or build config. Otherwise infer from root markers (`build.gradle*`, `Package.swift`,
@@ -124,9 +150,8 @@ Below band 7 the "tests" column is dormant: verification is build + static analy
 
 Tests are written when the coverage approach is clear (a natural boundary: pure function, API
 contract) **and** the cost fits the task (no building test infrastructure from scratch for a small
-change). Otherwise record the reason in the plan. This governs discretionary scope only; it does
-not lift the public-API floor — a prohibitive public symbol becomes a tracked exception
-(`@Ignore` with an issue), never a silent skip.
+change). Otherwise record the reason in the plan: critical behaviour that cannot be tested is reported as not verified, never
+skipped silently.
 
 Lower verification cost at planning time: a sample/sandbox app or harness for surfaces that are
 hard to reach; logic extracted to a unit boundary instead of driving it through UI; temporary
@@ -148,5 +173,5 @@ changed system behaves identically.
 - **Feature:** preparation (a short plan in the session, or `/feature`, which triages) → implement on
   a `feature/*` branch → quality → acceptance → push the branch; PR only when asked.
 - **Bug fix:** repro in `.claude/tasks/<slug>/debug.md` → failing test → fix → quality → acceptance
-  (regression test + suite) → push the branch; PR only when asked. The regression test is skipped only through the
+  (regression test) → push the branch; PR only when asked. The regression test is skipped only through the
   testability rule, as a tracked exception.

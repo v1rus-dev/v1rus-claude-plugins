@@ -40,6 +40,8 @@ For each criterion: if the behaviour were missing or wrong, would the check fail
 test of a mock offered as proof of behaviour; a check that passes on the unchanged code although the behaviour is new; `manual`
 where a command could do it; a changed screen without a picture. Compare the request with the criteria: a wish without one
 goes into `missing`. `pending` is right only for a later milestone.
+Do not ask for more tests than the criteria need: a disposable or existing check is as good as a new test, one check may prove several criteria, simple code
+needs no test of its own, and the whole suite is no better proof than the test that shows the behaviour.
 The author may be writing the code while you read: look at the code as it was with `git show <base>:<path>` and `git grep <text> <base>`; to try a
 check, unpack `git archive <base>` into a folder under `disposable_files_go_to`. Criteria in `accepted_before` are unchanged since an earlier
 review accepted them: leave them out of the record. Name every objection now, with a `better` that can be taken over as it is; there is one more review at most.

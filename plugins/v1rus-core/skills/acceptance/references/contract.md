@@ -34,7 +34,8 @@ Criterion texts stay in the requirements; the two sets of ids must be equal.
 | `pending` | — | missions only, names the `milestone` that fills it |
 
 - **A check must fail when the behaviour is missing.** A build, a linter or a text search proves none. Name the narrowest
-  command that shows the behaviour; the full suite belongs to the quality gate.
+  command that shows the behaviour, not the whole suite. In a mission only a criterion about the whole suite itself runs it, with exactly the command of `suite` or
+  `slow` in `mission.json` (put a JUnit report option there, not here) and the same `expect` in every such check: one run serves them all and the runner.
 - `output`: a Python `re.search` over stdout and stderr together, case-sensitive, `.` stops at a line end; the exit code must be 0 as well.
   `match` of `red`: the same, or the literal text. A text that also appears when nothing ran ("OK" of an empty suite) proves nothing: match the count or the value.
 - A command that ends in `|| true`, `; true`, `; exit 0` or `; echo …`, background commands and commands the guards refuse are rejected; so is one

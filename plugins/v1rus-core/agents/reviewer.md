@@ -62,7 +62,8 @@ Maintainability and clarity of the changed code.
 - Missing error handling — swallowed exceptions, silent failures
 - Unclear contracts — public API without documentation for non-obvious behavior
 - Dead code introduced by the change
-- New business logic covered by tests? — check that at least one test exists for new logic
+- Critical behaviour without any test (money, login, data loss, the main scenario of a criterion, a fixed bug)? Simple code without a test is no finding;
+  a test that repeats what another proves is one (minor). In a build-only task (complexity up to 6) only a bug fix needs its test
 
 ### 5. Consistency
 Does the new code fit with the existing codebase?

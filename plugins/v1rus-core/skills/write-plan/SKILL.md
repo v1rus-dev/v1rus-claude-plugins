@@ -125,7 +125,8 @@ fill every placeholder. Shape:
   § Baseline).
 - **`tasks.md`** — ordered list `T-N`, each with: short title, dependencies (`after: T-…`), the
   files it touches, and **acceptance** in Given/When/Then or "THE SYSTEM SHALL …" form, plus the
-  check that proves it (test name, grep, build target). Tasks are small enough to implement and
+  command that shows it still holds together: a build or lint target, or a grep. `tests:` names the critical behaviour of this task that gets a test, or `none`
+  (*Which tests are worth writing*, `v1rus-workflow` skill); no test run after every task and no tasks only for tests. Tasks are small enough to implement and
   verify in one focused pass.
 - **`progress.md`** — initialize with every `T-N` as an unchecked box and an empty Learnings log.
 
@@ -209,7 +210,7 @@ On `review_verdict: escalate`, do not flip to `approved`. Retire (delete) the st
 Keep `progress.md` as the live execution ledger: as each `T-N` completes, check its box and append a
 one-line learning. Execute the tasks in order: small ones in the main session, long multi-file ones
 through `v1rus-core:implementer`, long builds and test runs through `v1rus-core:verifier`; each task
-ends with its `check`. Then `write-tests` where the band calls for it, `check`, and `finalize`.
+ends with its `check` and one run of the tests it names, if any. After the last task `check` with the whole suite, once, then `finalize`.
 
 See [`references/output-layout.md`](references/output-layout.md) for path conventions, the
 confirmation message, gitignore notes, and the hand-off rules (do-not-auto-invoke, the toolbox model,

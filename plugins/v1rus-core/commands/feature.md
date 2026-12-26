@@ -138,4 +138,4 @@ inputs and outputs, endpoints, edge cases, error / empty / loading states; the d
 ## Phase 3 — Hand off
 
 Invoke the `feature-pipeline` skill with the `<slug>`; it runs plan → design? → confirmation gate →
-development → tests → verify → quality → acceptance → report. The task is finished when `v1rus-accept finish` says so, not before.
+development → tests of critical behaviour → verify → quality → acceptance → report. The task is finished when `v1rus-accept finish` says so, not before.

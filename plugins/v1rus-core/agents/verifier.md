@@ -30,7 +30,8 @@ naming the task names you need.
 
 ## What to run
 
-1. Tests for the affected modules. Every test must be green.
+1. The tests your prompt names: the whole suite, or only those a change can affect. No scope given → the tests of the affected modules. Every test must be
+   green. Run each once; on a repeat after a fix only what failed. When which run is due: `v1rus-workflow` skill, *When tests run*.
 2. The project's configured static analysis (lint, detekt, …) for the code under change. Report
    errors; report warnings only when the project treats them as failures.
 

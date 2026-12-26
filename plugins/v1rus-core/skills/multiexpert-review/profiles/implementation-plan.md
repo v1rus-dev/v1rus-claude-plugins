@@ -51,7 +51,7 @@ Reject — as **critical** (blocks implementation) or **major** — any of these
 - **Hand-waving verbs** — "handle errors appropriately", "wire it up", "update the relevant files",
   "as needed" with no concrete target. Demand the actual file, contract, or behaviour.
 - **Unfalsifiable acceptance** — a task whose `check` needs human judgement ("looks right", "works
-  well"). Demand a test name, grep, or build/lint target.
+  well"). Demand a build/lint target, a grep, or the test of critical behaviour.
 - **Missing failure modes** — happy-path only. Demand the error / edge / empty / concurrent cases
   the change can actually hit.
 - **Invisible scope** — a one-line task hiding a subsystem or days of work. Demand it be split or
@@ -68,9 +68,10 @@ the `evaluate-dependency` skill):
 
 - **Complexity score** — the plan must carry a complexity score (1–10) with its band. Flag a score
   that looks **gamed low** to dodge tests (e.g. multi-module behavioural change scored ≤6). At
-  complexity **≥7** the verification section must include **L2 unit/integration tests on the changed
-  behaviour**, and every modified **public** symbol must be covered (or annotated trivial) — a
-  ≥7 plan with no test coverage of changed public behaviour is a blocker.
+  complexity **≥7** the plan must name the **critical behaviour** it changes and an L2 test for it; critical behaviour with neither a test nor a reason is a blocker.
+  `none` with a reason is a valid answer for everything else.
+- **No more tests than the policy** (`v1rus-workflow` skill, *Which tests are worth writing*, *When tests run*) — never ask for tests of simple code, per
+  class, per method or per symbol. Tests of simple code, duplicates, test runs after every task and tasks only for tests are a **major** finding: demand they go.
 - **Testing strategy** — pyramid is **L0–L2 only** (build / static / unit-integration). A plan that
   proposes device / UI / E2E / manual-runtime verification, or treats it as required, is wrong —
   that tier is out of scope; flag it.

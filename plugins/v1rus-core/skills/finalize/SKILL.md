@@ -125,16 +125,17 @@ lines):
 ≥ 1 narrow or ≥ 2 broad → full security lens. Exactly one broad → scoped prompt naming the surface
 ("audit the network layer for regressions only"). `--skip-security-review` disables both triggers.
 
-**Coverage audit.** Fires when the diff adds public API without a matching test, the test plan
-(`docs/testplans/<slug>-test-plan.md`) declares TCs not implemented, data-layer / repository /
-service / use-case files change without tests, or `--coverage-audit`. Skipped on a trivial diff,
+**Coverage audit.** Looks only for critical behaviour without any test (*Which tests are worth writing*, `v1rus-workflow` skill). Fires when the test plan
+(`docs/testplans/<slug>-test-plan.md`) declares TCs not implemented, the diff changes such behaviour without a test, or `--coverage-audit`. Skipped on a trivial diff,
 `--skip-coverage-audit`, or when the module has no test infrastructure (then file a follow-up; never
 skip silently). Run `test-writer` with a coverage-audit prompt (no UI or device tests): it
-cross-references TCs and public API against tests, writes the missing ones, re-runs `/check`, and
-writes `.claude/tasks/<slug>/coverage-audit.md` with `Verdict: PASS | GAPS_RESOLVED | ESCALATE`, a TC
-table and a public-API table. ESCALATE (no viable test after 3 attempts, or untestable) is a BLOCK.
+cross-references TCs and the critical behaviour of the diff against existing tests at any level, writes the missing ones, nothing for simple code, and
+writes `.claude/tasks/<slug>/coverage-audit.md` with `Verdict: PASS | GAPS_RESOLVED | ESCALATE` and a table of both. The round's test run covers them. ESCALATE (no viable test after 3 attempts, or untestable) is a BLOCK.
 
-## `/check` after every fix
+## `/check` after the fixes of a phase
+
+It builds and lints. Tests run once per round, after its last fix, and only those the round's fixes can affect; the whole suite is not run here
+(*When tests run*, `v1rus-workflow` skill). Where a phase above says `/check`, this is meant.
 
 On FAIL: one narrow repair attempt (code that passed `/check` once and broke means the fix was wrong).
 Still failing → revert the fix; the finding stays BLOCK for the round. Never relabel a reverted

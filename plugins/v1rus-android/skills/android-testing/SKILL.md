@@ -35,7 +35,7 @@ Consequences to hold on to:
   and the version catalog and use what is already wired; a project that runs on JUnit 4 stays on JUnit 4.
   Never add a second test framework, a runner, or a Gradle plugin to a module to bring in the generation
   you personally prefer — that is a dependency change and goes through the `evaluate-dependency` gate.
-- **One test class per production class**, named `<ProductionClass>Test`, in the mirrored package.
+- **A class that has tests has one test class**, named `<ProductionClass>Test`, in the mirrored package.
 
 ## No mocking libraries — handwritten fakes
 

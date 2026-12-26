@@ -103,8 +103,8 @@ codes (backend); commands, flags, output format and exit codes (cli); the export
 
 ## Verification
 
-In order; an earlier failure makes the later ones meaningless. Scope with `-p <crate>` while
-iterating, the whole workspace at acceptance; feature matrix and targets from the project's `CLAUDE.md`.
+In order; an earlier failure makes the later ones meaningless. While iterating only `cargo check -p <crate>`; which tests run
+when is *When tests run* in `v1rus-core:v1rus-workflow`; feature matrix and targets from the project's `CLAUDE.md`.
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets --locked -- -D warnings` (embedded crates: their target,
@@ -117,8 +117,9 @@ iterating, the whole workspace at acceptance; feature matrix and targets from th
 
 `v1rus-core:verifier` runs the full set. While coding run `cargo check -p <crate>` after a coherent piece
 of work, not after every edit. The `v1rus-rust` hook runs clippy + tests on changed crates once, before the
-session stops; it does not replace acceptance and is off in a mission. There a step's `check` is
-`cargo check -p <crate> --all-targets` plus the crate's tests, a milestone's `check` runs 1–3 over the workspace. Never read `target/`.
+session stops; it does not replace acceptance and is off in a mission. In `mission.json` a step's `build` is
+`cargo check -p <crate> --all-targets` (or `cargo clippy` with the same scope), without tests; `suite` is 1–3 over the workspace; `slow` holds ignored, device, load and
+other long tests. A step's `tests` names a filter: `cargo nextest run -p <crate> <name>`. Never read `target/`.
 
 ## Finalize stack checklist
 

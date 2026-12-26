@@ -48,8 +48,8 @@ project's `.claude/settings.json` `enabledPlugins`, which `/mvp-init` writes).
 | Stop | for packages changed in the session: `cargo clippy -- -D warnings`, then `cargo nextest run` (fallback `cargo test`; no tests for embedded crates). Failure blocks the stop once with the output; it re-runs only after the packages change again (file fingerprint, so shell writes count), at most 3 times, and releases when the model stops again without changing them (an intended red step). No clippy component: lint skipped |
 
 A package written only through shell commands is not marked changed: PostToolUse sees Write/Edit.
-The gate is off in the sessions of a mission: the runner checks each step, and the milestone's check
-runs clippy and all tests. `V1RUS_RUST_HOOKS=0` turns it off everywhere; `V1RUS_RUST_GATE_TIMEOUT`
+The gate is off in the sessions of a mission: the runner builds after each step, and the suite at the end of a
+milestone runs clippy and all tests. `V1RUS_RUST_HOOKS=0` turns it off everywhere; `V1RUS_RUST_GATE_TIMEOUT`
 (default 300 s) bounds it. A timeout gives no verdict and never blocks. Cargo runs a project's
 `build.rs` and proc macros in any build, this gate included: turn it off in a repository you do not trust.
 

@@ -21,7 +21,7 @@ tests/
 
 - The test project mirrors the source project's folders: `Application/Orders/CreateOrderHandler.cs` →
   `UnitTests/Application/Orders/CreateOrderHandlerTests.cs`.
-- One test class per production class, named `<Type>Tests`. `[Fact]` for one case, `[Theory]` with
+- A type that has tests has one test class, named `<Type>Tests`. `[Fact]` for one case, `[Theory]` with
   `[InlineData]` / `[MemberData]` for a table.
 - A test name states the behaviour and the condition, not the method:
   `Returns_not_found_when_the_order_does_not_exist`.
@@ -40,7 +40,7 @@ tests/
 - **`FakeTimeProvider` instead of waiting.** Any test containing `Task.Delay` or `Thread.Sleep` to let
   something happen is either slow or flaky, usually both — inject `TimeProvider` and advance it
   (`rules/csharp.md`).
-- Assert the **failure paths**: every `DomainError` case a use case can return gets a test. A suite of
+- Assert the **failure paths**: in a use case worth a test, the `DomainError` cases that would do harm. A suite of
   happy paths tests nothing that breaks in production.
 - Assert on the returned `Result`, not on a log call. Logging is not a contract.
 

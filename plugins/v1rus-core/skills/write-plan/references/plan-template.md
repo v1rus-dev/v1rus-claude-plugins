@@ -71,8 +71,8 @@ and correct. Mandatory output — a plan without it cannot be approved (`v1rus-w
 
 **Testing strategy (pyramid levels):** L0 build always + <levels that apply: L1 static, L2 unit /
 integration> — <one line: why these levels for this change>. The ladder tops out at L2. Tests are
-written only from complexity 7 (`v1rus-workflow` § Bands); below that, verification is build + static
-analysis + the quality gate — no tests. If a level the routing matrix marks mandatory is skipped,
+written only from complexity 7 and only for critical behaviour (`v1rus-workflow` § Bands, § Which tests are worth writing); below that, verification is build + static
+analysis + the quality gate — no tests. The whole suite runs once after the last task, the slow tests once at the end (§ When tests run). If a level the routing matrix marks mandatory is skipped,
 name it and the tracked exception (`v1rus-workflow` § Testability) — never a silent skip.
 
 > The frontmatter `spec:` field carries only the spec link for tooling; this section is the full,
@@ -105,18 +105,19 @@ is what makes autonomous execution safe.
 - after: none
 - files: `<path>`, `<path>`
 - acceptance: GIVEN <precondition> WHEN <action> THEN <observable result>   (or: THE SYSTEM SHALL <…>)
-- check: <test name / grep / build target that proves acceptance>   (satisfies AC-1)
+- check: <build or lint target / grep>   (satisfies AC-1)
+- tests: <critical behaviour that gets a test, and the command that runs only it> | none — <why>
 
 ## T-2 — <short title>
 - after: T-1
 - files: `<path>`
 - acceptance: <Given/When/Then or SHALL statement>
-- check: <how it is verified>   (satisfies AC-2, AC-3)
+- check: <build or lint target / grep>   (satisfies AC-2, AC-3)
+- tests: none — <why>
 ```
 
 Acceptance phrasing: prefer Given/When/Then for behaviour, "THE SYSTEM SHALL …" (EARS) for
-invariants/constraints. Always pair acceptance with a concrete `check` — a test name, a grep, a
-build/lint target — never "looks right".
+invariants/constraints. Always pair acceptance with a concrete `check` — a build/lint target, a grep — and `tests`, never "looks right".
 
 ---
 

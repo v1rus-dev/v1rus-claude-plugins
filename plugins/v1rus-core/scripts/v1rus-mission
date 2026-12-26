@@ -18,17 +18,19 @@ progress.md, decisions.md, failed.md, blocker.md, followups.md, history/ (commit
 
 Milestones run in order; only the active one has detailed steps (a milestone without steps gets a
 `plan:<M>` session first). Each step runs as `claude -p "/v1rus-core:mission-step <slug>"` in a new
-session; the runner verifies it itself (a new commit, no product file left uncommitted, the step's quick check,
-and after `final` every milestone check once more). With a contract (acceptance.json) it also runs the acceptance checks
-due by a milestone, and after `final` all of them; the mission is done only when `v1rus-accept finish` agrees. A step's check only shows that nothing is broken; the
-milestone's check is the proof. A step check that runs too long is stopped and runs at the end of the milestone. The same failure three times blocks the step. The branch
+session; the runner verifies it itself (a new commit, no product file left uncommitted, the step's `build`
+without tests; the whole `suite` once at the end of a milestone, and once more with the `slow` tests after `final`). A
+mission of the old format (version 2) keeps its plan: a quick `check` after each step, the milestone's `check` at its end,
+every milestone check once more after `final`. With a contract (acceptance.json) it also runs the acceptance checks
+due by a milestone, and after `final` all of them; the mission is done only when `v1rus-accept finish` agrees. A step's build only shows that nothing is broken; the
+milestone's suite is the proof. A step build that runs too long is stopped and runs at the end of the milestone. The same failure three times blocks the step. The branch
 is pushed after every finished milestone and when the mission ends or blocks, never after a single step; a
 value that looks like a secret in the task folder's unpushed commits holds the push. The runner's bookkeeping
 after a session that committed goes into that session's last commit (amend, never a pushed commit);
 otherwise it is a commit of its own. A step may split itself
 into sub-steps or report found work the plan missed; found work and failing checks queue a
-`replan:<M>` session. At the end of a milestone the runner runs its check, then (several milestones)
-a `close:<M>` session reviews the milestone diff. The runner waits out usage limits and network
+`replan:<M>` session. At the end of a milestone the runner runs the suite, then (several milestones)
+a `close:<M>` session reviews the milestone diff; after its fixes only the tests it names with `--tests` run again. The runner waits out usage limits and network
 outages, shares the computer with the other missions (see Gate: admitted by the memory and processor each was measured
 to need, with enough memory and disk before each session; Linux, macOS, Windows), resumes a cut-off session, pauses for a person when the plan grows on its own (not by a split
 or by work the developer added) or the cost cap is reached. A blocked step is parked: the steps that do not depend on it go on, and the runner stops for
@@ -48,6 +50,8 @@ import datetime as dt
 import errno
 import hashlib
 import glob
+import importlib.machinery
+import importlib.util
 import json
 import locale
 import os
@@ -69,8 +73,26 @@ try:
 except ImportError:  # Windows: no advisory locks; the pid file still guards
     fcntl = None
 
+
+
+def load_script(name):
+    """A module of this folder whose file name is not an identifier; leaves no cache next to the installed plugin."""
+    path, keep = os.path.join(os.path.dirname(os.path.abspath(__file__)), name), sys.dont_write_bytecode
+    loader = importlib.machinery.SourceFileLoader(re.sub(r"\W", "_", name), path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.dont_write_bytecode = True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+commands = load_script("test-commands.py")       # runs_tests, runs_whole, says_tests_ran
+
 WINDOWS = os.name == "nt"
-VERSION = 2
+VERSION = 3                       # a step's `build` runs no test; `suite` ends each milestone, `suite` + `slow` the mission
+OLD_VERSION = 2                   # steps and milestones with a `check` each; missions planned so run on as they were
 STEP_STATUSES = ("todo", "done", "blocked", "split")
 MILESTONE_STATUSES = ("todo", "active", "done", "blocked")
 FOUND_STATUSES = ("open", "planned", "followup", "deferred")
@@ -88,6 +110,7 @@ DEFAULT_BUDGET = {
                                   # sub-steps of a split and work the developer added are not growth
     "growth_accepts": 1,          # so often per mission the runner accepts a grown plan itself and goes on; then it pauses
     "cost_usd": 0,                # 0: no cap; else pause once the sessions cost this much
+    "step_build_min": 10,         # version 3: the same for a step's build
     "close_min_lines": 300,       # a milestone diff smaller than this is reviewed at final, not by close:<M>
 }
 PROTECTED = ("mission.json", "requirements.md", "architecture-plan.md")   # only planning sessions change them
@@ -278,7 +301,7 @@ def ac_ids(m):
 def unchecked(data):
     """Steps that name no check, nor why only a person can check them (`manual`) or nothing can yet (`later`)."""
     return [s.get("id") for s in data.get("steps") or [] if isinstance(s, dict)
-            and not any(isinstance(s.get(k), str) and s[k].strip() for k in ("check", "manual", "later"))]
+            and not any(isinstance(s.get(k), str) and s[k].strip() for k in ("build" if gated(data) else "check", "manual", "later"))]
 
 
 def strict_checks(m, st):
@@ -286,12 +309,62 @@ def strict_checks(m, st):
     return bool(st.get("strict_checks")) or not os.path.exists(m.r("runner.json"))
 
 
+def gated(data):
+    """The mission has the format that keeps tests out of the steps (version 3)."""
+    return data.get("version") == VERSION
+
+
+def step_command(data, step):
+    """What the runner runs after a step."""
+    return step.get("build" if gated(data) else "check")
+
+
+def text_of(x, k):
+    return x[k].strip() if isinstance(x.get(k), str) else ""
+
+
+def gate_errors(data):
+    """When tests run is decided by the format, not by the plan: a step names a build and which critical behaviour gets a
+    test, the mission names the suite of every milestone and the slow tests of its end, each once."""
+    errs, suite, slow = [], text_of(data, "suite"), text_of(data, "slow")
+    if not suite:
+        errs.append("missing suite (lint and all fast tests of the project; the runner runs it once at the end of every milestone and of the mission)")
+    if bool(slow) == bool(text_of(data, "no_slow")):
+        errs.append("name either slow (the slow tests, run once at the end of the mission) or no_slow: \"<why there are none>\"")
+    if slow and suite and commands.contains(suite, slow):
+        errs.append("suite contains slow: the slow tests run only at the end of the mission, take them out of suite")
+    whole = [x for x in (suite, slow) if x]
+
+    def build_only(owner, cmd):
+        if commands.runs_tests(cmd) or cmd and any(commands.runs_whole(cmd, x) for x in whole):
+            errs.append("%s runs tests (`%s`): name a compile or lint command of the touched part. The session runs the tests of its step "
+                        "once at its end, the runner runs suite at the end of the milestone" % (owner, commands.clean(cmd)[:120]))
+
+    build_only("preflight", text_of(data, "preflight"))
+    for x in data.get("milestones") or []:
+        if isinstance(x, dict) and "check" in x:
+            errs.append("%s: a milestone has no check of its own, suite is run for it; a scenario that proves it is a test in "
+                        "suite or a check of acceptance.json with this milestone" % x.get("id"))
+    for s in data.get("steps") or []:
+        if not isinstance(s, dict):
+            continue
+        sid = s.get("id")
+        if "check" in s:
+            errs.append("%s: a step has no check but build: a compile or lint command of the touched part, without tests" % sid)
+        if "build" in s and not isinstance(s["build"], str):
+            errs.append("%s: build must be a string" % sid)
+        build_only("%s: build" % sid, text_of(s, "build"))
+        if not text_of(s, "tests"):
+            errs.append("%s: missing tests: the critical behaviour of this step that gets a test, or \"none: <why>\"" % sid)
+    return errs
+
+
 def validate(data, ac=None, removed=(), strict=True):
     if data.get("version") == 1:
-        return ["mission.json version 1 is no longer supported: re-plan it as version 2 with milestones "
+        return ["mission.json version 1 is no longer supported: re-plan it as version 3 with milestones "
                 "(feature pipeline, Phase 3a)"]
     errs = []
-    if data.get("version") != VERSION:
+    if data.get("version") not in (OLD_VERSION, VERSION):
         errs.append("version must be %d" % VERSION)
     for k in ("slug", "goal", "branch"):
         if not isinstance(data.get(k), str) or not data.get(k):
@@ -308,6 +381,8 @@ def validate(data, ac=None, removed=(), strict=True):
                  and not (v is None and DEFAULT_BUDGET[k] is None) and (isinstance(v, bool) or not isinstance(v, (int, float)))]
     if "final" in data and not isinstance(data["final"], dict):
         errs.append("final must be an object")
+    if gated(data):
+        errs += gate_errors(data)
     ms = data.get("milestones")
     if not isinstance(ms, list) or not ms:
         return errs + ["milestones must be a non-empty list"]
@@ -328,7 +403,7 @@ def validate(data, ac=None, removed=(), strict=True):
         if not isinstance(x, dict):
             continue
         mid = x.get("id")
-        for k in ("title", "goal", "check"):
+        for k in ("title", "goal") if gated(data) else ("title", "goal", "check"):
             if not isinstance(x.get(k), str) or not x.get(k):
                 errs.append("%s: missing %s" % (mid, k))
         if x.get("status", "todo") not in MILESTONE_STATUSES:
@@ -412,8 +487,9 @@ def validate(data, ac=None, removed=(), strict=True):
         if sid in removed:
             errs.append("%s: reuses the id of a removed step" % sid)
     if strict:
-        errs += ["%s: needs a check (a quick project command), later: \"<why nothing can check it before the milestone "
-                 "ends>\" or manual: \"<why only a person can check it>\"" % i
+        errs += ["%s: needs a %s, later: \"<why nothing can check it before the milestone "
+                 "ends>\" or manual: \"<why only a person can check it>\"" % (
+                     i, "build (compile or lint of the touched part)" if gated(data) else "check (a quick project command)")
                  for i in unchecked(data)]
     if not errs and has_cycle(steps):
         errs.append("step dependencies form a cycle")
@@ -1736,14 +1812,14 @@ def run_check(m, b, log, cmd, label):
     return code == 0, tail
 
 
-def run_step_check(m, step, b, log):
-    """The quick check after a step: nothing is broken. -> (ok, tail). One that runs too long is not a failure:
-    it is marked `late_check` and runs at the end of the milestone. What is not proved is written down."""
-    sid, mid = step["id"], step["milestone"]
-    if step.get("check"):
-        minutes = min(b["step_check_min"], b["check_timeout_min"])
-        log("check %s: %s" % (sid, step["check"]))
-        code, tail = execute(m, step["check"], minutes)
+def run_step_check(m, data, step, b, log):
+    """The quick check after a step (version 3: its build, no tests): nothing is broken. -> (ok, tail). One that runs too
+    long is not a failure: it is marked `late_check` and runs at the end of the milestone. What is not proved is written down."""
+    sid, mid, cmd = step["id"], step["milestone"], step_command(data, step)
+    if cmd:
+        minutes = min(b["step_build_min" if gated(data) else "step_check_min"], b["check_timeout_min"])
+        log("check %s: %s" % (sid, cmd))
+        code, tail = execute(m, cmd, minutes)
         if code is None:
             step["late_check"] = True
             log("check %s stopped after %g min; it runs at the end of %s" % (sid, minutes, mid))
@@ -1753,8 +1829,11 @@ def run_step_check(m, step, b, log):
             return False, tail
         else:
             step.pop("late_check", None)
+            if gated(data) and commands.says_tests_ran(tail):
+                step["ran_tests"] = True          # finish_step has the plan corrected
     if step.get("later"):
-        append(m.p("progress.md"), "Not proved yet: %s — %s; the check of %s proves it" % (sid, step["later"], mid))
+        append(m.p("progress.md"), "Not proved yet: %s — %s; the %s of %s proves it" % (
+            sid, step["later"], "suite at the end" if gated(data) else "check", mid))
     elif step.get("manual"):
         append(m.p("progress.md"), "Not verified: %s — only a person can check it: %s" % (sid, step["manual"]))
     return True, ""
@@ -1762,11 +1841,13 @@ def run_step_check(m, step, b, log):
 
 def milestone_checks(data, mid):
     """[(command, label)]: the milestone's check, then the step checks that did not pass after their step (too
-    long, or a split step's that was red)."""
-    out = {milestone_by_id(data, mid)["check"]: "milestone %s" % mid}
+    long, or a split step's that was red). Version 3: those builds first, then the suite."""
+    out = {} if gated(data) else {milestone_by_id(data, mid)["check"]: "milestone %s" % mid}
     for s in milestone_steps(data, mid):
-        if s.get("late_check") and s.get("check"):
-            out.setdefault(s["check"], "%s, moved to the end of %s" % (s["id"], mid))
+        if s.get("late_check") and step_command(data, s):
+            out.setdefault(step_command(data, s), "%s, moved to the end of %s" % (s["id"], mid))
+    if gated(data):
+        out[data["suite"]] = "milestone %s" % mid
     return list(out.items())
 
 
@@ -1800,20 +1881,76 @@ def check_milestone(m, data, st, mid, b, log):
         log("check milestone %s: green before and nothing changed since; not repeated" % mid)
         return True, ""
     mst.pop("green", None)
+    mst.pop("proved", None)
+    # A criterion about the whole suite runs it in a clean copy: that run is the milestone's too.
+    early = accept_run(m, st, log, "--milestone", mid) if shares_suite(m, data) else None
     for cmd, label in milestone_checks(data, mid):
+        if early and ran_already(m, st, log, cmd, label):
+            continue
         ok, tail = run_check(m, b, log, cmd, label)
         if not ok:
             return False, tail
     if contracted(m):
-        ok, tail = accept_run(m, st, log, "--milestone", mid)
+        ok, tail = early or accept_run(m, st, log, "--milestone", mid)
         red = red_labels(tail)
         if not ok and red and red <= set(st.get("open_checks", [])):
             log("still open for the final session: %s" % ", ".join(sorted(red)))
+            mst["proved"] = now
             ok, now = True, None
         if not ok:
             return False, "acceptance checks due by %s:\n%s" % (mid, tail)
     if now:
+        mst["proved"] = now
         mst["green"] = now
+    return True, ""
+
+
+def shares_suite(m, data):
+    """The contract of a version 3 mission has a check that is the very command of `suite` or `slow`."""
+    if not gated(data) or not contracted(m):
+        return False
+    try:
+        with open(m.p(CONTRACT), encoding="utf-8") as f:
+            runs = {commands.clean(x.get("run")) for c in json.load(f)["criteria"] for x in c["checks"]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return any(commands.clean(data[k]) in runs for k in ("suite", "slow") if data.get(k))
+
+
+def ran_already(m, st, log, cmd, label):
+    """An acceptance run was green with this command on exactly this code."""
+    if accept(m, st, "proved", "--command", cmd)[0]:
+        return False
+    log("check %s: green in the acceptance run of this code; not repeated" % label)
+    return True
+
+
+def affected_problem(data, cmd):
+    """Why the tests a close session names for its fixes are not accepted, or None."""
+    if any(commands.runs_whole(cmd, data.get(k)) for k in ("suite", "slow")):
+        return "the whole suite is not run again after a review: name only the tests its fixes can affect"
+    if not commands.runs_tests(cmd):
+        return "`%s` does not look like a test run: name the command that runs the affected tests" % commands.clean(cmd)[:120]
+    return None
+
+
+def check_fixes(m, data, st, outcome, mid, b, log):
+    """After a milestone review (version 3): the suite was green before it, so only the tests its fixes can affect run, as the
+    session named them; the whole suite follows at the end of the mission. -> (ok, tail)"""
+    now, mst = product_state(m, data, mid), st["ms"][mid]
+    cmd, why = (outcome or {}).get("tests"), (outcome or {}).get("no_tests")
+    if not mst.get("proved") or now == mst["proved"] or not (cmd or why) or cmd and affected_problem(data, cmd):
+        return check_milestone(m, data, st, mid, b, log)
+    builds = [] if cmd else list(dict.fromkeys(step_command(data, s) for s in milestone_steps(data, mid) if step_command(data, s)))
+    for x in [cmd] if cmd else builds:
+        ok, tail = run_check(m, b, log, x, "after the review of %s" % mid)
+        if not ok:
+            return False, tail
+    if why:
+        append(m.p("progress.md"), "Not proved yet: fixes of the review of %s — no test covers them: %s; the suite at the end of "
+               "the mission runs over them" % (mid, why))
+    if now:
+        mst["proved"] = mst["green"] = now
     return True, ""
 
 
@@ -2700,7 +2837,7 @@ def run(m, clock):
             if kind in ("plan", "replan"):
                 r = finish_planning(m, st, b, verdict, note, progressed, session_step, n, clock, log)
             elif kind == "close":
-                r = finish_close(m, st, b, verdict, note, progressed, ref, clock, log)
+                r = finish_close(m, st, b, outcome, verdict, note, progressed, ref, clock, log)
             elif kind == "final":
                 r = finish_final(m, st, b, verdict, note, progressed, n, clock, log)
             else:
@@ -2745,7 +2882,7 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
         elif dirty:
             verdict, note, refused = "retry", dirty, True
         else:
-            ok, tail = run_step_check(m, step, b, log)
+            ok, tail = run_step_check(m, data, step, b, log)
             if not ok:
                 verdict, note, refused = "retry", "runner check failed:\n```\n%s\n```" % tail, True
     step["attempts"] = step.get("attempts", 0) + 1
@@ -2773,12 +2910,20 @@ def finish_step(m, st, b, outcome, verdict, note, progressed, sid, n, clock, log
                 queue = "found work the rest of %s depends on" % mid
         parent = step.get("parent")
         if parent and is_done(data, parent):
-            ok, tail = run_step_check(m, step_by_id(data, parent), b, log)
+            ok, tail = run_step_check(m, data, step_by_id(data, parent), b, log)
             if not ok:
                 step_by_id(data, parent)["late_check"] = True    # its fix must turn it green: checked with the milestone
                 append(m.p("failed.md"), "## %s — %s (runner)\n\nAll sub-steps are done but the check of %s is red; "
                        "plan the fix.\n\n```\n%s\n```\n" % (stamp(clock), parent, parent, tail))
                 queue = "check of %s red after its sub-steps" % parent
+        ran = {step_command(data, s) for s in data["steps"] if s.pop("ran_tests", None)}
+        todo = {step_command(data, s) for s in milestone_steps(data, mid) if s.get("status", "todo") == "todo"}
+        again = sorted((ran & todo) - set(st.get("told_builds", [])))
+        if again:                                 # a wrapper hid the tests from `validate`: once per command
+            st["told_builds"] = st.get("told_builds", []) + again
+            append(m.p("failed.md"), "## %s — %s (runner)\n\nThe build `%s` ran tests, by its output. Tests do not run after a step: give the "
+                   "steps still to do a command that only compiles or lints.\n" % (stamp(clock), sid, "`, `".join(again)))
+            queue = queue or "a step's build runs tests"
     elif verdict == "blocked":
         step["status"] = "blocked"
         if (outcome or {}).get("halt"):
@@ -2839,12 +2984,23 @@ def covered(data):
     return {c for x in data["milestones"] + data["steps"] for c in x.get("covers") or []}
 
 
+def extended(was, now):
+    """`now` is `was` with `&& <more>` after it, and nothing in <more> can hide a failure."""
+    more = str(now)[len(str(was)) + 4:] if str(now).startswith("%s && " % was) else None
+    return bool(more) and not re.search(r"[|;&\n]", re.sub(r"&&|\d?>&\d", "", more))
+
+
 def compare_plans(before, after, mid):
     """What a planning session of milestone `mid` may not change. -> list of errors."""
     errs = []
     for k in sorted((set(before) | set(after)) - set(PLAN_KEYS)):
-        if after.get(k) != before.get(k):
-            errs.append("%s was changed" % k)
+        was, now = before.get(k), after.get(k)
+        if k in ("suite", "slow") and gated(before) and now and (extended(was, now) or k == "slow" and not was):
+            continue                              # new code may bring tests the command does not reach yet
+        if k == "no_slow" and gated(before) and not now and after.get("slow"):
+            continue
+        if now != was:
+            errs.append("%s was changed%s" % (k, ": it may only be extended (`<%s> && <more>`)" % k if k in ("suite", "slow") else ""))
     lost = sorted(covered(before) - covered(after))
     if lost:
         errs.append("%s: covered before, now by no step or milestone" % ", ".join(lost))
@@ -2870,8 +3026,7 @@ def compare_plans(before, after, mid):
             errs.append("milestone %s: what it left unproved was dropped; name the milestone that proves it" % i)
     for i in {x.get("proved_in") for x in list(bm.values()) + list(am.values())} & set(bm) & set(am):
         was, now = bm[i].get("check"), am[i].get("check")
-        more = str(now)[len(str(was)) + 4:] if str(now).startswith("%s && " % was) else None
-        if now != was and (not more or re.search(r"[|;&\n]", re.sub(r"&&|\d?>&\d", "", more))):
+        if now != was and not extended(was, now):
             errs.append("milestone %s proves an earlier one: its check may only be extended (`<check> && <more>`, without | ; &)" % i)
     bs = {s["id"]: s for s in before["steps"]}
     as_ = {s["id"]: s for s in after["steps"]}
@@ -3014,9 +3169,9 @@ def receipt_problem(m, mid):
     return None
 
 
-def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
+def finish_close(m, st, b, outcome, verdict, note, progressed, mid, clock, log):
     """After a close:<mid> session (light finalize): its receipt must pass, then the runner re-runs the
-    milestone check."""
+    milestone check, in version 3 only the tests its fixes can affect."""
     mst = st["ms"].setdefault(mid, new_ms())
     if verdict == "blocked":
         commit_bookkeeping(m, "[%s] mission: close of %s blocked" % (m.slug, mid))
@@ -3033,7 +3188,7 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
         log("close session for %s did not complete: %s" % (mid, refusal))
     elif verdict == "done" and progressed:
         data = m.load()
-        ok, tail = check_milestone(m, data, st, mid, b, log)
+        ok, tail = check_fixes(m, data, st, outcome, mid, b, log) if gated(data) else check_milestone(m, data, st, mid, b, log)
         if ok:
             mst["closed"] = True
             st["no_progress"].pop(key, None)
@@ -3061,9 +3216,11 @@ def finish_close(m, st, b, verdict, note, progressed, mid, clock, log):
     return None
 
 
-def final_checks(m, data, b, log):
+def final_checks(m, data, st, b, log):
     """Every distinct milestone check once more, on the finished work: a later milestone may have broken an
-    earlier one. -> (ok, what is red with its output)"""
+    earlier one. Version 3: the suite and the slow tests, once. -> (ok, what is red with its output)"""
+    if gated(data):
+        return final_suite(m, data, st, b, log)
     owners = {}
     for x in data["milestones"]:
         for cmd, _ in milestone_checks(data, x["id"]):
@@ -3072,6 +3229,27 @@ def final_checks(m, data, b, log):
         ok, tail = run_check(m, b, log, cmd, "final, milestone %s" % ", ".join(mids))
         if not ok:
             return False, "the check of %s is red:\n\n```\n%s\n```" % (", ".join(mids), tail)
+    return True, ""
+
+
+def final_suite(m, data, st, b, log):
+    """The whole suite and the slow tests on the finished work. Not repeated only when another final session changed nothing
+    they depend on, or when an acceptance check already ran the very command on this code."""
+    now = product_state(m, data, data["milestones"][-1]["id"])
+    if now and st.get("final_green") == now:
+        log("check final: green before and nothing changed since; not repeated")
+        return True, ""
+    shared = shares_suite(m, data)
+    for k, label in (("suite", "final, whole suite"), ("slow", "final, slow tests")):
+        if not data.get(k) or shared and ran_already(m, st, log, data[k], label):
+            continue
+        ok, tail = run_check(m, b, log, data[k], label)
+        if not ok:
+            return False, "the %s at the end of the mission is red:\n\n```\n%s\n```" % ("whole suite" if k == "suite" else "slow suite", tail)
+    if data.get("no_slow") and not st.get("said_no_slow"):
+        append(m.p("progress.md"), "Not verified: no slow tests ran at the end of the mission — %s" % data["no_slow"])
+        st["said_no_slow"] = True
+    st["final_green"] = now
     return True, ""
 
 
@@ -3102,7 +3280,7 @@ def finish_final(m, st, b, verdict, note, progressed, n, clock, log):
         data = m.load()
         why = left_dirty(m, st, "final", True)
         if not why:
-            ok, why = final_checks(m, data, b, log)
+            ok, why = final_checks(m, data, st, b, log)
             if ok and contracted(m):
                 ok, why = final_acceptance(m, st, log)
             if ok:
@@ -3266,6 +3444,21 @@ def finish(m, st, status, log, message):
 
 # --------------------------------------------------------------------------- commands
 
+def tests_problem(m, data, kind, ref, args):
+    """What is wrong with --tests / --no-tests, or None. A review that changed the product has to name the affected tests."""
+    if not (gated(data) and kind == "close" and args.verdict == "done"):
+        return "--tests / --no-tests go with `done` of a close session" if args.tests or args.no_tests else None
+    if args.tests and args.no_tests:
+        return "--tests or --no-tests, not both"
+    if args.tests:
+        return affected_problem(data, args.tests)
+    proved = (m.state().get("ms", {}).get(ref) or {}).get("proved")
+    if not args.no_tests and proved and product_state(m, data, ref) != proved:
+        return "the review changed the product: add --tests \"<command that runs only the tests these fixes can affect>\", or --no-tests " \
+               "\"<why no test covers them>\""
+    return None
+
+
 def cmd_mark(args):
     slug = args.slug
     mdir = os.environ.get("V1RUS_MISSION_DIR")
@@ -3298,6 +3491,10 @@ def cmd_mark(args):
     if args.verdict in ("replan", "split") and kind != "step":
         print("%s is for a step session; a planning, close or final session that cannot finish marks blocked"
               % args.verdict, file=sys.stderr)
+        return 2
+    problem = tests_problem(m, data, kind, ref, args)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
     subs = None
     if args.verdict == "split":
@@ -3336,6 +3533,9 @@ def cmd_mark(args):
     outcome = {"step": args.step, "verdict": args.verdict, "note": note, "at": stamp(clock)}
     if args.halt:
         outcome["halt"] = True
+    for k in ("tests", "no_tests"):
+        if getattr(args, k):
+            outcome[k] = redact(getattr(args, k).strip())
     if found:
         outcome["found"] = found
     if subs is not None:
@@ -3347,7 +3547,7 @@ def cmd_mark(args):
 
 def mission_line(data, st):
     """'M1 2/3 steps, 0/2 milestones done' or, for a v1 file, its step count."""
-    if data.get("version") != VERSION or "milestones" not in data:
+    if data.get("version") not in (OLD_VERSION, VERSION) or "milestones" not in data:
         done = sum(1 for s in data.get("steps", []) if s.get("status") == "done")
         return "legacy v1 mission, %d/%d steps done" % (done, len(data.get("steps", [])))
     ms = data["milestones"]
@@ -3588,6 +3788,9 @@ def cmd_validate(args):
         errs = validate(data, ac_ids(m), st.get("removed", []), strict)
         for sid in [] if strict or errs else unchecked(data):
             print("mission.json: warning: %s has neither check, later nor manual; the runner cannot verify it" % sid)
+        if data.get("version") == OLD_VERSION and not os.path.exists(m.r("runner.json")):
+            print("mission.json: note: version 2 is the old format, with tests after every step; it runs as before. A new plan is written "
+                  "as version 3 (feature-pipeline skill, 3a)")
         if contracted(m):                         # what the runner will say after a planning session, said in time
             base = load_baseline(m) or {}
             old = base.get("contract") or read_file(m.p(CONTRACT))
@@ -3700,6 +3903,8 @@ def main(argv=None):
     sp.add_argument("--note")
     sp.add_argument("--found", action="append", help="with done: something the plan missed (repeatable)")
     sp.add_argument("--found-now", action="append", help="with done: found work the rest of the milestone depends on")
+    sp.add_argument("--tests", help="with done of close:<M>: the command that runs only the tests the review's fixes can affect")
+    sp.add_argument("--no-tests", help="with done of close:<M>: why no test covers the review's fixes")
     sp.add_argument("--plan", help="with split: JSON file with the sub-steps")
     sp.add_argument("--halt", action="store_true",
                     help="with blocked on a step: stop the whole mission instead of parking only this step")

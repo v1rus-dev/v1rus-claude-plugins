@@ -13,13 +13,16 @@ The runner sets V1RUS_MISSION, V1RUS_MISSION_DIR, V1RUS_MISSION_STEP and V1RUS_M
   mission.json and architecture-plan.md only in a planning session (`plan:<M>`, `replan:<M>`), acceptance.json not in a step; step
   outcomes go through `"$V1RUS_MISSION_BIN" mark`. For Bash only the obvious writes are caught
   (redirection, tee, sed -i, cp/mv onto the file, a script that opens it for writing); the runner
-  restores the files after any session that changed them anyway.
+  restores the files after any session that changed them anyway. In a mission of version 3 a session may not run the
+  whole suite or the slow tests either: the runner does, once per milestone and at the end.
 
 Outside a mission only SessionStart acts: it tells an ordinary session in the project about missions
 that need a person's attention: a running one nobody watches (the session starts watching it), one
 whose runner died (one line pointing at resume; never resumed by itself), a blocked or a paused one.
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -36,6 +39,22 @@ KIND_TEXT = {
               "(Planning session in /v1rus-core:mission-step).",
     "close": "Close session: the light finalize of milestone %s (Close session in /v1rus-core:mission-step).",
 }
+
+
+def runs_suite(mdir, command):
+    """"suite" or "slow" when the command runs all of it although the runner will, else None. In doubt the command is let through."""
+    data = read_json(os.path.join(mdir, "mission.json"))
+    if not isinstance(data, dict) or data.get("version") != 3:
+        return None
+    try:
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "test-commands.py")
+        sys.dont_write_bytecode = True
+        loader = importlib.machinery.SourceFileLoader("test_commands", path)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("test_commands", loader))
+        loader.exec_module(module)
+        return next((k for k in ("suite", "slow") if module.runs_whole(command, data.get(k))), None)
+    except Exception:                             # a guard against waste must never stop the work
+        return None
 
 
 def shell_writes(command, name):
@@ -250,8 +269,9 @@ def main():
                     data = json.load(f)
                 for s in data.get("steps", []):
                     if s.get("id") == step:
-                        lines.append("Step: %s (milestone %s). Acceptance: %s. Check: %s." % (
-                            s.get("title"), s.get("milestone"), s.get("acceptance"), s.get("check") or "none"))
+                        lines.append("Step: %s (milestone %s). Acceptance: %s. Check: %s.%s" % (
+                            s.get("title"), s.get("milestone"), s.get("acceptance"), s.get("build") or s.get("check") or "none",
+                            " Tests: %s." % s["tests"] if s.get("tests") else ""))
             except (OSError, ValueError):
                 pass
         try:
@@ -283,6 +303,13 @@ def main():
                       "wrong plan is `replan`, a too-big step is `split`, missing work is `done --found`; wrong "
                       "requirements are `blocked` with a note." % (slug, fn), file=sys.stderr)
                 return 2
+        which = command and runs_suite(mdir, str(command))
+        if which:
+            print("Mission %s: this runs the whole `%s` of mission.json. The runner runs it itself, %s. Run only the tests this "
+                  "session's change can affect, once at the end; after a red one only what failed (*When tests run*, v1rus-workflow skill)." % (
+                      slug, which, "once at the end of the milestone and of the mission" if which == "suite" else "once at the end of the mission"),
+                  file=sys.stderr)
+            return 2
     return 0
 
 
