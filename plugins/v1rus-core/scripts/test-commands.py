@@ -213,7 +213,8 @@ def runs_whole(command, suite):
         return True
     tests = [s for s in its if one_runs(s)]
     folder = lambda line: [s for s in segments(line) if s[0] == "cd"]
-    if any(s not in folder(suite) and s[1:] not in ([], ["."]) and not s[1].startswith("/") for s in folder(command)):
+    fixed = any(s[1:] and s[1].startswith("/") for s in folder(suite))
+    if any(s not in folder(suite) and s[1:] not in ([], ["."]) and (fixed or not s[1].startswith("/")) for s in folder(command)):
         return False                              # in a sub-folder it is a part of the project
     if tests:                                     # its slowest command alone is a run of the suite; a build before it is not
         return any(covers(s, t) for s in mine for t in tests)
@@ -222,11 +223,19 @@ def runs_whole(command, suite):
 
 def contains(suite, slow):
     """`suite` has every test command of `slow` in it. An option in only one of them (`--ignored`, `-short`, `--runslow`) counts
-    as another choice of tests: both commands were planned, so the difference is there on purpose."""
-    same = lambda s: (base(s[0]), sorted(s[1:]))
-    mine, its = [same(s) for s in work(suite)], work(slow)
-    its = [same(s) for s in its if one_runs(s)] or [same(s) for s in its]
-    return bool(its) and all(s in mine for s in its)
+    as another choice of tests: both commands were planned, so the difference is there on purpose. So does the folder or a variable."""
+    def placed(line):
+        out, setting = [], []
+        for s in segments(line):
+            if s[0] in ("cd", "pushd", "export", "source", ".") or all(re.match(r"[A-Za-z_]\w*=", w) for w in s):
+                setting = setting + [s]
+            elif not plumbing(s):
+                words = bare(s)
+                out.append((words, (base(words[0]), sorted(words[1:]), setting, [w for w in s[:len(s) - len(words)] if "=" in w])))
+        return out
+    mine, its = [key for _, key in placed(suite)], placed(slow)
+    its = [key for words, key in its if one_runs(words)] or [key for _, key in its]
+    return bool(its) and all(key in mine for key in its)
 
 
 def says_tests_ran(output):
