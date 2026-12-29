@@ -68,6 +68,13 @@ class TestWords(AcceptCase):
         w = words.read(self.log(user(PREAMBLE + BANNER), agent("Понял так: старое"), user(PREAMBLE + spec_), user("и поскорее")))
         self.assertEqual((w["quoted"], w["own"], w["understood"]), (["- «Делай все»\n- «Да»"], ["и поскорее"], []))
 
+    def test_the_forms_an_assignment_quotes_them_in(self):
+        for text, want in (("Слова владельца: «Делай все»\n\nСделай одну.", "«Делай все»"), ("**Owner's words:** «Do all»\n\nDo one.", "«Do all»"),
+                           ("Owner: «Do all»\n\nDo one.", "«Do all»"), ("## Слова владельца\n### Первое\nДелай все\n### Второе\nБыстро\n## План\nОдну",
+                                                                       "### Первое\nДелай все\n### Второе\nБыстро")):
+            self.assertEqual(words.quoted(text), [want])
+        self.assertEqual(words.quoted("Owner: team-a\n\nDo one."), [])
+
     def test_product_texts_are_not_the_developers_words(self):
         self.assertEqual(words.quoted('Кнопка «Включить». Если пользователь написал «нет», покажи "Error". У владельца кабинет «Тест».'), [])
 

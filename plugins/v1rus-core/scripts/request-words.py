@@ -20,8 +20,9 @@ DISPATCH_RX = re.compile(r"\A.{0,300}\bYou are a dispatched worker\b", re.S)    
 TASK_RX = re.compile(r"^=== TASK ===[ \t]*\n", re.M)
 AGENT_MAIL_RX = re.compile(r"\A─+ From: ")                                         # a message of another agent, not of a person
 WHO = r"(?:owner|developer|владел\w+|заказчик\w*|разработчик\w*)"
-SECTION_RX = re.compile(r"^#{1,6}[ \t]*(?:the\s+)?(?:(?:owner|developer)['’]?s['’]?\s+(?:own\s+)?words|слова\s+" + WHO + r")[^\n]*\n(.*?)(?=^#{1,6}[ \t]|\Z)",
-                        re.M | re.S | re.I)
+LABEL = r"(?:the\s+)?(?:(?:owner|developer)['’]?s['’]?\s+(?:own\s+)?words|слова\s+" + WHO + r")"
+SECTION_RX = re.compile(r"^(#{1,6})[ \t]*" + LABEL + r"[^\n]*\n(.*?)(?=^(?!\1#)#{1,6}[ \t]|\Z)", re.M | re.S | re.I)      # its own subheadings belong to it
+INLINE_RX = re.compile(r"^[ \t>*_-]*(?:" + LABEL + r"[^\n:]{0,60}:[*_]*\s*(\S.*?)|" + WHO + r"[*_]*:[*_]*[ \t]*([«\"“].*?))(?=\n\s*\n|^#|\Z)", re.M | re.S | re.I)
 QUOTE_RX = re.compile(r"\b" + WHO + r"\b[^.!?\n«\"“]{0,60}?\b(?:просил\w*|попросил\w*|сказал\w*|ответил\w*|написал\w*|хочет|asked|said|wrote|answered|wants)\b"
                       r"[^.!?\n«\"“]{0,60}(?:«([^»\n]{3,2000})»|\"([^\"\n]{3,2000})\"|“([^”\n]{3,2000})”)", re.I)
 
@@ -50,7 +51,7 @@ def text_of(entry):
 
 def quoted(text):
     """The developer's words an assignment carries, as it quotes them."""
-    found = [m.strip() for m in SECTION_RX.findall(text) if m.strip()]
+    found = [m.strip() for _, m in SECTION_RX.findall(text) if m.strip()] or [(a or b).strip() for a, b in INLINE_RX.findall(text)]
     return found or [next(g for g in m if g).strip() for m in QUOTE_RX.findall(text)]
 
 
