@@ -91,7 +91,8 @@ class TestDoneGate(AcceptCase):
 
     def test_the_ways_to_say_it(self):
         self.put("app.sh", code(30))
-        for said in ("Независимой проверки не было после последних правок.", "Независимая проверка: нет", "Сделано без независимой проверки.", "No independent check was made: no agent."):
+        for said in ("Независимой проверки не было после последних правок.", "Независимая проверка: нет", "Независимая проверка не была проведена: нет агента.",
+                     "Независимая проверка не была выполнена", "Независимой проверки ещё не было.", "Сделано без независимой проверки.", "No independent check was made: no agent."):
             self.assertIsNone(self.send(SEND % ("'%s'" % said)), said)
             self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, said[:3]))
 

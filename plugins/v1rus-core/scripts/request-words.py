@@ -22,7 +22,8 @@ AGENT_MAIL_RX = re.compile(r"\A─+ From: ")                                    
 WHO = r"(?:owner|developer|владел\w+|заказчик\w*|разработчик\w*)"
 LABEL = r"(?:the\s+)?(?:(?:owner|developer)['’]?s['’]?\s+(?:own\s+)?words|слова\s+" + WHO + r")"
 SECTION_RX = re.compile(r"^(#{1,6})[ \t]*" + LABEL + r"[^\n]*\n(.*?)(?=^(?!\1#)#{1,6}[ \t]|\Z)", re.M | re.S | re.I)      # its own subheadings belong to it
-INLINE_RX = re.compile(r"^[ \t>*_-]*(?:" + LABEL + r"[^\n:]{0,60}:[*_]*\s*(\S.*?)|" + WHO + r"[*_]*:[*_]*[ \t]*([«\"“].*?))(?=\n\s*\n|^#|\Z)", re.M | re.S | re.I)
+INLINE_RX = re.compile(r"^[ \t>*_-]*(?:" + LABEL + r"[^\n:]{0,60}:[*_]*[ \t]*(«[^»\n]*\n[^»]*»|\S[^\n]*|\n\S.*?(?=\n\s*\n|^#|\Z))|" + WHO +
+                       r"[*_]*:[*_]*[ \t]*(«[^»\n]*\n[^»]*»|[«\"“][^\n]*))", re.M | re.S | re.I)      # the next line may be the coordinator's
 QUOTE_RX = re.compile(r"\b" + WHO + r"\b[^.!?\n«\"“]{0,60}?\b(?:просил\w*|попросил\w*|сказал\w*|ответил\w*|написал\w*|хочет|asked|said|wrote|answered|wants)\b"
                       r"[^.!?\n«\"“]{0,60}(?:«([^»\n]{3,2000})»|\"([^\"\n]{3,2000})\"|“([^”\n]{3,2000})”)", re.I)
 

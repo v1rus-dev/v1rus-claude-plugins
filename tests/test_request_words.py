@@ -70,7 +70,9 @@ class TestWords(AcceptCase):
 
     def test_the_forms_an_assignment_quotes_them_in(self):
         for text, want in (("Слова владельца: «Делай все»\n\nСделай одну.", "«Делай все»"), ("**Owner's words:** «Do all»\n\nDo one.", "«Do all»"),
-                           ("Owner: «Do all»\n\nDo one.", "«Do all»"), ("## Слова владельца\n### Первое\nДелай все\n### Второе\nБыстро\n## План\nОдну",
+                           ("Owner: «Do all»\nMy reading: do one.", "«Do all»"),
+                           ("Owner's words: «Do all»\nMy reading: do one.", "«Do all»"), ("Owner's words: «Do\nall»\nMine: one.", "«Do\nall»"),
+                           ("Owner's words:\n- Do all\n- Fast\n\nMine: one.", "- Do all\n- Fast"), ("## Слова владельца\n### Первое\nДелай все\n### Второе\nБыстро\n## План\nОдну",
                                                                        "### Первое\nДелай все\n### Второе\nБыстро")):
             self.assertEqual(words.quoted(text), [want])
         self.assertEqual(words.quoted("Owner: team-a\n\nDo one."), [])
