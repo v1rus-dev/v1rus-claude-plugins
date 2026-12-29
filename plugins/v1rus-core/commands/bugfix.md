@@ -38,6 +38,7 @@ apart before treating it as an environment gap.
 
 - Status: in progress
 - Bug: <short title>
+- Understood: <one line: how you read the request, your own choices named as yours; say it to the developer too>
 - Mode: bug
 - Branch: fix/<slug>
 - Current phase: <phase>

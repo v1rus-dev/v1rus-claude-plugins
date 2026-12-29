@@ -28,17 +28,17 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True                         # nothing is written next to the installed plugin
 MEDIUM_LINES, MEDIUM_FILES, RISKY_LINES = 25, 3, 5     # product lines, more files than, lines with a risky word among them
 SMALL_FIX = 20                                         # lines after a look that need no second one
 LOOKS = 2                                              # looks at one change, then the developer decides
 KEEP_DAYS = 3
 PRIVATE = (".env", ".env.*", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.key", "id_rsa*", "id_ed25519*", "local.properties", "credentials*",
            "secrets*")
-NOTE_RX = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 
 
-def load_accept():
-    loader = importlib.machinery.SourceFileLoader("v1rus_accept", os.path.join(HERE, "v1rus-accept"))
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(re.sub(r"\W", "_", name), os.path.join(HERE, name))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
@@ -128,7 +128,7 @@ class Look:
 
     def measure(self, tree=None):
         """(why the change is medium or None, changed paths)."""
-        accept, tree = load_accept(), tree or self.snapshot()
+        accept, tree = load("v1rus-accept"), tree or self.snapshot()
         changed = self.numstat(self.state["base"], tree, self.own_paths(tree)) if tree != self.state["base"] else []
         with open(os.path.join(HERE, "accept-patterns.json"), encoding="utf-8") as f:
             rules = json.load(f)
@@ -169,28 +169,18 @@ class Look:
         return False
 
     def request(self):
-        """The developer's own words since the change began, from the session's log and not from the author."""
-        out = []
-        try:
-            with open(self.state.get("transcript") or "", encoding="utf-8") as f:
-                rows = f.readlines()
-        except OSError:
-            return out
-        for row in rows:
-            if '"user"' not in row:
-                continue
-            try:
-                e = json.loads(row)
-            except ValueError:
-                continue
-            if e.get("type") != "user" or any(e.get(k) for k in ("isMeta", "isSidechain", "isCompactSummary")):
-                continue
-            c = (e.get("message") or {}).get("content")
-            text = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
-            text = NOTE_RX.sub("", text).strip()
-            if text and not text.startswith(("<", "[Request interrupted")):
-                out.append(text[:3000])
-        return out[-8:]
+        """What the acceptor compares the change with: the developer's own words from the session's log, and apart from them what
+        a coordinator made of them."""
+        words = load("request-words.py")
+        w = words.read(self.state.get("transcript"))
+        out = {"request": [words.cut(x, 3000) for x in w["quoted"][-8:] + w["own"][-8:]]}
+        if w["delegated"]:
+            out["request_from"] = ("the developer, as the assignment quotes them" if w["quoted"] else "the developer, in this session" if w["own"] else
+                                   "nobody: the assignment quotes no words of the developer. `assignment` is only the coordinator's reading of them; say so in `not_checked`")
+            out["assignment"] = [words.cut(x, 12000) for x in w["assignment"][:1] + w["assignment"][1:][-4:]]
+        if w["understood"] and words.enabled(self.top):
+            out["understood"] = [words.cut(x, 600) for x in w["understood"][-3:]]
+        return out
 
 
 def cmd_measure(look, args):
@@ -214,8 +204,8 @@ def cmd_brief(look, args):
     os.makedirs(scratch, exist_ok=True)
     look.state["briefed"] = tree
     look.save()
-    print(json.dumps({"mode": "look", "project": look.top, "request": look.request(), "why": why, "diff": diff, "files": paths,
-                      "write_only_into": scratch, "earlier_look": (look.state.get("looks") or [None])[-1]}, ensure_ascii=False, indent=2))
+    print(json.dumps(dict({"mode": "look", "project": look.top}, **look.request(), why=why, diff=diff, files=paths, write_only_into=scratch,
+                          earlier_look=(look.state.get("looks") or [None])[-1]), ensure_ascii=False, indent=2))
 
 
 def cmd_record(look, args):

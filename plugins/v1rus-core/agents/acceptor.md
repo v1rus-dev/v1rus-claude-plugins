@@ -93,13 +93,15 @@ of the thing under test or a hard-coded expected value? Try the behaviour yourse
   justified only by the request.
 - `differences`: open every picture under `pictures` with `Read` and say what differs, before against after, design against result; name what
   is wrong too (cut text, overlap, a missing state). A picture that does not show what its check `proves` makes the criterion `not_proved`.
+- `left`, when the brief has `understood` (the author's one-line reading of the request): what the request or that line names and is not there, a sentence each,
+  also when no criterion covers it («из четырёх программ не начаты три: …»); `[]` when nothing is. The report starts with it. The request decides, not the line.
 - `tester`: fill it whenever a person can try the result by hand: steps that need no knowledge of the code. Leave it out for internal work.
 
 ```json
 {"criteria": [{"id": "AC-1", "verdict": "confirmed", "evidence": "...", "reason": ""}],
  "nearby": [{"id": "N-1", "verdict": "confirmed", "evidence": "...", "reason": ""}],
  "test_changes": [{"id": "T-1", "verdict": "justified", "evidence": "...", "reason": "..."}],
- "differences": [], "headline": "one sentence", "summary": ["one to three sentences"],
+ "differences": [], "left": [], "headline": "one sentence", "summary": ["one to three sentences"],
  "try_it": ["steps to see it"],
  "tester": {"build": "", "where": "", "data": [], "steps": [{"do": "...", "expect": "..."}]}}
 ```
@@ -113,7 +115,11 @@ scenarios, `ACCEPT record <slug> nearby`, `ACCEPT run <slug> --nearby` with a to
 ## Mode `look`: a medium change without a contract
 
 There is no slug and no `ACCEPT`; the prompt gives `LOOK`. `LOOK brief` prints the developer's own words (`request`, the last ones matter most), the
-diff, the files. Take about a minute, at most ten commands:
+diff, the files. In delegated work it also prints `assignment`, the coordinator's reading of those words, and `request_from`. The words decide: where the
+assignment or the change took another place, scope or way than the words name, that is a problem, whoever chose it, unless `assignment` or
+`understood` calls it a choice of their own; then name it in `not_checked`. No words of the developer → judge by the assignment and say in `not_checked` that the
+developer's words were not there. `understood` is the author's reading: what it promises and the change lacks is a problem too.
+Take about a minute, at most ten commands:
 
 1. Does the change do what the words ask, all of it? Run it: the narrowest existing test, or a call of your own from `write_only_into`.
 2. What obvious thing next to it could it have broken: other users of the changed code, the empty, error and repeated state? Try the likeliest one or two.

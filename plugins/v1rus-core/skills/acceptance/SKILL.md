@@ -68,7 +68,7 @@ one independent look, about a minute, no contract and no pages:
    > Mode: `look`. LOOK: `python3 "<plugin root>/scripts/v1rus-look" --project "<absolute path>" --session "<$CLAUDE_CODE_SESSION_ID>"`.
    > Follow your instructions for this mode. Your answer to me is at most five lines.
 2. Fix what it found. A fix up to 20 lines needs no second look; a bigger one gets one more, never a third.
-3. Close with the short report and one line in it: what the independent check tried, what it found, what nobody checked.
+3. Close with the short report, what is not done of the line «Понял так» first, and one line in it: what the independent check tried, what it found, what nobody checked.
 
 Nothing is committed for it. A task that grows (several criteria, a migration, a new screen flow) belongs in `/feature`: say so.
 `"look": false` in `.claude/acceptance.config.json` turns it off for a project.
@@ -104,4 +104,7 @@ changes, `ASSUMPTION:` and `DECISION:` lines come from the script, headline and 
 `report` writes three things: `REPORT.html` in the report home (the page to read, with pictures), `TESTER.html` there when the acceptor
 gave tester steps (one file to send to a tester; the developer sends it), and `REPORT.md` in the task folder for git.
 
-The final message is at most six lines: headline, verdict, what is needed from the developer, the full path of `REPORT.html`.
+A task with a `- Understood:` line in `STATE.md` (one line, how you read the request) opens its report with what the acceptor found missing against it.
+`"understood": false` in `.claude/acceptance.config.json` or `V1RUS_UNDERSTOOD=0` turns the line off everywhere.
+
+The final message is at most six lines: what is left of the request (if anything), headline, verdict, what is needed from the developer, the full path of `REPORT.html`.

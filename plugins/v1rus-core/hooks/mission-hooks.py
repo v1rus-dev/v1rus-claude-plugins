@@ -7,8 +7,8 @@ The runner sets V1RUS_MISSION, V1RUS_MISSION_DIR, V1RUS_MISSION_STEP and V1RUS_M
 - Stop: the session may not end before it recorded an outcome with `"$V1RUS_MISSION_BIN" mark`
   (blocks once; `stop_hook_active` lets it go on the second try, the runner then counts a retry).
 - StopFailure: writes the API error type to runtime/failures/<session>.json for the runner.
-- SessionStart (resume / compact): re-injects the current step or session kind so the session keeps
-  its bearings.
+- SessionStart: the developer's words and the `- Understood:` line of the task, in every session of the mission; on resume / compact
+  also the current step or session kind, so the session keeps its bearings.
 - PreToolUse (Write/Edit/MultiEdit/Bash): requirements.md is never edited in a mission session;
   mission.json and architecture-plan.md only in a planning session (`plan:<M>`, `replan:<M>`), acceptance.json not in a step; step
   outcomes go through `"$V1RUS_MISSION_BIN" mark`. For Bash only the obvious writes are caught
@@ -41,17 +41,31 @@ KIND_TEXT = {
 }
 
 
+def load_script(name):
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", name)
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader(re.sub(r"\W", "_", name), path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def asked(mdir, cwd):
+    """What the developer asked and how it was understood, or ""."""
+    try:
+        words = load_script("request-words.py")
+        return words.of_mission(mdir) if words.enabled(cwd or mdir) else ""
+    except Exception:                             # a reminder must never stop the work
+        return ""
+
+
 def runs_suite(mdir, command):
     """"suite" or "slow" when the command runs all of it although the runner will, else None. In doubt the command is let through."""
     data = read_json(os.path.join(mdir, "mission.json"))
     if not isinstance(data, dict) or data.get("version") != 3:
         return None
     try:
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "test-commands.py")
-        sys.dont_write_bytecode = True
-        loader = importlib.machinery.SourceFileLoader("test_commands", path)
-        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("test_commands", loader))
-        loader.exec_module(module)
+        module = load_script("test-commands.py")
         return next((k for k in ("suite", "slow") if module.runs_whole(command, data.get(k))), None)
     except Exception:                             # a guard against waste must never stop the work
         return None
@@ -255,9 +269,14 @@ def main():
         return 0
 
     if name == "SessionStart":
+        request = asked(mdir, event.get("cwd"))
         if event.get("source") not in ("resume", "compact"):
+            if request:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": request}}))
             return 0
         lines = ["Mission `%s`, session `%s` (session %s). State is in %s." % (slug, step, session, mdir)]
+        if request:
+            lines.append(request)
         kind, _, ref = step.partition(":")
         if step == "final":
             lines.append("Final session: verify the whole mission (Final session in /v1rus-core:mission-step).")

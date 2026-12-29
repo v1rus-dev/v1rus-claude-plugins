@@ -21,6 +21,13 @@ conflict, say so once and follow the project.
   as `ASSUMPTION: <choice> — <why> — <how to reverse it>`. Ask everything up front: rounds of up to
   four questions, recommended option first, closing with the assumption list. Mid-task, stop only for a one-way door (an effect outside the task
   branch other than pushing it), goal ambiguity, a real blocker or an anomaly; a bigger task raises the tier.
+<!-- understood -->
+- Before the work, one line of its own on how you read the request: «Понял так: все четыре программы, начинаю с Казахстана». It does
+  not stop the work. A place, scope or way the developer did not name is called your choice in it («место выбрал сам: карточка компании»).
+  Later words change the request → write the whole line again. The final report starts by comparing with it, what is not done
+  first: «Обещал четыре, готова одна, три не начаты». Questions and trivial edits need no line. In work you hand to another agent the
+  developer's words stand verbatim under `## Owner's words`, your own reading apart from them, never as theirs.
+<!-- /understood -->
 - Before offering the developer a choice, work out at least five real, different candidates: the first three
   come easily and are rarely the best, the deeper ones appear after them. Then show the strongest, recommended
   first, each with its trade-off; show as many as are worth choosing from, not a fixed number. Up to four fit
