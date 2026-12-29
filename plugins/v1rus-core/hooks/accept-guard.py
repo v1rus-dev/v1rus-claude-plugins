@@ -3,7 +3,8 @@
 
 - PreToolUse (Bash): `v1rus-accept record` only from the acceptor agent; `answer` and `approve` are the developer's, so the
   harness asks them (denied in a mission session, where nobody is there to ask, and for the acceptor). The report home's
-  records are not written by hand (Bash, Write, Edit).
+  records are not written by hand (Bash, Write, Edit). A worker's completion report goes to `v1rus-look`, which refuses a plain
+  "done" of a medium change that no acceptor looked at.
 - Stop: a task of the current branch whose code is written but which `v1rus-accept finish` has not accepted is named once
   per state of the code; the second stop goes through.
 - SessionStart: unfinished tasks of the current branch, one line each.
@@ -41,6 +42,11 @@ def pre_tool(event):
         if OWN_RX.search(str(data.get("file_path") or "").replace("\\", "/")):
             deny("The records of acceptance are written by v1rus-accept only.")
         return
+    if "worker_done" in str(data.get("command") or ""):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "v1rus-look")
+        said = subprocess.run([sys.executable, script, "hook"], input=json.dumps(event), capture_output=True, text=True, encoding="utf-8", timeout=55).stdout
+        if said.strip():
+            return print(said.strip())
     command = str(data.get("command") or "").replace("\\\n", " ")
     if LOOK_RX.search(command.partition("<<")[0]) and agent != ACCEPTOR:
         return deny("Only the %s agent records a look: the author never judges its own work. See *Medium changes* of the v1rus-core:acceptance skill."

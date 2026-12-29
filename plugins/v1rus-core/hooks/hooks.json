@@ -78,7 +78,7 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/accept-guard.py\"",
-            "timeout": 10
+            "timeout": 60
           }
         ]
       }

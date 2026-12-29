@@ -70,6 +70,10 @@ one independent look, about a minute, no contract and no pages:
 2. Fix what it found. A fix up to 20 lines needs no second look; a bigger one gets one more, never a third.
 3. Close with the short report, what is not done of the line «Понял так» first, and one line in it: what the independent check tried, what it found, what nobody checked.
 
+In delegated work a hook refuses the completion report (`worker_done`) of a medium change without a fitting look, in every repository the session
+worked in; `reviewer` and `expert-reviewer` do not count. If nobody could look, the report says so in a line of its own: «Независимой проверки не было: <почему>».
+`"done_gate": false` turns only this off.
+
 Nothing is committed for it. A task that grows (several criteria, a migration, a new screen flow) belongs in `/feature`: say so.
 `"look": false` in `.claude/acceptance.config.json` turns it off for a project.
 
