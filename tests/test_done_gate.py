@@ -85,8 +85,15 @@ class TestDoneGate(AcceptCase):
 
     def test_other_words_about_the_check_do_not_pass(self):
         self.put("app.sh", code(30))
-        for said in ("Независимая проверка пройдена.", "Независимая проверка не нашла проблем.", "Независимая проверка: нет замечаний.", "Ревьюер проверил, замечаний нет."):
+        for said in ("Независимая проверка пройдена.", "Независимая проверка не нашла проблем.", "Независимая проверка: нет замечаний.", "Независимая проверка: не было замечаний.",
+                     "Независимая проверка не провалилась, всё чисто.", "Без независимой проверки не сдавал, она пройдена.", "No independent review findings remain.", "Ревьюер проверил, замечаний нет."):
             self.assertIsNotNone(self.send(SEND % ("'%s'" % said)), said)
+
+    def test_the_ways_to_say_it(self):
+        self.put("app.sh", code(30))
+        for said in ("Независимой проверки не было после последних правок.", "Независимая проверка: нет", "Сделано без независимой проверки.", "No independent check was made: no agent."):
+            self.assertIsNone(self.send(SEND % ("'%s'" % said)), said)
+            self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, said[:3]))
 
     def test_open_problems_are_named(self):
         self.put("app.sh", code(30))

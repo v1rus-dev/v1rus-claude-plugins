@@ -39,8 +39,10 @@ MEDIUM_LINES, MEDIUM_FILES, RISKY_LINES = 25, 3, 5     # product lines, more fil
 SMALL_FIX = 20                                         # lines after a look that need no second one
 LOOKS = 2                                              # looks at one change, then the developer decides
 KEEP_DAYS = 3
-NO_LOOK_RX = re.compile(r"независим\w*\s+проверк\w*\s*(?:[:—–-]\s*)?(?:не\s+(?:был|пров|дела|запуск|выполн)\w*|нет(?=\s*(?:[.,;:—–(\n-]|$)))|без\s+независимой\s+проверки"
-                        r"|\bnot\s+(?:been\s+)?independently\s+(?:checked|reviewed|verified)|\bno\s+independent\s+(?:check|look|review)\b", re.I)
+END = r"(?=\s*(?:[.,;:—–(\n'\"-]|$|потому|так\s+как|из-за|после|because|after))"      # the sentence ends there: "не было замечаний" is another one
+NO_LOOK_RX = re.compile(r"независим\w*\s+проверк\w*\s*(?:[:—–-]\s*)?(?:не\s+(?:был[аои]?|провод\w*|проведен\w*|дела\w*|запуска\w*|выполня\w*)|нет)" + END +
+                        r"|без\s+независимой\s+проверки" + END + r"|\bnot\s+(?:been\s+)?independently\s+(?:checked|reviewed|verified)\b"
+                        r"|\bno\s+independent\s+(?:check|look|review)(?:\s+(?:was|has\s+been)\s+(?:made|done|run))?" + END, re.I)
 OPEN_RX = re.compile(r"независим\w*\s+проверк\w*[^.\n]{0,80}(?:остал\w+|не\s+исправл\w+)|\bindependent\s+(?:check|look|review)\b[^.\n]{0,80}(?:left\s+open|remain|not\s+fixed)", re.I)
 PRIVATE = (".env", ".env.*", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.key", "id_rsa*", "id_ed25519*", "local.properties", "credentials*",
            "secrets*")
