@@ -67,8 +67,15 @@ one independent look, about a minute, no contract and no pages:
    `v1rus-core:acceptor`, wait for it and touch no file meanwhile. The prompt, nothing added:
    > Mode: `look`. LOOK: `python3 "<plugin root>/scripts/v1rus-look" --project "<absolute path>" --session "<$CLAUDE_CODE_SESSION_ID>"`.
    > Follow your instructions for this mode. Your answer to me is at most five lines.
-2. Fix what it found. A fix up to 20 lines needs no second look; a bigger one gets one more, never a third.
-3. Close with the short report and one line in it: what the independent check tried, what it found, what nobody checked.
+2. Fix what it found. A fix up to 20 lines (a tenth of a big change, at most 100) needs no second look; a bigger one gets one more, never a third.
+3. Close with the short report, opened by «Не сделано из взятого: …» (what of your line «Беру в работу» is missing), and one line in it: what the independent check tried, what it found, what nobody checked.
+
+In delegated work a hook refuses the completion report (`worker_done`) of a medium change without a fitting look, in every repository the session
+worked in. A `v1rus-core:reviewer` counts as a look too, and several add up: no more than that many changed lines may be left that none of them opened or that changed since. A hook notes the
+code at its start, the rest is read from its own log, so there is nothing to record. `expert-reviewer` does not count: through one lens it cannot say that the change does what was
+asked. A task with a contract counts only once `finish` accepted it. If nobody could look, the report says so in a line of its own: «Независимой проверки не
+было: <почему>»; for a task on its way: «Приёмка не пройдена: <почему>», or «Задание не закончено» in the subject.
+`"done_gate": false` turns only this off.
 
 Nothing is committed for it. A task that grows (several criteria, a migration, a new screen flow) belongs in `/feature`: say so.
 `"look": false` in `.claude/acceptance.config.json` turns it off for a project.
@@ -104,4 +111,7 @@ changes, `ASSUMPTION:` and `DECISION:` lines come from the script, headline and 
 `report` writes three things: `REPORT.html` in the report home (the page to read, with pictures), `TESTER.html` there when the acceptor
 gave tester steps (one file to send to a tester; the developer sends it), and `REPORT.md` in the task folder for git.
 
-The final message is at most six lines: headline, verdict, what is needed from the developer, the full path of `REPORT.html`.
+A task with a `- Promise:` line in `STATE.md` (one line, what you took on) opens its report with what the acceptor found missing against it.
+`"promise": false` in `.claude/acceptance.config.json` or `V1RUS_PROMISE=0` turns the line off everywhere.
+
+The final message is at most six lines: what is left of the request (if anything), headline, verdict, what is needed from the developer, the full path of `REPORT.html`.

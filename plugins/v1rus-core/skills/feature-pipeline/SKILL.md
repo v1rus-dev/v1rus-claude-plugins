@@ -218,6 +218,7 @@ CLAUDE.md and existing layout, and state that in your artifact`. Reviewers do no
 
 - Status: in progress
 - Feature: <short title>
+- Promise: <one line: what you will do, your own choices named as yours>
 - Mode: manual | jira
 - Tier: T1 | T2 | T3 — <reason>
 - Branch: feature/<slug>

@@ -237,9 +237,11 @@ def open_items(f, t, unproved):
         e(i), e(why), chip(v, t)) for i, v, why in unproved) if unproved else "<p>%s</p>" % e(t["all_checked"])
 
 
-def header(f, t):
+def header(f, t, mine=True):
     over = " · ".join(x for x in (f["slug"], f["branch"], f["at"][:10]) if x)
-    return '<p class="over">%s</p><h1>%s</h1>%s' % (e(over), e(f["headline"]), "".join('<p class="lead">%s</p>' % e(s) for s in f["summary"]))
+    left = '<div class="card need"><h2>%s</h2>%s</div>' % (e(t["left"]), bullets(f["left"])) if mine and f["left"] else ""
+    line = '<p class="hint">%s: %s</p>' % (e(t["promise"]), e(f["promise"])) if mine and f["promise"] else ""
+    return '<p class="over">%s</p><h1>%s</h1>%s%s%s' % (e(over), e(f["headline"]), left, line, "".join('<p class="lead">%s</p>' % e(s) for s in f["summary"]))
 
 
 def folded(title, body):
@@ -331,7 +333,7 @@ def tester(f, unproved, home):
     table = "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), bullets(v) if isinstance(v, list) else e(v)) for k, v in facts if v)
     steps = "".join("<tr><td>%d</td><td>%s</td><td>%s</td></tr>" % (i + 1, e(s["do"]), e(s["expect"])) for i, s in enumerate(x["steps"]))
     done = '<ul class="rows">%s</ul>' % "".join('<li><div class="row"><div>%s</div>%s</div></li>' % (e(c["text"]), chip(c["verdict"], t)) for c in f["e"]["criteria"])
-    out = [header(f, t).replace('<p class="over">', '<p class="over">%s · ' % e(t["for_tester"]), 1), section(t["where"], "<table>%s</table>" % table if table else ""),
+    out = [header(f, t, mine=False).replace('<p class="over">', '<p class="over">%s · ' % e(t["for_tester"]), 1), section(t["where"], "<table>%s</table>" % table if table else ""),
            section(t["steps"], "<table><tr><th></th><th>%s</th><th>%s</th></tr>%s</table>" % (e(t["do"]), e(t["expect"]), steps)),
            section(t["changed"], "".join(shown) + ('<p class="why">%s</p>' % e(t["too_big"] % skipped) if skipped else "")),
            section(t["checked"], done), section(t["risks_near"], scenarios(f, t, plain=True)),

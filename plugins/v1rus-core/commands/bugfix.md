@@ -38,6 +38,7 @@ apart before treating it as an environment gap.
 
 - Status: in progress
 - Bug: <short title>
+- Promise: <one line: what you will do, your own choices named as yours; say it to the developer too: «Беру в работу: …»>
 - Mode: bug
 - Branch: fix/<slug>
 - Current phase: <phase>

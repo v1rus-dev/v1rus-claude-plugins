@@ -78,7 +78,19 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/accept-guard.py\"",
-            "timeout": 10
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "^v1rus-core:(reviewer|acceptor)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-look\" hook",
+            "timeout": 30
           }
         ]
       }
