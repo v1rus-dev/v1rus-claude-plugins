@@ -1,5 +1,7 @@
 """The gate on "done" (accept-guard.py -> v1rus-look): completion reports piped in as hook events, real repositories."""
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
@@ -34,10 +36,10 @@ class TestDoneGate(AcceptCase):
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         return r.stdout
 
-    def send(self, command=DONE, cwd=None, session_id="s", **env):
+    def send(self, command=DONE, cwd=None, session_id="s", tool_use_id=None, **env):
         """Why the report is refused, or None."""
         r = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, env=dict(self.env, **env), timeout=60,
-                           input=self.event("PreToolUse", cwd=cwd, session_id=session_id, tool_name="Bash", tool_input={"command": command}))
+                           input=self.event("PreToolUse", cwd=cwd, session_id=session_id, tool_use_id=tool_use_id, tool_name="Bash", tool_input={"command": command}))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         if not r.stdout.strip():
             return None
@@ -88,7 +90,8 @@ class TestDoneGate(AcceptCase):
         for said in ("Независимая проверка пройдена.", "Независимая проверка не нашла проблем.", "Независимая проверка: нет замечаний.", "Независимая проверка: не было замечаний.",
                      "Независимая проверка не провалилась, всё чисто.", "Без независимой проверки не сдавал, она пройдена.", "No independent review findings remain.", "Независимый просмотр кода не нашёл замечаний.", "Ревью: нет замечаний.", "Ревью не нашло ошибок.",
                      "Не сделано из взятого: ничего. Независимая проверка пройдена.", "Проверка не нашла замечаний.", "Никто не пожаловался.", "Замечания проверки исправлены.",
-                     "Без ревью не сдавал.", "Не проверено:\n- стенд\n- независимая проверка пройдена, замечаний нет\n", "Independent review was not negative.", "Код проверен, ошибок нет.", "Ревьюер проверил, замечаний нет."):
+                     "Без ревью не сдавал.", "Не проверено:\n- стенд\n- независимая проверка пройдена, замечаний нет\n", "Independent review was not negative.", "Код проверен, ошибок нет.", "Nothing was merged without independent review.", "Ничего не вливал без ревью.",
+                     "Работает стабильно, падений никто не видел.", "Исправлена заблокированная кнопка входа.", "Ревьюер проверил, замечаний нет."):
             self.assertIsNotNone(self.send(SEND % ("'%s'" % said)), said)
 
     def test_the_ways_to_say_it(self):
@@ -99,7 +102,7 @@ class TestDoneGate(AcceptCase):
                      "Ревью не проводилось.", "Ревью кода не было, времени нет.", "Код никто, кроме меня, не смотрел.", "Без ревью: подагенты запрещены.",
                      "Не делал независимую проверку: задание запретило.", "Приёмщика не запускал, независимой приёмки не было.",
                      "Замечания последней проверки внесены, но повторно не проверялись.",
-                     "Not done: the independent review (you said no subagents), and a run on a stand.", "Nobody else reviewed the code.",
+                     "Not done: the independent review (you said no subagents), and a run on a stand.", "Nobody else reviewed the code.", "Независимый агент код не смотрел.", "The code was not reviewed by anyone else.",
                      "## Не проверено\n- Настоящие модели.\n- Clippy и независимая проверка: они на общем коммите.\n", "Merged without code review."):
             self.assertIsNone(self.send(SEND % ("'%s'" % said)), said)
             self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, "w%d" % len((self.proj / "app.sh").read_text())))
@@ -209,7 +212,8 @@ class TestDoneGate(AcceptCase):
         self.assertIn("v1rus-accept finish", self.send())        # and Stop has not washed it off
         self.review_by("reviewer", ["app.sh"])
         self.assertIsNotNone(self.send())                        # one step of a pipeline, not its acceptance
-        self.assertIsNotNone(self.send(SEND % "'Готово. Приёмка пройдена.'"))
+        for said in ("Готово. Приёмка пройдена.", "Приёмка пройдена, замечаний не было.", "Приёмка: замечаний не было."):
+            self.assertIsNotNone(self.send(SEND % ("'%s'" % said)), said)
         for said in ("Приёмка не пройдена: нет устройства.", "Сделано, приёмки ещё не было.", "Независимой проверки не было."):
             self.assertIsNone(self.send(SEND % ("'%s'" % said)), said)
             self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, said[:3]))
@@ -229,14 +233,15 @@ class TestDoneGate(AcceptCase):
         self.assertIsNotNone(self.send())
         self.assertIsNotNone(self.send(SEND % ("'Готово всё. " + "Подробности. " * 30 + "Старая задача не закончена.'")))
 
-    def review_by(self, kind, files, said="### Verdict: PASS", agent="a1", during=None, tool="Read", session="s", hook=True):
+    def review_by(self, kind, files, said="### Verdict: PASS", agent="a1", during=None, tool="Read", hook=True, prompt=""):
         """A reviewer of this session as the harness leaves it: the start through the hook, then its own log."""
         if hook:
             self.hook("SubagentStart", agent_id=agent, agent_type="v1rus-core:" + kind)
         if during:
             during()
         now = lambda n: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + n))
-        rows = [{"type": "assistant", "timestamp": now(0), "message": {"content": [
+        rows = [{"type": "user", "timestamp": now(0), "message": {"content": prompt}}]
+        rows += [{"type": "assistant", "timestamp": now(0), "message": {"content": [
             {"type": "tool_use", "name": tool, "input": {"file_path" if tool == "Read" else "path": str(self.proj / f)}}]}} for f in files]
         rows += [{"type": "assistant", "timestamp": now(0), "message": {"content": [{"type": "text", "text": said}]}}]
         base = "log/subagents/agent-" + agent
@@ -322,12 +327,66 @@ class TestDoneGate(AcceptCase):
         self.put("app.sh", code(30))
         self.review_by("reviewer", ["app.sh"], "**WARN: 0 critical, 1 major**")
         self.assertIn("found problems", self.hook("Stop"))
-        self.assertIn("still open", self.send())
+        self.put("CHANGELOG.md", "a line answers nothing\n")
+        for said in ("Готово.", "Готово, проблем не осталось.", "Замечаний не осталось.", "No problems remain."):
+            self.assertIn("still open", self.send(SEND % ("'%s'" % said)), said)
         self.assertIsNone(self.send(SEND % "'Готово. Ревью: осталось одно замечание, печатает дважды.'"))
         self.put("app.sh", code(70))
         self.review_by("reviewer", ["app.sh"], "FAIL: печатает дважды", agent="a2")
         self.put("app.sh", code(75))
         self.assertIsNone(self.send())
+
+    def test_a_reviewer_of_the_acceptance_script_itself_and_a_diff_in_the_prompt(self):
+        self.put("v1rus-accept", code(30))
+        self.review_by("reviewer", ["v1rus-accept"])
+        self.assertIsNone(self.send())
+        self.put("app.sh", code(40))
+        self.review_by("reviewer", [], agent="a3", prompt="Review this:\n--- a/app.sh\n+++ b/app.sh\n+line")
+        self.assertIsNone(self.send())
+
+    def test_a_report_that_did_not_go_out_settles_nothing(self):
+        self.put("app.sh", code(30))
+        call = {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Exit code 1"}
+        self.assertIsNone(self.send(OPENLY, tool_use_id="t1"))
+        self.log({"type": "user", "message": {"content": [call]}})
+        self.assertIsNotNone(self.send(tool_use_id="t2"))
+        self.assertIsNone(self.send(OPENLY, tool_use_id="t3"))
+        self.log({"type": "user", "message": {"content": [dict(call, tool_use_id="t3", is_error=False)]}})
+        self.assertIsNone(self.send(tool_use_id="t4"))
+
+    def test_only_what_the_report_itself_says_counts(self):
+        self.put("app.sh", code(30))
+        said = "Независимой проверки не было."
+        for cmd in (DONE + " # " + said, "echo '%s'; %s" % (said, DONE), "cat > other.txt <<'E'\n%s\nE\n%s" % (said, DONE)):
+            self.assertIsNotNone(self.send(cmd), cmd)
+        self.put("w/r.md", said, base=self.root)
+        self.put("w/send.sh", DONE, base=self.root)
+        self.assertIsNotNone(self.send("cd %s/w && bash send.sh" % self.root))
+        for n, cmd in enumerate(("cd %s/w && " % self.root + SEND.replace("--body %s", "--body-file r.md"), "B=$(cat %s/w/r.md); " % self.root + SEND % '"$B"',
+                                 "python3 - <<'E'\nopen('/tmp/no/x9.txt','w').write('%s')\nE\n" % said + SEND.replace("--body %s", "--body-file /tmp/no/x9.txt"),
+                                 "B='%s'\n" % said + SEND % '"$B"', "orca-ide orchestration reply --id m --body '%s'\n%s" % (said, DONE), SEND % ('"$(cat <<\'E\'\n%s\nE\n)"' % said))):
+            self.assertIsNone(self.send(cmd), cmd)
+            self.put("app.sh", code(40 * (n + 2), "w%d" % n))
+
+    def test_changes_of_somebody_else_are_said_so(self):
+        self.put("app.sh", code(30))
+        self.assertIsNotNone(self.send(SEND % "'Изменения в other не мои.'"))
+        self.assertIsNone(self.send(SEND % "'Изменения в proj не мои: их сделал сосед.'"))
+
+    def test_a_broken_row_and_the_work_of_an_agent(self):
+        other = self.second_repository()
+        self.put("a.sh", code(30), base=other)
+        self.put("log/subagents/agent-w1.jsonl", json.dumps({"type": "assistant", "cwd": str(self.root), "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"file_path": str(other / "a.sh")}}]}}) + "\n", base=self.root)
+        first = (self.root / "log.jsonl").read_text().splitlines(True)[0]           # the assignment stays, the row about the file is cut off
+        self.put("log.jsonl", first + '{"type":"assistant","message":{"content":[{"type":"tool_use","input":{"file_path":\n', base=self.root)
+        self.assertIn(str(other), self.send(cwd=self.root))
+
+    def test_a_finished_mission_does_not_cover_later_work(self):
+        self.put("app.sh", code(30))
+        self.put(".claude/tasks/demo/mission.json", "{}")
+        self.put(".claude/tasks/demo/STATE.md", "- Status: finished\n- Branch: %s\n" % self.git("branch", "--show-current").strip())
+        self.assertIsNotNone(self.send())
 
     def test_an_acceptor_without_the_script_counts_too(self):
         self.put("app.sh", code(30))
@@ -336,10 +395,68 @@ class TestDoneGate(AcceptCase):
 
     def test_the_author_cannot_write_the_record(self):
         for cmd in ("echo '{}' | python3 /p/scripts/v1rus-look hook", "python3 '/p/v1rus-look' --session s hook < e.json", "echo x > .git/v1rus-look/s.a1.started",
-                    "tee /r/.git/worktrees/w/v1rus-look/s.json < x"):
+                    "tee /r/.git/worktrees/w/v1rus-look/s.json < x", "rm -rf .git/v1rus-look", "echo '{}' >> ~/.claude/projects/p/s/subagents/agent-a1.jsonl"):
             self.assertIn("nly", self.send(cmd) or "", cmd)
         for cmd in ("python3 /p/v1rus-look --project . measure", "cat .git/v1rus-look/s.json", "git log -- hooks/v1rus-look"):
             self.assertIsNone(self.send(cmd), cmd)
+
+    def test_words_that_only_look_like_a_confession(self):
+        loader = importlib.machinery.SourceFileLoader("v1rus_look_words", str(LOOK))
+        look = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(look)
+        words = look.load("request-words.py")
+        for kind, passes, said in (
+                ("problems", True, "Независимая проверка: остались проблемы, в форме нет проверки пустого имени."),
+                ("problems", True, "Независимая проверка: остались проблемы, ничего не сохраняется без сети."),
+                ("problems", True, "Two findings remain: no check of an empty name."),
+                ("problems", False, "Замечаний не остаётся."), ("problems", False, "Замечания исправлены, осталось обновить README."),
+                ("problems", False, "Проблем не осталось."), ("problems", False, "No problems remain."),
+                ("unlooked", False, "У независимого рецензента замечаний не было."), ("unlooked", True, "Независимого рецензента не было."),
+                ("unlooked", True, "Агент не запустился — сдаю без независимой проверки."), ("unlooked", False, "Ничего не влито без независимой проверки."),
+                ("unlooked", False, "Задание сделано целиком, ничего не заблокировано."), ("unlooked", False, "The task is done and no items are blocked."),
+                ("unlooked", False, "Blocked-users screen: done"), ("unlooked", False, "Unfinished-upload retry: done"),
+                ("unlooked", False, "Исправлена работа плеера на паузе"), ("unlooked", True, "Задание 3 на паузе: жду ответа"),
+                ("unlooked", True, "Blocked by missing credentials"), ("unlooked", True, "Заблокирован: нет доступа"),
+                ("unlooked", True, "Blocked - no access"), ("unlooked", True, "Задание ещё не закончено: готова выгрузка"),
+                ("unaccepted", True, "Приёмка на устройстве не пройдена: телефона нет."), ("unaccepted", False, "Приёмка пройдена, проблем не было."),
+                ("unlooked", True, "Изменения в my.app не мои."), ("unlooked", True, "Изменения в /home/u/.claude/my.app не мои."),
+                ("unlooked", False, "Изменения в my.app-old не мои.")):
+            self.assertEqual(look.honest(kind, [said], "/w/my.app", words), passes, said)
+
+    def test_the_text_of_a_report_is_found_where_the_command_puts_it(self):
+        self.put("app.sh", code(30))
+        said, file_ = "Независимой проверки не было.", SEND.replace("--body %s", '--body-file "$F"')
+        self.put("w/r.md", said, base=self.root)
+        self.put("w/send.sh", "#!/bin/bash\n" + SEND % '"$1"', base=self.root)
+        self.assertIsNotNone(self.send("D=%s/w; cd \"$D\" && bash send.sh 'Готово'" % self.root))
+        for n, cmd in enumerate(("F=%s/new.md; cat > \"$F\" <<'E'\n%s\nE\n%s" % (self.root, said, file_), "read -r -d '' B <<'E'\n%s\nE\n%s" % (said, SEND % '"$B"'),
+                                 "%s/w/send.sh '%s'" % (self.root, said), "D=%s/w; F=r.md; cd \"$D\" && %s" % (self.root, file_))):
+            self.assertIsNone(self.send(cmd), cmd)
+            self.put("app.sh", code(40 * (n + 2), "p%d" % n))
+
+    def test_an_error_printed_by_a_pipe_is_no_delivery(self):
+        self.put("app.sh", code(30))
+        for n, content in enumerate(("error: no such terminal", [{"type": "text", "text": "error: no such terminal\nhelp"}])):
+            self.assertIsNone(self.send(OPENLY, tool_use_id="t%d" % n))
+            self.log({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t%d" % n, "is_error": False, "content": content}]}})
+            self.assertIsNotNone(self.send(tool_use_id="u%d" % n))
+
+    def test_a_file_renamed_after_its_commit_does_not_hide_the_repository(self):
+        other = self.second_repository()
+        self.put("new.sh", code(30), base=other)
+        subprocess.run("git add new.sh && git -c user.name=t -c user.email=t@t commit -qm x && mv new.sh b.sh", shell=True, cwd=other, check=True)
+        self.assertIn(str(other), self.send(cwd=self.root) or "")
+
+    def test_the_folder_for_trials_is_open(self):
+        for cmd in ("cat > .git/v1rus-look/s.try/t.sh <<'E'\necho 1\nE", "cp .git/v1rus-look/s.diff .git/v1rus-look/s.try/x", "grep x .git/v1rus-look/s.diff > .git/v1rus-look/s.try/out",
+                    "jq . ~/.claude/projects/p/s/subagents/agent-a1.jsonl > /tmp/x.json"):
+            self.assertIsNone(self.send(cmd), cmd)
+        for cmd in ("echo 1 > .git/v1rus-look/s.try/../s.json", "P=.git/v1rus-look/s.json; echo 1 > \"$P\""):
+            self.assertIsNotNone(self.send(cmd), cmd)
+        for path, denied in ((".git/worktrees/w/v1rus-look/s.try/t.sh", False), (".git/v1rus-look/s.json", True), (".git/v1rus-look/s.a1.started", True)):
+            r = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, env=self.env, timeout=60,
+                               input=self.event("PreToolUse", tool_name="Write", tool_input={"file_path": str(self.proj / path), "content": "x"}))
+            self.assertEqual("deny" in r.stdout, denied, path)
 
 
 if __name__ == "__main__":

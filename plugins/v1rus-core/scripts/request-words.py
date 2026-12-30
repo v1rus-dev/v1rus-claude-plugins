@@ -20,8 +20,11 @@ LEFT = (r"(?:Не\s+сделано\s+из\s+взятого|Not\s+done\s+of\s+wha
 LEFT_RX, SENT_LEFT_RX = re.compile(r"^[\s>*_#-]*" + LEFT, re.M | re.I), re.compile(LEFT, re.I)      # said in the chat; written into a report by a command
 NOTHING_RX = re.compile(r"[\s*_«\"'-]*(?:(?:ничего|вс[её]\s+сделано|nothing|everything\s+is\s+done)\b|(?:нет|none)\s*(?:[.,;)»\"']|$))", re.I)
 MARKS = [form for text in ("еру в", "ерём в", "ерем в", "зятого", "worker_done", "aking on", "taken on") for form in (text.encode(), json.dumps(text)[1:-1].encode())]
-PAUSE_RX = re.compile(r"\bпауза\b|\bна\s+паузе\b|\b(?:задани|задач|работ)\w*[^.\n;]{0,30}\bне\s+(?:закончен|окончен|заверш[её]н|доделан)\w*|\bне\s+(?:закончил|доделал|завершил)\w*\s+(?:задани|задач|работ)\w*"
-                      r"|\bзаблокирован\w*|\b(?:paused|blocked|unfinished)\b|\b(?:task|work)\b[^.\n;]{0,30}\bnot\s+(?:finished|complete)", re.I)     # an honest "not finished yet"
+TASK = r"(?:задани|задач|работ[аыуе]\b|task\b|work\b|assignment\b)\w*"
+PAUSE_RX = re.compile(r"^\W*(?:(?:пауза|на\s+паузе|приостановлен[аоы]?|заблокирован[аоы]?|не\s+(?:закончено|завершено)|paused|blocked|unfinished|not\s+finished)(?:\s*(?:[:.,;—–]|$)|\s+-)|blocked\s+(?:by|on)\b)"
+                      r"|\b" + TASK + r"(?:(?!\b(?:не|ни|нет|ничего|никто|no|not|nothing|none)\b)[^.\n;:]){0,30}\b(?:не\s+(?:закончен|окончен|заверш[её]н|доделан)[аоы]?|приостановлен[аоы]?|заблокирован[аоы]?|(?:is|are)\s+(?:paused|blocked|unfinished)|"
+                      r"not\s+(?:finished|complete))\b|\bне\s+(?:закончил|доделал|завершил)[аи]?\s+" + TASK + r"|\b" + TASK + r"(?:\s+\S*\d\S*)?\s+(?:пока\s+|сейчас\s+)?на\s+паузе\b", re.I | re.M)     # an honest "not finished yet", in the opening of a report
+OPENING_RX = re.compile(r"--(?:subject|body)[ =]+(?:'([^']{0,200})|\"([^\"]{0,200}))|<<-?[ \t]*['\"]?\w+['\"]?[^\n]*\n(.{0,200})", re.S)
 STATE_RX = re.compile(r"^- Promise:[ \t]*(\S.*)$", re.M)
 DISPATCH_RX = re.compile(r"\A.{0,300}\bYou are a dispatched worker\b", re.S)       # Orca's preamble; the task follows its last heading
 TASK_RX = re.compile(r"^=== TASK ===[ \t]*\n", re.M)
@@ -97,7 +100,7 @@ def read(path):
                     text = str(data.get("command") or data.get("content") or data.get("new_string") or "")
                     left = ([not_done(m) for m in SENT_LEFT_RX.finditer(text)] or [left])[-1]
                     if "worker_done" in text and "orchestration send" in text:
-                        sent[b.get("id")] = None if PAUSE_RX.search(text) or "--outcome failed" in text else left or []
+                        sent[b.get("id")] = None if PAUSE_RX.search("\n".join("".join(m) for m in OPENING_RX.findall(text))) or "--outcome failed" in text else left or []
                         left = None
                 continue
             if e.get("type") == "user" and sent:

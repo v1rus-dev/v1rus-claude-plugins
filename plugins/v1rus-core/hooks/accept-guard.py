@@ -27,7 +27,7 @@ VAR_RX = re.compile(r"(?:\$\{?\w*accept\w*\}?|(?:^|[;&|(\n])\s*accept)" + OPTION
 ANY_VAR_RX = re.compile(r"\$\{?\w+\}?" + OPTIONS + r"\s+[a-z0-9]")         # A=".../v1rus-accept"; $A answer demo
 COPY_RX = re.compile(r"\bcp\s[^;&|\n]*?(\S+)(?=\s*(?:$|[;&|\n]))")           # copying a log out: only the target counts
 OWN_RX = re.compile(r"\.claude/reports/[^/\s'\"]+/(?:reviews|runs|contracts)/|\.claude/reports/[^/\s'\"]+/(?:answers|finish|report|evidence)\.json"
-                    r"|v1rus/approved\.json|/v1rus-look/[^\s'\"/]+\.(?:json|started)\b")
+                    r"|v1rus/approved\.json|\.git/(?:[^\s'\"]*/)?v1rus-look\b(?!/[^\s'\"/]+\.try\b(?![^\s'\"]*\.\.))|/subagents/agent-[^\s'\"/]*\.(?:jsonl|meta\.json)\b")
 WRITES_RX = re.compile(r"\btee\b|\bsed\s+-\w*i|\b(?:cp|mv|rm|install|truncate|dd|ln)\b|\bopen\([^)]*,\s*['\"][wax+]|write_text|writeFile")
 
 
@@ -35,19 +35,31 @@ def deny(reason):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 
 
+def targets(command):
+    """The files a command redirects into; reading a log into a file elsewhere is no harm."""
+    plain = re.sub(r"'[^']*'|\"[^\"]*\"", lambda m: "" if ">" in m.group(0) else m.group(0)[1:-1], command)
+    return re.findall(r">[>|]?\s*([^\s;&|<>()]+)", plain)
+
+
 def reports(command, cwd):
     """Whether the command, or a script it runs, may send a completion report; v1rus-look then looks closer."""
     if "worker_done" in command:
         return True
+    known = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|[\s;&(])([A-Za-z_]\w*)=('[^']*'|\"[^\"]*\"|[^\s;&|]+)", command)}
+    fill = lambda x: re.sub(r"\$\{?(\w+)\}?", lambda m: known.get(m.group(1), m.group(0)), x)
     for path in re.findall(r"(?:\b(?:ba|z|da)?sh|\bsource|(?:^|[;&|\n])\s*\.)\s+(?:-\w+\s+)*['\"]?([^\s'\";&|<>]+)|(?:^|[\s;&|])([^\s'\";&|<>]+\.sh)\b", command):
-        path = os.path.join(cwd, os.path.expanduser(path[0] or path[1]))
-        try:
-            if os.path.isfile(path) and os.path.getsize(path) < 200000:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    if "worker_done" in f.read():
-                        return True
-        except OSError:
-            pass
+        folder = cwd
+        path = [fill(x) for x in path]
+        for step in [""] + re.findall(r"(?:^|[\s;&|(])cd\s+['\"]?([^\s'\";&|)]+)", command):
+            folder = os.path.join(folder, os.path.expanduser(fill(step)))
+            full = os.path.join(folder, os.path.expanduser(path[0] or path[1]))
+            try:
+                if os.path.isfile(full) and os.path.getsize(full) < 200000:
+                    with open(full, encoding="utf-8", errors="replace") as f:
+                        if "worker_done" in f.read():
+                            return True
+            except (OSError, ValueError):
+                pass
     return False
 
 
@@ -67,7 +79,7 @@ def pre_tool(event):
     if LOOK_RX.search(command.partition("<<")[0]) and agent != ACCEPTOR:
         return deny("Only the %s agent records a look: the author never judges its own work. See *Medium changes* of the v1rus-core:acceptance skill."
                     % ACCEPTOR)
-    if not re.search(r"accept|\.claude/reports|v1rus/approved|/v1rus-look/", command, re.I):
+    if not re.search(r"accept|\.claude/reports|v1rus/approved|v1rus-look|/subagents/", command, re.I):
         return
     hit = None
     if "accept" in command.lower():
@@ -83,7 +95,7 @@ def pre_tool(event):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason":
                           "This records your own decision (%s). Allow it only if you made it." % hit.group(1)}}))
     elif OWN_RX.search(COPY_RX.sub(r"cp \1", command)) and (WRITES_RX.search(command) or
-                                     ">" in re.sub(r"\d?>&\d|[\d&]?>\s*/dev/null|'[^']*'|\"[^\"]*\"", "", command)):
+                                     any(OWN_RX.search(t) or "$" in t for t in targets(command))):
         deny("The records of acceptance and of looks are written by their scripts only.")
 
 
