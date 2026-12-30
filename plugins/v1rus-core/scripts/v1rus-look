@@ -8,11 +8,13 @@ look by a fresh acceptor before the agent closes with its report.
     v1rus-look measure          medium or small, and why
     v1rus-look brief            for the acceptor: the developer's words, the diff, the files
     v1rus-look record           the acceptor's JSON on stdin (acceptor only)
-    v1rus-look hook             SessionStart and Stop events on stdin; from accept-guard.py also the Bash call that reports "done"
+    v1rus-look hook             SessionStart and Stop events on stdin; from accept-guard.py also the Bash call that reports "done";
+                                SubagentStart of a reviewer or an acceptor
 
 The gate on "done": a worker's completion report (`orca orchestration send --type worker_done`) is refused while a medium change of this
-session, in any repository it worked in, has no look by the acceptor that still fits the code. It passes when it says openly that nobody
-checked. V1RUS_DONE_GATE=0 or `"done_gate": false` turns only the gate off.
+session, in any repository it worked in, has no look by the acceptor or v1rus-core:reviewer that still fits the code, or belongs to a pipeline task
+`v1rus-accept finish` has not accepted. It passes when it says so openly. A reviewer records nothing itself: at its start the harness calls this script, which
+remembers the code; its verdict and the files it opened are read from its own log. V1RUS_DONE_GATE=0 or `"done_gate": false` turns only the gate off.
 
 The session is $CLAUDE_CODE_SESSION_ID or --session. State lives in the git directory of the worktree, objects of snapshots too, apart
 from the repository's own. V1RUS_LOOK=0 or `"look": false` in .claude/acceptance.config.json turns it off; a mission has its
@@ -36,14 +38,41 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True                         # nothing is written next to the installed plugin
 MEDIUM_LINES, MEDIUM_FILES, RISKY_LINES = 25, 3, 5     # product lines, more files than, lines with a risky word among them
-SMALL_FIX = 20                                         # lines after a look that need no second one
+SMALL_FIX, BIG_FIX = 20, 100                           # lines nobody has seen that need no second look; a tenth of a big change, never more than BIG_FIX
+NOT_PRODUCT = ("**/examples/**", "**/generated/**", "**/*.generated.*")      # besides tests, docs and lock files (accept-patterns.json)
+OWN_RX = re.compile(r"commit(?! \(merge\))|cherry-pick|revert")          # an entry in the log of HEAD that is work made here
+MADE_RX = r"(do not (edit|modify)|@generated|auto-?generated|code generated|(руками|вручную) не (править|редактировать|менять)|не (править|редактировать) (руками|вручную))"
 LOOKS = 2                                              # looks at one change, then the developer decides
 KEEP_DAYS = 3
 END = r"(?=\s*(?:[.,;:—–(\n'\"-]|$|потому|так\s+как|из-за|после|because|after))"      # the sentence ends there: "не было замечаний" is another one
-NO_LOOK_RX = re.compile(r"независим\w*\s+проверк\w*\s*(?:[:—–-]\s*)?(?:(?:ещ[её]\s+)?не\s+(?:был[аои]?(?:\s+(?:проведен|выполнен|сделан|запущен)[аоы]?)?|провод\w*|проведен\w*|дела\w*|запуска\w*|выполня\w*)|нет)" + END +
-                        r"|без\s+независимой\s+проверки" + END + r"|\bnot\s+(?:been\s+)?independently\s+(?:checked|reviewed|verified)\b"
-                        r"|\bno\s+independent\s+(?:check|look|review)(?:\s+(?:was|has\s+been)\s+(?:made|done|run))?" + END, re.I)
-OPEN_RX = re.compile(r"независим\w*\s+проверк\w*[^.\n]{0,80}(?:остал\w+|не\s+исправл\w+)|\bindependent\s+(?:check|look|review)\b[^.\n]{0,80}(?:left\s+open|remain|not\s+fixed)", re.I)
+OBJ = r"(?:\s+(?:кода|изменени\w+|правок|диффа|работы|решения|of\s+the\s+\w+))?"
+CHECK = r"независим\w*\s+(?:проверк|просмотр|ревью|при[её]мк|взгляд|осмотр|рецензи|оценк)\w*" + OBJ
+NOT_MADE = (r"(?:(?:ещ[её]\s+)?не\s+(?:был[аои]?(?:\s+(?:проведен|выполнен|сделан|запущен)[аоы]?)?|состоял\w*|провод\w*|провел\w*|провёл|проведен\w*|дела\w*|сдела\w*|"
+            r"запуска\w*|запущен\w*|выполня\w*|выполнен\w*)|нет|отсутств\w*)")
+READ = r"(?:проверял|смотрел|просматривал|читал|видел|ревьюил|рецензировал)\w*"
+CODE = r"(?:код|изменени|правк|дифф|работ|исправлени)\w*"
+NO_LOOK_RX = re.compile("|".join((              # the ways to say honestly that nobody but the author checked; "the check found nothing" is not one
+    CHECK + r"\s*(?:[:—–-]\s*)?" + NOT_MADE + END,
+    r"\bне\s+(?:было|провод\w*|провел\w*|провёл|дела\w*|сдела\w*|запуска\w*)\s+" + CHECK + END,
+    r"\bбез\s+" + CHECK + END, r"\bбез\s+(?:код-?)?ревью" + OBJ + END,
+    r"\b(?:код-?)?ревью" + OBJ + r"\s+" + NOT_MADE + END,
+    r"\bне\s+сделан\w*\s*:[^.\n]{0,80}" + CHECK + r"(?=\s*(?:[.,;(\n'\"]|$))",
+    r"(?:(?m:^)|['\"])[\s#*_]*(?:не\s+(?:провер|сделан|выполнен)\w*|осталось|not\s+(?:verified|checked|done))\b(?![^\n]*ничего)[^\n]*\n+(?:[ \t]*(?:[-*•]|\d+[.)])[^\n]*\n)*?"
+    r"[ \t]*(?:[-*•]|\d+[.)])[^\n]{0,80}(?:" + CHECK + r"|\bindependent\s+(?:code\s+)?(?:check|look|review))(?![^\n]{0,40}(?:пройден|прошл|нашл|passed|found))",     # in a list of what is left
+    CODE + r"[^.;\n]{0,40}\bникто\b[^.;\n]{0,40}\bне\s+" + READ + OBJ + END, r"\bникто\b[^.;\n]{0,40}\bне\s+" + READ + r"\s+" + CODE + END,
+    r"(?:исправлени|правк|замечани)\w*[^.;\n]{0,120}\b(?:повторно\s+(?:никто\s+)?не\s+(?:провер|смотр|просматр)\w*|никто\s+не\s+(?:провер|смотр|просматр)\w*)" + END,
+    r"\bnot\s+(?:been\s+)?independently\s+(?:checked|reviewed|verified)\b",
+    r"\bno\s+(?:independent\s+(?:code\s+)?|code\s+)(?:check|look|review)(?:\s+(?:was|has\s+been)\s+(?:made|done|run))?" + END,
+    r"\bwithout\s+(?:an?\s+)?(?:independent\s+(?:code\s+)?|code\s+)(?:check|look|review)" + END,
+    r"\bindependent\s+(?:code\s+)?(?:check|look|review)\s+(?:was|has)\s+(?:not|never)\s+(?:been\s+)?(?:made|done|run)\b",
+    r"\bnot\s+done\s*:[^.\n]{0,80}\bindependent\s+(?:code\s+)?(?:check|look|review)(?=\s*(?:[.,;(\n'\"]|$))",
+    r"\b(?:nobody|no\s+one)\b[^.\n]{0,30}\b(?:checked|reviewed|looked\s+at|read)\s+(?:the|this|my)\s+(?:code|changes?|work|diff)\b")), re.I)
+OPEN_RX = re.compile(r"(?:" + CHECK + r"|ревью|рецензент\w*)[^.\n]{0,80}(?:остал\w+|не\s+исправл\w+)|(?:замечани|проблем)\w*[^.\n]{0,60}(?:остал\w+|не\s+исправл\w+)"
+                     r"|\b(?:check|look|review)\b[^.\n]{0,80}(?:left\s+open|remain|not\s+fixed)", re.I)
+UNACCEPTED_RX = re.compile(r"при[её]мк\w*[^.\n]{0,40}(?:\bне\s+(?:прошл|пройден|провод|провел|закончен|окончен|заверш|запуск|был|дела|сдела)\w*|\bвпереди\b|\bнет\b" + END + r")|\bбез\s+при[её]мки" + END +
+                           r"|\bнет\s+при[её]мки" + END + r"|\bacceptance\b[^.\n]{0,40}\b(?:not\s+(?:run|done|passed|finished)|pending)\b|\bnot\s+accepted\b", re.I)
+VERDICT_RX = re.compile(r"\b(?:PASS|WARN|FAIL)\b|\b(?i:problems?|ok)\b")      # the first word of the reviewer's answer; none: it did not finish
+REVIEWERS = ("v1rus-core:reviewer", "v1rus-core:acceptor")      # expert-reviewer looks through one lens only: "safe" does not say "does what was asked"
 PRIVATE = (".env", ".env.*", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.key", "id_rsa*", "id_ed25519*", "local.properties", "credentials*",
            "secrets*")
 
@@ -138,6 +167,13 @@ class Look:
                     os.remove(p)
         self.state.update(base=base, log=n, looks=[], said="", open=None)
 
+    def catch_up(self):
+        """A switch or a pull made before the first commit of this work brings other people's commits: the change is measured from after it."""
+        log, start = self.head_log(), self.state.get("log", 0)
+        n = next((i for i in range(start, len(log)) if OWN_RX.match(log[i][1])), len(log))
+        if 0 < start < n and self.git("rev-parse", log[start - 1][0] + "^{tree}").strip() == self.state["base"]:      # else there was unfinished work
+            self.state.update(base=self.git("rev-parse", log[n - 1][0] + "^{tree}").strip(), log=n)
+
     def head_log(self):
         """[(commit, action, time)]: the log of HEAD in this worktree, oldest first."""
         try:
@@ -152,26 +188,47 @@ class Look:
         old = "HEAD" if log else self.state["base"]           # no commit yet: everything new is its own
         paths = set(self.git("diff", "--name-only", "--no-renames", "-z", old, tree).split("\0"))
         for sha, what, _ in log[self.state.get("log", 0):][-200:]:
-            if re.match(r"commit(?! \(merge\))|cherry-pick|revert", what):
+            if OWN_RX.match(what):
                 paths |= set(self.git("diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", sha).split("\0"))
         return paths - {""}
 
     def numstat(self, old, new, own):
         out = []
-        for row in self.git("diff", "-w", "--no-renames", "--numstat", "-z", old, new).split("\0"):
+        for row in self.git("diff", "-w", "--no-renames", "--numstat", "-z", old, new).split("\0") if old != new else []:
             added, removed, path = (row.split("\t", 2) + ["", ""])[:3]
             if path in own and not path.startswith(".claude/") and "/.claude/" not in path:
                 out.append((path, 50 if added == "-" else int(added) + int(removed)))
         return out
 
-    def measure(self, tree=None):
-        """(why the change is medium or None, changed paths)."""
-        accept, tree = load("v1rus-accept"), tree or self.snapshot()
+    def product(self, tree):
+        """(the changed files, those of the product among them, the rules): [(path, lines)]."""
+        accept = load("v1rus-accept")
+        self.catch_up()
         changed = self.numstat(self.state["base"], tree, self.own_paths(tree)) if tree != self.state["base"] else []
         with open(os.path.join(HERE, "accept-patterns.json"), encoding="utf-8") as f:
             rules = json.load(f)
-        aside = [accept.glob_rx(g) for g in rules["tests"] + rules["snapshots"] + rules["prose"] + rules["locks"]]
+        aside = [accept.glob_rx(g) for g in rules["tests"] + rules["snapshots"] + rules["prose"] + rules["locks"] + list(NOT_PRODUCT)]
         product = [(p, n) for p, n in changed if n and not any(rx.fullmatch(p) for rx in aside)]
+        made = self.generated(tree, [p for p, _ in product])
+        return changed, [(p, n) for p, n in product if p not in made], rules
+
+    def generated(self, tree, paths):
+        """Those of the files a tool wrote: their first lines say so."""
+        out = set()
+        for i in range(0, len(paths), 200):
+            try:
+                rows = self.git("grep", "-I", "-n", "-i", "-z", "-E", MADE_RX, tree, "--", *[":(top,literal)" + p for p in paths[i:i + 200]]).split("\n")
+            except OSError:                       # nothing found
+                continue
+            for name, line in (row.split("\0")[:2] for row in rows if row.count("\0") > 1):
+                if int(line) <= 5:
+                    out.add(name.partition(":")[2])
+        return out
+
+    def measure(self, tree=None):
+        """(why the change is medium or None, changed paths)."""
+        accept, tree = load("v1rus-accept"), tree or self.snapshot()
+        changed, product, rules = self.product(tree)
         lines, why = sum(n for _, n in product), None
         if lines >= MEDIUM_LINES or len(product) > MEDIUM_FILES:
             why = "%d changed lines in %d files" % (lines, len(product))
@@ -193,17 +250,73 @@ class Look:
         except (OSError, ValueError, AttributeError):
             return False
 
-    def pipeline(self):
-        """A task of /feature or /bugfix on this branch: its own acceptance looks at everything."""
-        branch, tasks = self.git("branch", "--show-current").strip(), os.path.join(self.top, ".claude", "tasks")
-        for slug in os.listdir(tasks) if os.path.isdir(tasks) else []:
+    def pipeline(self, judge=True):
+        """The task of /feature or /bugfix on this branch: "accepted" (a mission has its runner), "unaccepted", or None: no contract, or accepted before and
+        changed since, then the usual look is due. With judge=False only whether there is a task at all."""
+        branch, tasks, found = self.git("branch", "--show-current").strip(), os.path.join(self.top, ".claude", "tasks"), []
+        for slug in sorted(os.listdir(tasks)) if branch and os.path.isdir(tasks) else []:
             try:
                 with open(os.path.join(tasks, slug, "STATE.md"), encoding="utf-8") as f:
-                    own = re.search(r"^- Branch:\s*`?([^\s`]+)", f.read(), re.M)
+                    state = f.read()
             except OSError:
                 continue
-            if branch and own and own.group(1) == branch:
-                return True
+            own = re.search(r"^- Branch:\s*`?([^\s`]+)", state, re.M)
+            if own and own.group(1) == branch:
+                found.append((slug, bool(re.search(r"^- Status: finished\b", state, re.M))))
+        if not judge:
+            return bool(found)
+        if any(os.path.exists(os.path.join(tasks, slug, "mission.json")) for slug, _ in found):
+            return "accepted"
+        found = [(slug, once) for slug, once in found if os.path.exists(os.path.join(tasks, slug, "acceptance.json"))]
+        for slug, _ in found:
+            if subprocess.run([sys.executable, os.path.join(HERE, "v1rus-accept"), "finish", slug, "--check", "--project", self.top],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode in (0, 3):
+                return "accepted"
+        return "unaccepted" if any(not once for _, once in found) else None
+
+    def reviews(self):
+        """What reviewers of this session said about this repository: [{tree, verdict, seen}]. Who ran, on which code, what it opened and how it ended is the
+        harness's record: the start is noted by a hook, the rest stands in the reviewer's own log. The author's word is asked for nothing."""
+        logs, out = os.path.splitext(self.state.get("transcript") or "")[0], []
+        for path in glob.glob(os.path.join(glob.escape(self.dir), glob.escape(self.session) + ".*.started")) if logs else []:
+            agent = path[:-len(".started")].rpartition(".")[2]
+            log = os.path.join(logs, "subagents", "agent-" + agent)
+            try:
+                with open(log + ".meta.json", encoding="utf-8") as f:
+                    if json.load(f).get("agentType") not in REVIEWERS:
+                        continue
+                with open(path, encoding="utf-8") as f:
+                    starts = [json.loads(row) for row in f]
+                with open(log + ".jsonl", encoding="utf-8", errors="replace") as f:
+                    out += [dict(x, agent=agent) for x in read_review([json.loads(row) for row in f if row.strip()], starts, self.top)]
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                continue
+        return out
+
+    def fitting(self, tree):
+        """What the looks say about the code as it is: "ok", "problems" (found, and nothing was changed since) or None: too many lines of the product were
+        seen by nobody. An acceptor saw everything that was there; a reviewer what it opened, and several of them add up."""
+        product, own, unseen = self.product(tree)[1], self.own_paths(tree), {}
+        unseen.update(product)
+        looks = [dict(x, seen=lambda p: True) for x in self.state.get("looks", [])[-1:]] + [x for x in self.reviews() if any(x["seen"](p) for p, _ in product)]
+        for look in looks:
+            since = dict(self.numstat(look["tree"], tree, own))
+            if not since and look["verdict"] == "problems" and not self.answered(look):
+                return "problems"
+            for p in unseen:
+                if look["seen"](p):
+                    unseen[p] = min(unseen[p], since.get(p, 0))
+        return "ok" if looks and sum(unseen.values()) <= max(SMALL_FIX, min(BIG_FIX, sum(n for _, n in product) // 10)) else None
+
+    def answered(self, look):
+        """Whether something was changed after a reviewer's findings in another repository it was started on."""
+        for top in look.get("tops", []):
+            if top != self.top and os.path.isdir(top):
+                other = Look(top, self.session)
+                other.state["transcript"], tree = self.state.get("transcript"), other.snapshot()
+                own = other.own_paths(tree) if "base" in other.state else set()
+                if any(other.numstat(x["tree"], tree, own) for x in other.reviews() if x["agent"] == look["agent"]):
+                    return True
         return False
 
     def request(self):
@@ -216,8 +329,8 @@ class Look:
             out["request_from"] = ("the developer, as the assignment quotes them" if w["quoted"] else "the developer, in this session" if w["own"] else
                                    "nobody: the assignment quotes no words of the developer. `assignment` is only the coordinator's reading of them; say so in `not_checked`")
             out["assignment"] = [words.cut(x, 12000) for x in w["assignment"][:1] + w["assignment"][1:][-4:]]
-        if w["understood"] and words.enabled(self.top):
-            out["understood"] = [words.cut(x, 600) for x in w["understood"][-3:]]
+        if w["promised"] and words.enabled(self.top):
+            out["promise"] = words.kept(w["promised"])
         return out
 
 
@@ -227,6 +340,38 @@ def seconds(stamp):
         return calendar.timegm(time.strptime(str(stamp)[:19], "%Y-%m-%dT%H:%M:%S"))
     except ValueError:
         return None
+
+
+def read_review(rows, starts, top):
+    """The looks one reviewer's log holds: one for each start (a resumed agent starts again) that ended with a verdict and opened something."""
+    out, opened, headers = [], [], set()
+    for i, start in enumerate(starts):
+        end, said, fresh = starts[i + 1]["at"] if i + 1 < len(starts) else float("inf"), "", False
+        for e in rows:
+            moment, message = seconds(e.get("timestamp")), e.get("message") or {}
+            content = message.get("content")
+            if moment is None or not int(start["at"]) <= moment < end or not isinstance(content, list):
+                continue
+            for b in content:
+                kind = b.get("type") if isinstance(b, dict) else None
+                if kind == "tool_use":
+                    said, data = "", b.get("input") or {}
+                    opened.append(str(data.get("file_path") or (b.get("name") == "Grep" and data.get("path")) or data.get("command") or ""))
+                    fresh = True
+                elif kind == "tool_result":
+                    c = b.get("content")
+                    text = c if isinstance(c, str) else "\n".join(str(x.get("text", "")) for x in c or [] if isinstance(x, dict))
+                    headers |= set(re.findall(r"^[\s\d→|:]*(?:\+\+\+ b|--- a)/([^\n\t]+)$", text, re.M))
+                elif kind == "text" and e.get("type") == "assistant":
+                    said = b.get("text") or said
+        if any("v1rus-accept" in x or re.search(r"v1rus-look.*\brecord\b", x, re.S) for x in opened):
+            return []                             # an acceptor of a pipeline task, or one whose look is recorded already
+        verdict = VERDICT_RX.search(said)
+        if fresh and verdict:
+            files, diffs = "\n".join(opened), set(headers)
+            out.append({"tree": start["tree"], "tops": start["tops"], "verdict": "ok" if verdict.group(0).lower() in ("pass", "ok") else "problems",
+                        "seen": lambda p, files=files, diffs=diffs: p in diffs or re.search(r"(?:^|[\s'\"=/])%s(?=$|[\s'\":])" % re.escape(p), files.replace(top + "/", "\n"), re.M) is not None})
+    return out
 
 
 def log_of(session):
@@ -295,18 +440,12 @@ def due(look, tree):
     """Why the agent should not stop yet, or None. Moves the starting point on when a change is settled."""
     if tree == look.state["base"]:
         return None
-    looks = look.state.get("looks", [])
-    if looks:
-        after = sum(n for _, n in look.numstat(looks[-1]["tree"], tree, look.own_paths(tree))) if looks[-1]["tree"] != tree else 0
-        fits = after <= SMALL_FIX and (looks[-1]["verdict"] == "ok" or after)
-        if looks[-1]["verdict"] == "ok" and fits or len(looks) >= LOOKS:
-            look.begin(tree, None if fits else "unlooked" if after else "problems")
-            return None
-        if after == 0:
-            return "The acceptor found problems and nothing was changed since: fix them, or tell the developer plainly what stays open."
-        if after <= SMALL_FIX:
-            look.begin(tree)
-            return None
+    looks, fits = look.state.get("looks", []), look.fitting(tree)
+    if fits == "ok" or len(looks) >= LOOKS:
+        look.begin(tree, None if fits == "ok" else fits or "unlooked")
+        return None
+    if fits:
+        return "The independent check found problems and nothing was changed since: fix them, or tell the developer plainly what stays open."
     why, paths = look.measure(tree)
     if not why:
         return None
@@ -317,12 +456,16 @@ def due(look, tree):
 
 
 def not_checked(look, tree):
-    """What a report of this repository has to say openly: None, or ("unlooked" | "problems", the size)."""
-    looks, left = look.state.get("looks", []), look.state.get("open")
-    if looks and tree != look.state["base"]:
-        after = sum(n for _, n in look.numstat(looks[-1]["tree"], tree, look.own_paths(tree))) if looks[-1]["tree"] != tree else 0
-        if after <= SMALL_FIX:
-            return None if after or looks[-1]["verdict"] == "ok" else ("problems", "problems found by the acceptor")
+    """What a report of this repository has to say openly: None, or ("unaccepted" | "unlooked" | "problems", the size)."""
+    task, left = look.pipeline(), look.state.get("open")
+    if task == "accepted":
+        return None
+    if task:                                      # a review inside a pipeline is one of its steps, not its acceptance
+        why = look.measure(tree)[0]
+        return ("unaccepted", why + ", a pipeline task that `v1rus-accept finish` has not accepted") if why else None
+    fits = look.fitting(tree) if tree != look.state["base"] else None
+    if fits:
+        return ("problems", "problems found by the independent check") if fits == "problems" else None
     why = look.measure(tree)[0]
     return ("unlooked", why) if why else (left, "an earlier part of this work") if left else None
 
@@ -347,8 +490,8 @@ def places(event):
     return {d for d in out if os.path.isdir(d)}
 
 
-def completion(command, guard, depth=0):
-    """[words of each completion report the command really sends]. Quoted text, heredocs and searches that only mention one are not reports."""
+def completion(command, guard, cwd=".", depth=0):
+    """[words of each completion report the command really sends, also through a script it runs]. Quoted text, heredocs and searches that only mention one are not reports."""
     out = []
     if depth > 3:
         return out
@@ -357,7 +500,7 @@ def completion(command, guard, depth=0):
         for words in guard.segments(opener):
             k = guard.program(words)
             if k is not None and os.path.basename(words[k][0]) in guard.SHELLS:
-                out += completion(body, guard, depth + 1)
+                out += completion(body, guard, cwd, depth + 1)
                 break
     for words in guard.segments(plain):
         k = guard.program(words) if words not in (guard.OPEN, guard.CLOSE) else None
@@ -365,13 +508,27 @@ def completion(command, guard, depth=0):
             continue
         name, args = os.path.basename(words[k][0]), [w for w, _ in words[k + 1:]]
         if name in guard.SHELLS and "-c" in [a[:1] + a[-1:] for a in args[:-1]]:
-            out += completion(args[[a[:1] + a[-1:] for a in args].index("-c") + 1], guard, depth + 1)
+            out += completion(args[[a[:1] + a[-1:] for a in args].index("-c") + 1], guard, cwd, depth + 1)
+        elif name in guard.SHELLS or name in ("source", ".") or name.endswith(".sh"):
+            path = words[k][0] if name.endswith(".sh") else next((a for a in args if a[:1] not in "-+<>&"), "")
+            here = [body for opener, body in bodies if re.search(r">\s*['\"]?" + re.escape(path) + r"(?=['\"\s<]|$)", opener)]
+            out += completion("\n".join(here) if here else script(path, cwd), guard, cwd, depth + 1) if path else []
         elif name == "eval":
-            out += completion(" ".join(args), guard, depth + 1)
+            out += completion(" ".join(args), guard, cwd, depth + 1)
         elif (re.fullmatch(r"orca(?:-\w+)*", name) or name.startswith("$")) and args[:2] == ["orchestration", "send"] and "--help" not in args:
             if option(args, "--type") == "worker_done":
                 out.append(args)
     return out
+
+
+def script(path, cwd):
+    """The text of a script a command runs, or ""."""
+    try:
+        path = os.path.join(cwd, os.path.expanduser(path))
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read() if os.path.isfile(path) and os.path.getsize(path) < 200000 else ""
+    except OSError:
+        return ""
 
 
 def option(args, name):
@@ -384,7 +541,7 @@ def option(args, name):
 
 
 def report_text(command, args, cwd):
-    """What the report says: the command with its heredocs, and the files it takes the text from."""
+    """What the report says: [the command with its heredocs, the files it takes the text from]."""
     known = {k: v.strip("'\"") for k, v in re.findall(r"(?:^|[\s;&(])([A-Za-z_]\w*)=('[^']*'|\"[^\"]*\"|[^\s;&|]+)", command)}
     out, files = [command], [option(args, "--body-file") or ""]
     files += [a or b for a, b in re.findall(r"\$\(\s*(?:cat\s+|<\s*)(?:['\"]([^'\"]+)['\"]|([^\s)'\"]+))\s*\)", option(args, "--body") or "")]
@@ -395,50 +552,93 @@ def report_text(command, args, cwd):
                 out.append(f.read(200000))
         except OSError:
             pass
-    return "\n".join(out)
+    return out
+
+
+def started(event):
+    """SubagentStart of a reviewer: the code it is going to read, in every repository the session worked in."""
+    agent = re.sub(r"[^\w-]", "_", str(event.get("agent_id") or ""))
+    if not agent or event.get("agent_type") not in REVIEWERS:
+        return
+    found = []
+    for look in repositories(event):
+        try:
+            remember(look, event.get("transcript_path"))
+            found.append((look, look.snapshot()))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    for look, tree in found:
+        if not os.path.exists(look.path):
+            look.save()
+        with open(os.path.join(look.dir, "%s.%s.started" % (look.session, agent)), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.time(), "tree": tree, "tops": [x.top for x, _ in found]}) + "\n")
+
+
+def repositories(event):
+    """A Look for each repository the session worked in, where nothing is turned off."""
+    tops = set()
+    for d in sorted(places(event)):
+        try:
+            look = Look(d, event.get("session_id"))
+            if look.top not in tops and not look.off():
+                tops.add(look.top)
+                yield look
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue                              # no repository, or git cannot read it: the others still count
+
+
+def honest(kind, text, opening, words):
+    """Whether the report says openly what nobody checked."""
+    if kind == "problems":
+        return bool(OPEN_RX.search(text))
+    return bool(words.PAUSE_RX.search(opening) or NO_LOOK_RX.search(text) or kind == "unaccepted" and UNACCEPTED_RX.search(text))
 
 
 def gate(event):
     """PreToolUse: a report "done" of a medium change nobody but its author looked at is refused, unless it says so."""
     command = str((event.get("tool_input") or {}).get("command") or "")
-    if event.get("tool_name") != "Bash" or "worker_done" not in command:
+    if event.get("tool_name") != "Bash":
         return
-    sent = completion(command.replace("\\\n", " "), load("../hooks/git-guard.py"))
+    sent = completion(command.replace("\\\n", " "), load("../hooks/git-guard.py"), event.get("cwd") or ".")
     sent = [args for args in sent if option(args, "--outcome") != "failed"]       # it does not say "done"
     if not sent:
         return
-    text = "\n".join(report_text(command, args, event.get("cwd") or ".") for args in sent)
-    settled, refused, tops = [], [], set()
-    for d in sorted(places(event)):
+    scripts = [script(a, event.get("cwd") or ".") for a in re.findall(r"[^\s;&|'\"]+\.\w+", command)] if "worker_done" not in command else []
+    said, words = [report_text("\n".join([command] + scripts), args, event.get("cwd") or ".") for args in sent], load("request-words.py")
+    text = "\n".join("\n".join(x) for x in said)
+    opening = "\n".join([option(args, "--subject") or "" for args in sent] + [(option(args, "--body") or "")[:200] for args in sent] + [f[:200] for x in said for f in x[1:]])
+    pause = bool(words.PAUSE_RX.search(opening))
+    settled, refused = [], []
+    for look in repositories(event):
         try:
-            look = Look(d, event.get("session_id"))
-            if look.top in tops:
-                continue
-            tops.add(look.top)
-            if look.off() or look.off("done_gate"):
+            if look.off("done_gate"):
                 continue
             remember(look, event.get("transcript_path"))
             tree = look.snapshot()
-            state = None if look.pipeline() else not_checked(look, tree)
+            state = not_checked(look, tree)
         except (OSError, ValueError, subprocess.SubprocessError):
-            continue                              # no repository, or git cannot read it: the others still count
+            continue
         look.save()
-        if state and not (NO_LOOK_RX if state[0] == "unlooked" else OPEN_RX).search(text):
+        if state and not honest(state[0], text, opening, words):
             refused.append((look.top, state))
-        else:
+        elif not (state and pause):               # unfinished work stays unchecked: the report that ends it answers for all of it
             settled.append((look, tree))
     if not refused:
         for look, tree in settled:                # the next assignment of this session is measured from here
             look.begin(tree)
             look.save()
         return
+    kinds = {kind for _, (kind, _) in refused}
     reason = ["This report says \"done\", but not everything in it was checked by anybody except its author:"]
-    reason += ["- %s: %s%s" % (top, why, "" if kind == "unlooked" else ", still open") for top, (kind, why) in refused]
-    if any(kind == "unlooked" for _, (kind, _) in refused):
+    reason += ["- %s: %s%s" % (top, why, ", still open" if kind == "problems" else "") for top, (kind, why) in refused]
+    if "unlooked" in kinds:
         reason.append("Start the agent v1rus-core:acceptor for each repository above (*Medium changes* of the v1rus-core:acceptance skill, --project is that "
-                      "repository) and fix what it finds; another reviewer does not count. Or say it openly in the report, in a line of its own: "
-                      "«Независимой проверки не было: <почему>».")
-    if any(kind == "problems" for _, (kind, _) in refused):
+                      "repository) and fix what it finds. A v1rus-core:reviewer counts too: at most %d changed lines (a tenth of a big change, up to %d) "
+                      "may be left that no reviewer opened or that changed since; expert-reviewer does not. Or say it openly in the report, in a line of its own: «Независимой проверки не было: <почему>»." % (SMALL_FIX, BIG_FIX))
+    if "unaccepted" in kinds:
+        reason.append("Take the task through the v1rus-core:acceptance skill to `finish`. Or say it openly in the report: «Приёмка не пройдена: <почему>»; for "
+                      "a report on the way, name it so in the subject: «Задание не закончено: <что готово>».")
+    if "problems" in kinds:
         reason.append("Fix the problems, or say it openly in the report: «Независимая проверка: остались проблемы, <какие>».")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": "\n".join(reason + ["Then send it again."])}}, ensure_ascii=False))
@@ -461,8 +661,9 @@ def cmd_hook(look, event):
     elif name == "Stop":
         if "base" not in look.state:              # the session came here later, or the plugin was updated in the middle of it
             remember(look)
-        if look.pipeline():
-            look.begin()
+        if look.pipeline(judge=False):            # its own acceptance looks at everything, and accept-guard.py reminds of it
+            if look.pipeline() == "accepted":     # not before: the gate on "done" still has to see the whole change
+                look.begin()
             return look.save()
         tree = look.snapshot()
         reason = None if event.get("stop_hook_active") and look.state.get("said") else due(look, tree)
@@ -481,8 +682,8 @@ def main():
     if args.cmd == "hook":
         try:
             event = json.load(sys.stdin)
-            if event.get("hook_event_name") == "PreToolUse":
-                gate(event)
+            if event.get("hook_event_name") in ("PreToolUse", "SubagentStart"):
+                (gate if event["hook_event_name"] == "PreToolUse" else started)(event)
                 return 0
             cmd_hook(Look(event.get("cwd") or os.getcwd(), event.get("session_id")), event)
         except Exception:

@@ -7,7 +7,7 @@ The runner sets V1RUS_MISSION, V1RUS_MISSION_DIR, V1RUS_MISSION_STEP and V1RUS_M
 - Stop: the session may not end before it recorded an outcome with `"$V1RUS_MISSION_BIN" mark`
   (blocks once; `stop_hook_active` lets it go on the second try, the runner then counts a retry).
 - StopFailure: writes the API error type to runtime/failures/<session>.json for the runner.
-- SessionStart: the developer's words and the `- Understood:` line of the task, in every session of the mission; on resume / compact
+- SessionStart: the developer's words and the `- Promise:` line of the task, in every session of the mission; on resume / compact
   also the current step or session kind, so the session keeps its bearings.
 - PreToolUse (Write/Edit/MultiEdit/Bash): requirements.md is never edited in a mission session;
   mission.json and architecture-plan.md only in a planning session (`plan:<M>`, `replan:<M>`), acceptance.json not in a step; step
@@ -51,7 +51,7 @@ def load_script(name):
 
 
 def asked(mdir, cwd):
-    """What the developer asked and how it was understood, or ""."""
+    """What the developer asked and what was promised, or ""."""
     try:
         words = load_script("request-words.py")
         return words.of_mission(mdir) if words.enabled(cwd or mdir) else ""

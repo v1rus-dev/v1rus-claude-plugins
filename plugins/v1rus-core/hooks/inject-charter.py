@@ -9,8 +9,8 @@ corporate baseline unconditionally present, so that is what this does.
 The charter text lives next to this script in charter.md; editing that file is the only
 thing needed to change the baseline.
 
-After a compaction it also repeats the developer's own words and the line in which the agent said how it understood them
-(scripts/request-words.py; `"understood": false` turns the line off, its rule in the charter included).
+After a compaction it also repeats the developer's own words and the promises it has not reported on yet
+(scripts/request-words.py; `"promise": false` turns the line off, its rule in the charter included).
 
 It also keeps agent memory out of git: v1rus agents use `memory: local`
 (`.claude/agent-memory-local/`), which Claude Code does not ignore by itself, so the pattern is
@@ -30,7 +30,7 @@ import sys
 
 MEMORY_PATTERN = "**/.claude/agent-memory-local/"
 
-UNDERSTOOD = re.compile(r"<!-- understood -->\n.*?<!-- /understood -->\n", re.S)
+PROMISE = re.compile(r"<!-- promise -->\n.*?<!-- /promise -->\n", re.S)
 CHARTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "charter.md")
 
 
@@ -99,17 +99,17 @@ def request_words():
     return module
 
 
-def understood_line(text: str, event: dict, cwd: str) -> str:
-    """The charter without the rule of the understood line where it is off; after a compaction with the request added."""
+def promise_line(text: str, event: dict, cwd: str) -> str:
+    """The charter without the rule of the promise where it is off; after a compaction with the request added."""
     try:
         words = request_words()
         if not words.enabled(os.environ.get("CLAUDE_PROJECT_DIR") or cwd):
-            return UNDERSTOOD.sub("", text)
+            return PROMISE.sub("", text)
         if event.get("source") == "compact" and not os.environ.get("V1RUS_MISSION"):
             text += "\n\n" + words.reminder(event.get("transcript_path"))
     except Exception:  # noqa: BLE001 - a reminder must never cost the session its charter
         pass
-    return re.sub(r"<!-- /?understood -->\n", "", text).strip()
+    return re.sub(r"<!-- /?promise -->\n", "", text).strip()
 
 
 def main() -> None:
@@ -129,7 +129,7 @@ def main() -> None:
         print(f"v1rus-core: charter not loaded ({exc})", file=sys.stderr)
         text = ""
 
-    text = understood_line(text, event, cwd)
+    text = promise_line(text, event, cwd)
     notes = undiscoverable_skills(cwd)
     if notes:
         text = (text + "\n\n" if text else "") + "\n".join(notes)

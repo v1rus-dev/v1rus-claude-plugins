@@ -75,7 +75,7 @@ area, the obvious next step) plus free input.
 4. Create `.claude/tasks/<slug>/` and write `STATE.md` from the template in the `feature-pipeline`
    skill: probe results, `Mode: manual | jira`, `Tier: T<n> — <reason>`, stack, bindings. Write `request.md` next to it:
    the developer's own words, unedited (Jira mode: the key and the summary). The acceptor judges the result against it.
-   `- Understood:` in `STATE.md` is your one-line reading of the request, also said to the developer («Понял так: …»); a place, scope or way they did not
+   `- Promise:` in `STATE.md` is one line on what you will do, also said to the developer («Беру в работу: …»); a place, scope or way they did not
    name is called your choice in it. Write it again when the interview changes it. The report starts with what of it is not done.
 5. Not on a `feature/*` branch → create `feature/<slug>`, say so, record it.
 

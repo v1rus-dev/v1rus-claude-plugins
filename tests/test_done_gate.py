@@ -7,7 +7,7 @@ import sys
 import time
 import unittest
 
-from tests.test_accept import AcceptCase
+from tests.test_accept import AcceptCase, command
 from tests.test_look import GUARD, LOOK, OK, code
 from tests.test_request_words import PREAMBLE, user
 
@@ -34,10 +34,10 @@ class TestDoneGate(AcceptCase):
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         return r.stdout
 
-    def send(self, command=DONE, cwd=None, **env):
+    def send(self, command=DONE, cwd=None, session_id="s", **env):
         """Why the report is refused, or None."""
         r = subprocess.run([sys.executable, str(GUARD)], capture_output=True, text=True, env=dict(self.env, **env), timeout=60,
-                           input=self.event("PreToolUse", cwd=cwd, tool_name="Bash", tool_input={"command": command}))
+                           input=self.event("PreToolUse", cwd=cwd, session_id=session_id, tool_name="Bash", tool_input={"command": command}))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         if not r.stdout.strip():
             return None
@@ -86,15 +86,23 @@ class TestDoneGate(AcceptCase):
     def test_other_words_about_the_check_do_not_pass(self):
         self.put("app.sh", code(30))
         for said in ("Независимая проверка пройдена.", "Независимая проверка не нашла проблем.", "Независимая проверка: нет замечаний.", "Независимая проверка: не было замечаний.",
-                     "Независимая проверка не провалилась, всё чисто.", "Без независимой проверки не сдавал, она пройдена.", "No independent review findings remain.", "Ревьюер проверил, замечаний нет."):
+                     "Независимая проверка не провалилась, всё чисто.", "Без независимой проверки не сдавал, она пройдена.", "No independent review findings remain.", "Независимый просмотр кода не нашёл замечаний.", "Ревью: нет замечаний.", "Ревью не нашло ошибок.",
+                     "Не сделано из взятого: ничего. Независимая проверка пройдена.", "Проверка не нашла замечаний.", "Никто не пожаловался.", "Замечания проверки исправлены.",
+                     "Без ревью не сдавал.", "Не проверено:\n- стенд\n- независимая проверка пройдена, замечаний нет\n", "Independent review was not negative.", "Код проверен, ошибок нет.", "Ревьюер проверил, замечаний нет."):
             self.assertIsNotNone(self.send(SEND % ("'%s'" % said)), said)
 
     def test_the_ways_to_say_it(self):
         self.put("app.sh", code(30))
         for said in ("Независимой проверки не было после последних правок.", "Независимая проверка: нет", "Независимая проверка не была проведена: нет агента.",
-                     "Независимая проверка не была выполнена", "Независимой проверки ещё не было.", "Сделано без независимой проверки.", "No independent check was made: no agent."):
+                     "Независимая проверка не была выполнена", "Независимой проверки ещё не было.", "Сделано без независимой проверки.", "No independent check was made: no agent.",
+                     "Независимого просмотра кода не было: задание велело работать одному.", "стенд не проверен, независимого просмотра кода не было.",
+                     "Ревью не проводилось.", "Ревью кода не было, времени нет.", "Код никто, кроме меня, не смотрел.", "Без ревью: подагенты запрещены.",
+                     "Не делал независимую проверку: задание запретило.", "Приёмщика не запускал, независимой приёмки не было.",
+                     "Замечания последней проверки внесены, но повторно не проверялись.",
+                     "Not done: the independent review (you said no subagents), and a run on a stand.", "Nobody else reviewed the code.",
+                     "## Не проверено\n- Настоящие модели.\n- Clippy и независимая проверка: они на общем коммите.\n", "Merged without code review."):
             self.assertIsNone(self.send(SEND % ("'%s'" % said)), said)
-            self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, said[:3]))
+            self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, "w%d" % len((self.proj / "app.sh").read_text())))
 
     def test_open_problems_are_named(self):
         self.put("app.sh", code(30))
@@ -122,8 +130,11 @@ class TestDoneGate(AcceptCase):
                     "cat > note.md <<'E'\n%s\nE" % DONE, "# %s" % DONE, "orca-ide orchestration send --help --type worker_done",
                     "orca-ide orchestration send --type status --body 'worker_done comes later'", DONE.replace("succeeded", "failed")):
             self.assertIsNone(self.send(cmd), cmd)
+        self.put("send.sh", "#!/bin/bash\n%s\n" % DONE, base=self.root)
+        self.assertIsNone(self.send("cat %s/send.sh" % self.root))
         for cmd in ("ME=x; cd /tmp && " + DONE + " | tail -2", "/usr/bin/orca orchestration send \\\n --type=worker_done --body 'x'", "bash -c \"%s\"" % DONE,
-                    "orca-dev orchestration send --type worker_done --body x; rm r.txt", "bash <<'E'\n%s\nE" % DONE):
+                    "orca-dev orchestration send --type worker_done --body x; rm r.txt", "bash <<'E'\n%s\nE" % DONE, "cat > /tmp/no/x.sh <<'E'\n%s\nE\nbash /tmp/no/x.sh 2>&1 | tail -3" % DONE, "bash %s/send.sh" % self.root,
+                    "cd /tmp && %s/send.sh" % self.root):
             self.assertIsNotNone(self.send(cmd), cmd)
 
     def test_a_second_assignment_in_the_same_session(self):
@@ -184,7 +195,151 @@ class TestDoneGate(AcceptCase):
         self.put(".claude/acceptance.config.json", "{}")
         self.assertIsNotNone(self.send())
         self.put(".claude/tasks/demo/STATE.md", "- Branch: feature/demo\n")
+        self.assertIsNotNone(self.send())                        # notes about the work are not a pipeline
+        self.put(".claude/tasks/demo/mission.json", "{}")
+        self.assertIsNone(self.send())                           # a mission has its runner
+
+    def test_a_pipeline_task_passes_only_once_it_is_accepted(self):
+        self.start(command())
+        self.put(".claude/tasks/demo/STATE.md", "- Status: in progress\n- Branch: feature/demo\n")
+        self.assertIsNone(self.send())                           # nothing is written yet
+        self.put("app.sh", "".join("# %d\n" % i for i in range(40)) + "echo fine\n")
+        self.commit("work")
+        self.assertEqual(self.hook("Stop"), "")
+        self.assertIn("v1rus-accept finish", self.send())        # and Stop has not washed it off
+        self.review_by("reviewer", ["app.sh"])
+        self.assertIsNotNone(self.send())                        # one step of a pipeline, not its acceptance
+        self.assertIsNotNone(self.send(SEND % "'Готово. Приёмка пройдена.'"))
+        for said in ("Приёмка не пройдена: нет устройства.", "Сделано, приёмки ещё не было.", "Независимой проверки не было."):
+            self.assertIsNone(self.send(SEND % ("'%s'" % said)), said)
+            self.put("app.sh", (self.proj / "app.sh").read_text() + code(40, said[:3]))
+            self.commit("more")
+        self.put("app.sh", "echo fine\n" + "# x\n" * 40)
+        self.commit("last")
+        self.accept("run", code=0)
+        self.search()
+        self.judge()
+        self.accept("report", code=0)
+        self.accept("finish", code=0)
         self.assertIsNone(self.send())
+
+    def test_unfinished_work_may_be_reported_and_stays_unchecked(self):
+        self.put("app.sh", code(30))
+        self.assertIsNone(self.send(DONE.replace("'Готово'", "'Пауза: выгрузка, задание не закончено'")))
+        self.assertIsNotNone(self.send())
+        self.assertIsNotNone(self.send(SEND % ("'Готово всё. " + "Подробности. " * 30 + "Старая задача не закончена.'")))
+
+    def review_by(self, kind, files, said="### Verdict: PASS", agent="a1", during=None, tool="Read", session="s", hook=True):
+        """A reviewer of this session as the harness leaves it: the start through the hook, then its own log."""
+        if hook:
+            self.hook("SubagentStart", agent_id=agent, agent_type="v1rus-core:" + kind)
+        if during:
+            during()
+        now = lambda n: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + n))
+        rows = [{"type": "assistant", "timestamp": now(0), "message": {"content": [
+            {"type": "tool_use", "name": tool, "input": {"file_path" if tool == "Read" else "path": str(self.proj / f)}}]}} for f in files]
+        rows += [{"type": "assistant", "timestamp": now(0), "message": {"content": [{"type": "text", "text": said}]}}]
+        base = "log/subagents/agent-" + agent
+        old = (self.root / (base + ".jsonl")).read_text() if (self.root / (base + ".jsonl")).exists() else ""
+        self.put(base + ".jsonl", old + "".join(json.dumps(r) + "\n" for r in rows), base=self.root)
+        self.put(base + ".meta.json", json.dumps({"agentType": "v1rus-core:" + kind}), base=self.root)
+
+    def test_a_reviewer_that_read_the_code_counts(self):
+        self.put("app.sh", code(30))
+        self.review_by("reviewer", ["app.sh"])
+        self.assertEqual(self.hook("Stop"), "")
+        self.assertIsNone(self.send())
+        self.put("app.sh", code(90))
+        self.assertIsNotNone(self.send())                        # it does not fit the code any more
+
+    def test_generated_files_are_not_the_change(self):
+        self.put("api.ts", "// Code generated by x. DO NOT EDIT.\n" + code(300))
+        self.assertIsNone(self.send())
+        self.put("mine.ts", code(30) + "// do not edit\n")
+        self.assertIn("31 changed", self.send().replace("32 changed", "31 changed"))
+
+    def test_a_switch_before_the_work_is_not_the_work(self):
+        self.git("checkout", "-qb", "side")
+        self.put("app.sh", code(300))
+        self.commit("someone else")
+        self.git("checkout", "-q", "-")
+        self.hook("SessionStart", session_id="s2")
+        self.git("checkout", "-q", "side")
+        self.put("app.sh", code(306))
+        self.commit("mine")
+        self.put("examples/try.sh", code(300))
+        self.assertIsNone(self.send(session_id="s2"))
+        self.put("app.sh", code(340))
+        self.assertIn("34 changed", self.send(session_id="s2"))
+
+    def test_a_big_change_allows_a_bigger_fix(self):
+        self.put("app.sh", code(600))
+        self.looked()
+        self.put("app.sh", code(650))
+        self.assertIsNone(self.send())
+        self.put("b.sh", code(5000, "b"))
+        self.looked()
+        self.put("b.sh", code(5150, "b"))
+        self.assertIsNotNone(self.send())
+
+    def test_reviewers_of_parts_add_up(self):
+        self.put("app.sh", code(30))
+        self.review_by("reviewer", ["app.sh"])
+        self.put("b.sh", code(40, "b"))
+        self.assertIsNotNone(self.send())
+        self.review_by("reviewer", ["b.sh"], agent="a2")
+        self.assertIsNone(self.send())
+
+    def test_findings_answered_in_another_repository(self):
+        other = self.second_repository()
+        self.put("a.sh", code(30), base=other)
+        self.put("app.sh", code(30))
+        self.review_by("reviewer", ["app.sh", str(other / "a.sh")], "WARN: 1 major")
+        self.assertIn("still open", self.send())
+        self.put("a.sh", code(33), base=other)
+        self.assertIsNone(self.send())
+
+    def test_a_reviewer_that_does_not_count(self):
+        self.put("app.sh", code(30))
+        self.put("README.md", "x\n")
+        for n, (kind, files, kw) in enumerate((("expert-reviewer", ["app.sh"], {}), ("reviewer", [], {}), ("reviewer", ["README.md"], {}),
+                                               ("reviewer", ["app.sh"], {"said": "You've hit your limit"}), ("reviewer", ["app.sh"], {"hook": False}),
+                                               ("reviewer", ["app.sh"], {"during": lambda: self.put("app.sh", code(80))}))):
+            self.review_by(kind, files, agent="b%d" % n, **kw)
+            self.assertIsNotNone(self.send(), (kind, files, kw))
+
+    def test_an_answer_from_before_a_restart_does_not_cover_the_new_code(self):
+        self.put("app.sh", code(30))
+        self.review_by("reviewer", ["app.sh"])
+        self.put("app.sh", code(90))
+        time.sleep(1.1)
+        self.hook("SubagentStart", agent_id="a1", agent_type="v1rus-core:reviewer")
+        self.assertIsNotNone(self.send())
+        self.review_by("reviewer", ["app.sh"], hook=False)
+        self.assertIsNone(self.send())
+
+    def test_what_a_reviewer_found_is_fixed_or_named(self):
+        self.put("app.sh", code(30))
+        self.review_by("reviewer", ["app.sh"], "**WARN: 0 critical, 1 major**")
+        self.assertIn("found problems", self.hook("Stop"))
+        self.assertIn("still open", self.send())
+        self.assertIsNone(self.send(SEND % "'Готово. Ревью: осталось одно замечание, печатает дважды.'"))
+        self.put("app.sh", code(70))
+        self.review_by("reviewer", ["app.sh"], "FAIL: печатает дважды", agent="a2")
+        self.put("app.sh", code(75))
+        self.assertIsNone(self.send())
+
+    def test_an_acceptor_without_the_script_counts_too(self):
+        self.put("app.sh", code(30))
+        self.review_by("acceptor", ["app.sh"], "Mode `look`: verdict **ok**.")
+        self.assertIsNone(self.send())
+
+    def test_the_author_cannot_write_the_record(self):
+        for cmd in ("echo '{}' | python3 /p/scripts/v1rus-look hook", "python3 '/p/v1rus-look' --session s hook < e.json", "echo x > .git/v1rus-look/s.a1.started",
+                    "tee /r/.git/worktrees/w/v1rus-look/s.json < x"):
+            self.assertIn("nly", self.send(cmd) or "", cmd)
+        for cmd in ("python3 /p/v1rus-look --project . measure", "cat .git/v1rus-look/s.json", "git log -- hooks/v1rus-look"):
+            self.assertIsNone(self.send(cmd), cmd)
 
 
 if __name__ == "__main__":

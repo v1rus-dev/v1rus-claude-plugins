@@ -4,7 +4,7 @@
 - PreToolUse (Bash): `v1rus-accept record` only from the acceptor agent; `answer` and `approve` are the developer's, so the
   harness asks them (denied in a mission session, where nobody is there to ask, and for the acceptor). The report home's
   records are not written by hand (Bash, Write, Edit). A worker's completion report goes to `v1rus-look`, which refuses a plain
-  "done" of a medium change that no acceptor looked at.
+  "done" of a medium change that nobody but its author looked at.
 - Stop: a task of the current branch whose code is written but which `v1rus-accept finish` has not accepted is named once
   per state of the code; the second stop goes through.
 - SessionStart: unfinished tasks of the current branch, one line each.
@@ -22,12 +22,12 @@ import sys
 ACCEPTOR = "v1rus-core:acceptor"
 OPTIONS = r"['\"]?\s+(?:--project(?:=|\s+)(?:\"[^\"]*\"|'[^']*'|\$\([^)]*\)|\S+)\s+)*['\"]?(record|answer|approve)\b"
 CALL_RX = re.compile(r"v1rus-accept" + OPTIONS)
-LOOK_RX = re.compile(r"v1rus-look\b[^;&|\n]*\brecord\b|\$\{?\w*look\w*\}?[^;&|\n]*\srecord\b", re.I)
+LOOK_RX = re.compile(r"v1rus-look\b[^;&|\n]*\b(?:record|hook)\b|\$\{?\w*look\w*\}?[^;&|\n]*\srecord\b", re.I)
 VAR_RX = re.compile(r"(?:\$\{?\w*accept\w*\}?|(?:^|[;&|(\n])\s*accept)" + OPTIONS, re.I)
 ANY_VAR_RX = re.compile(r"\$\{?\w+\}?" + OPTIONS + r"\s+[a-z0-9]")         # A=".../v1rus-accept"; $A answer demo
 COPY_RX = re.compile(r"\bcp\s[^;&|\n]*?(\S+)(?=\s*(?:$|[;&|\n]))")           # copying a log out: only the target counts
 OWN_RX = re.compile(r"\.claude/reports/[^/\s'\"]+/(?:reviews|runs|contracts)/|\.claude/reports/[^/\s'\"]+/(?:answers|finish|report|evidence)\.json"
-                    r"|v1rus/approved\.json")
+                    r"|v1rus/approved\.json|/v1rus-look/[^\s'\"/]+\.(?:json|started)\b")
 WRITES_RX = re.compile(r"\btee\b|\bsed\s+-\w*i|\b(?:cp|mv|rm|install|truncate|dd|ln)\b|\bopen\([^)]*,\s*['\"][wax+]|write_text|writeFile")
 
 
@@ -35,14 +35,30 @@ def deny(reason):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 
 
+def reports(command, cwd):
+    """Whether the command, or a script it runs, may send a completion report; v1rus-look then looks closer."""
+    if "worker_done" in command:
+        return True
+    for path in re.findall(r"(?:\b(?:ba|z|da)?sh|\bsource|(?:^|[;&|\n])\s*\.)\s+(?:-\w+\s+)*['\"]?([^\s'\";&|<>]+)|(?:^|[\s;&|])([^\s'\";&|<>]+\.sh)\b", command):
+        path = os.path.join(cwd, os.path.expanduser(path[0] or path[1]))
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) < 200000:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    if "worker_done" in f.read():
+                        return True
+        except OSError:
+            pass
+    return False
+
+
 def pre_tool(event):
     tool, data = event.get("tool_name"), event.get("tool_input") or {}
     agent = event.get("agent_type") or ""
     if tool != "Bash":
         if OWN_RX.search(str(data.get("file_path") or "").replace("\\", "/")):
-            deny("The records of acceptance are written by v1rus-accept only.")
+            deny("The records of acceptance and of looks are written by their scripts only.")
         return
-    if "worker_done" in str(data.get("command") or ""):
+    if reports(str(data.get("command") or ""), event.get("cwd") or "."):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "v1rus-look")
         said = subprocess.run([sys.executable, script, "hook"], input=json.dumps(event), capture_output=True, text=True, encoding="utf-8", timeout=55).stdout
         if said.strip():
@@ -51,7 +67,7 @@ def pre_tool(event):
     if LOOK_RX.search(command.partition("<<")[0]) and agent != ACCEPTOR:
         return deny("Only the %s agent records a look: the author never judges its own work. See *Medium changes* of the v1rus-core:acceptance skill."
                     % ACCEPTOR)
-    if not re.search(r"accept|\.claude/reports|v1rus/approved", command, re.I):
+    if not re.search(r"accept|\.claude/reports|v1rus/approved|/v1rus-look/", command, re.I):
         return
     hit = None
     if "accept" in command.lower():
@@ -68,7 +84,7 @@ def pre_tool(event):
                           "This records your own decision (%s). Allow it only if you made it." % hit.group(1)}}))
     elif OWN_RX.search(COPY_RX.sub(r"cp \1", command)) and (WRITES_RX.search(command) or
                                      ">" in re.sub(r"\d?>&\d|[\d&]?>\s*/dev/null|'[^']*'|\"[^\"]*\"", "", command)):
-        deny("The records of acceptance are written by v1rus-accept only.")
+        deny("The records of acceptance and of looks are written by their scripts only.")
 
 
 def unfinished(cwd, known):

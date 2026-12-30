@@ -64,7 +64,7 @@ def load_script(name):
     return module
 
 
-asked = load_script("request-words.py")           # the line in which the author said how the request was understood
+asked = load_script("request-words.py")           # the line in which the author promised what will be done
 pages = load_script("accept-html.py")            # REPORT.html and TESTER.html from the facts
 runner = load_script("v1rus-mission")           # redact, SECRET_RXS, kill_tree, detached_kwargs, write_json
 
@@ -1898,8 +1898,8 @@ def record_final(task, contract, data):
     def words_for_people():
         need(str(data.get("headline") or "").strip() and len(one_line(data["headline"])) <= 200, "headline is one sentence, up to 200 characters")
         s = data.get("summary")
-        need(not understood(task) or isinstance(data.get("left"), list) and all(isinstance(x, str) and x.strip() for x in data["left"]),
-             "left is a list of sentences: what the request or the line `understood` names and is not there; [] when nothing is")
+        need(not promise(task) or isinstance(data.get("left"), list) and all(isinstance(x, str) and x.strip() for x in data["left"]),
+             "left is a list of sentences: what the request or the line `promise` names and is not there; [] when nothing is")
         need(isinstance(s, list) and 1 <= len(s) <= 3 and all(isinstance(x, str) and x.strip() for x in s), "summary is one to three sentences")
         for k in ("try_it", "differences"):
             need(isinstance(data.get(k, []), list) and all(isinstance(x, str) for x in data.get(k, [])), "%s is a list of sentences" % k)
@@ -1921,8 +1921,8 @@ def judged_state(task, contract, mode):
     return task.contract_key(contract) if mode == "contract" else task.subject(contract)
 
 
-def understood(task):
-    """The `- Understood:` line of STATE.md: how the author read the request, or ""."""
+def promise(task):
+    """The `- Promise:` line of STATE.md: what the author promised to do, or ""."""
     return one_line(asked.of_task(task.dir)) if asked.enabled(os.path.join(task.top, task.prefix)) else ""
 
 
@@ -2155,7 +2155,7 @@ L = {
            "small": "неочевидные поломки отдельно не искали, изменение маленькое (строк: %d) и не задевает рискованных мест",
            "wish": "Есть в просьбе, но не вошло в критерии: %s",
            "refused_before": "%s: другой приёмщик сначала отказал на этом же коде: %s", "untracked": "Не добавлены в git: %s", "tracked": "Записано в трекер", "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
-           "steps": "Шаги", "understood": "Понял так", "left": "Из этого не сделано", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
+           "steps": "Шаги", "promise": "Беру в работу", "left": "Не сделано из взятого", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
            "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
            "by_author": "от автора", "by_you": "ваше решение", "red": "без исправления падает", "log": "лог", "look": "посмотрите и скажите, верно ли",
            "risks": "Принятые риски", "criterion": "Критерий", "method": "Проверка", "result": "Результат", "scenario": "Сценарий", "reason": "Почему"},
@@ -2180,7 +2180,7 @@ L = {
            "small": "nobody searched for non-obvious breakage, the change is small (lines: %d) and touches no risky place",
            "wish": "Asked for, but no criterion covers it: %s",
            "refused_before": "%s: another acceptor refused it first, on the same code: %s", "untracked": "Not added to git: %s", "tracked": "Recorded in the tracker", "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
-           "steps": "Steps", "understood": "Understood as", "left": "Not done of what was asked", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
+           "steps": "Steps", "promise": "Taking on", "left": "Not done of what was taken on", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
            "too_big": "Pictures left out: %d, the file would be too big.",
            "by_author": "from the author", "by_you": "your decision", "red": "fails without the fix", "log": "log", "look": "look and say whether it is right",
            "risks": "Accepted risks", "criterion": "Criterion", "method": "Check", "result": "Result", "scenario": "Scenario", "reason": "Why"},
@@ -2251,8 +2251,8 @@ def facts(task, contract, blocked=None):
         row["reason"] = say(row.get("reason") or "")
     for row in e["test_changes"]:
         row["what"] = "; ".join(say(x) for x in row["what"].split("; "))
-    line = understood(task)
-    return {"understood": line, "left": [one_line(x) for x in final.get("left") or []] if line else [],
+    line = promise(task)
+    return {"promise": line, "left": [one_line(x) for x in final.get("left") or []] if line else [],
             "t": t, "e": e, "slug": task.slug, "blocked": blocked, "headline": one_line(final.get("headline")) or title(task),
             "summary": final.get("summary", []), "verdict": OVERALL[e["exit"]], "count": t["of"] % (done, len(e["criteria"])) + (t["of_wait"] % waits if waits else ""),
             "try_it": final.get("try_it", []), "tester": final.get("tester", {}), "differences": final.get("differences", []),
@@ -2306,8 +2306,8 @@ def render_md(f):
     out = ["# " + md(f["headline"]), ""]
     if f["left"]:
         out += ["**%s:**" % t["left"], ""] + ["- " + md(x) for x in f["left"]] + [""]
-    if f["understood"]:
-        out += ["%s: %s" % (t["understood"], md(f["understood"])), ""]
+    if f["promise"]:
+        out += ["%s: %s" % (t["promise"], md(f["promise"])), ""]
     if f["blocked"]:
         return render_blocked(f, out)
     out += [md(s) for s in f["summary"]] + ([""] if f["summary"] else [])
@@ -2421,7 +2421,7 @@ def inputs_id(task, contract):
     subject = task.subject(contract)
     runs = [r["id"] for r in task.runs() if r["subject"] == subject]
     return digest([subject, runs, [task.records(k) for k in MODES], read_json(task.h("answers.json"), []), read_json(task.h("evidence.json"), []),
-                   read_text(task.p("narrative.json")), noted_lines(task), left_over(task)] + [x for x in [understood(task)] if x])[:16]
+                   read_text(task.p("narrative.json")), noted_lines(task), left_over(task)] + [x for x in [promise(task)] if x])[:16]
 
 
 def cmd_report(task, args):
@@ -2679,8 +2679,8 @@ def cmd_brief(task, args):
         out["amended"] = amended(task, contract)
     if args.mode == "contract":
         out["accepted_before"] = sorted(accepted_before(task, contract))
-    if understood(task):
-        out["understood"] = understood(task)
+    if promise(task):
+        out["promise"] = promise(task)
     if args.mode in ("final", "full"):
         e = evaluate(task, contract)
         out["search_first"] = not task.record_for("nearby", e["subject"])
