@@ -166,15 +166,15 @@ def overslept(took, asked):
 
 def wait_awake(proc, seconds=None):
     """proc.wait(timeout=seconds) that leaves out the time of a pause and adds it to PAUSED."""
-    left = float("inf") if seconds is None else seconds
+    left, last = float("inf") if seconds is None else seconds, time.monotonic()
     while True:
-        part, start = min(1.0, left), time.monotonic()
-        code = None
+        part, code = min(1.0, left), None
         try:
             code = proc.wait(timeout=part)
         except subprocess.TimeoutExpired:
             pass
-        took = time.monotonic() - start
+        now = time.monotonic()
+        took, last = now - last, now              # one mark after another: no moment between two waits is missed
         away = overslept(took, part)
         PAUSED[0] += away
         if code is not None:
@@ -184,13 +184,17 @@ def wait_awake(proc, seconds=None):
             raise subprocess.TimeoutExpired(proc.args, seconds)
 
 
+def asked_to_stop():
+    return bool(STOPPING) or GATE is not None and os.path.exists(GATE.m.r("stop.request"))
+
+
 def past_pauses(run):
     """run() -> (exit code, ...). One that failed with a pause in the middle says nothing: its own time limits and its
     connections ran out meanwhile. It runs again, once for every pause."""
     while True:
         seen = PAUSED[0]
         out = run()
-        if out[0] == 0 or PAUSED[0] == seen or STOPPING:
+        if out[0] == 0 or PAUSED[0] == seen or asked_to_stop():
             return out
         if GATE:
             GATE.log("a command failed after a pause of %d min in the middle of it; it runs again" % ((PAUSED[0] - seen) // 60))
@@ -1783,7 +1787,7 @@ def execute(m, cmd, minutes):
     """Run a check command. -> (exit code, or None when it was stopped after `minutes`; tail of its output)"""
     seen = PAUSED[0]
     code, tail = with_room(m, lambda: past_pauses(lambda: execute_once(m, cmd, minutes)))
-    if code != 0 and STOPPING and PAUSED[0] > seen:
+    if code != 0 and PAUSED[0] > seen and asked_to_stop():
         raise Cut("stop")                         # no time to run it again: nothing is held against the work
     return code, tail
 
@@ -2885,9 +2889,7 @@ def run(m, clock):
             st.pop("excused", None)
             if PAUSED[0] > awake and (outcome or {}).get("verdict") == "retry":     # what it gave up on may be the pause's work
                 log("session %d: a retry after a pause; it is not counted as an attempt" % n)
-                st["excused"] = True
-                if mid:
-                    st["ms"][mid]["sessions"] -= 1
+                st["excused"] = True              # the session budget of the milestone still counts it: that ends the retries
         st["applied"] = n                         # saved together with what the outcome changes, not before
         if snap is not None:
             restore_protected(m, st, snap, session_step, n, clock, log)

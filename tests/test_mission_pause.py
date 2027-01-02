@@ -6,8 +6,10 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
+from unittest import mock
 
 from test_mission import RUNNER, MissionCase, step, vm
 
@@ -125,6 +127,48 @@ class TestPause(MissionCase):
         out = self.pause(proc, seen)
         self.assertEqual(out.split()[-1], "0", out)
         self.assertEqual(len(seen.read_text().split()), 2)
+
+    def test_a_picture_broken_by_a_pause_is_taken_again(self):
+        seen = self.mark("seen")
+        code = ("vm.runner.PAUSE_SEEN = 1; task = type('T', (), {'project': %r, 'slug': 'demo'}); "
+                "vm.picture_problem = lambda data: None; vm.store = lambda task, data, ext: 'kept'; "
+                "print(vm.capture_by_adapter(task, %r, {'screen': 'Home'}, 'default', 'after', %r, %r))" % (
+                    str(self.proj), "f() { " + OWN_LIMIT % seen + """ && "$0" -c 'import json, sys; open(json.load(sys.stdin)["out"], "w").close()'; }; f""",
+                    str(self.proj), LIMIT))
+        code = code.replace('"$0" -c', sys.executable + " -c")
+        proc = subprocess.Popen([sys.executable, "-c", LOAD % str(ACCEPT) + code], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        self.assertIn("('kept', None)", self.pause(proc, seen))
+
+    def test_a_stop_during_a_pause_does_not_run_the_check_again(self):
+        seen = self.mark("seen")
+        self.mission([step("S1", check=OWN_LIMIT % seen)], budget={"attempts_per_step": 1})
+        proc = self.real_run(["done", "done"])
+        stop = self.proj / ".claude/tasks/demo/runtime/stop.request"
+        threading.Thread(target=lambda: (time.sleep(.1), [time.sleep(.05) for _ in iter(seen.exists, True)], stop.touch())).start()
+        out = self.pause(proc, seen)
+        self.assertEqual(self.state()["status"], "stopped", out)
+        self.assertEqual(len(seen.read_text().split()), 1, out)
+        self.assertEqual(self.data()["steps"][0].get("attempts", 0), 0)
+
+    def test_a_retry_of_a_paused_final_session_is_no_lost_attempt(self):
+        self.mission([step("S1")], budget={"attempts_per_step": 1})
+        seen = self.mark("seen")
+        out = self.pause(self.real_run(["done", "sh:retry:touch %s; sleep 1" % seen, "done"]), seen)
+        self.assertEqual(self.code, 0, out)
+        self.assertEqual([c["step"] for c in self.calls()], ["S1", "final", "final"])
+
+    def test_what_lasts_is_measured_without_the_pause(self):
+        now = [1000.0]
+        with mock.patch.object(vm, "PAUSED", [0.0]), mock.patch.dict(os.environ):
+            os.environ.pop("V1RUS_MISSION_FAKE_TIME", None)
+            with mock.patch.object(vm.time, "time", lambda: now[0]), \
+                    mock.patch.object(vm.time, "sleep", lambda s: now.__setitem__(0, now[0] + 7200 + s)):
+                clock = vm.Clock()
+                start = clock.awake()
+                clock.sleep(1)
+                self.assertEqual(clock.now() - 1000, 7201)
+                self.assertEqual(clock.awake() - start, 1)
 
     def test_a_hang_without_a_pause_still_times_out(self):
         self.mission([step("S1")], budget={"session_timeout_min": 1 / 60, "attempts_per_step": 2})
