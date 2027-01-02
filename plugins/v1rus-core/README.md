@@ -12,7 +12,7 @@ layer, directly or as a dependency of `v1rus-kotlin` / `v1rus-compose` / `v1rus-
 
 | Component | What it does |
 |---|---|
-| `hooks/charter.md` + `inject-charter.py` | The engineering charter (~2.5 KB), injected at every session start — hard rules not covered by hooks, communication, principles, the gates in one line, which agent to use for what. This is the plugin's replacement for a shared `CLAUDE.md`. |
+| `hooks/charter.md` + `inject-charter.py` | The engineering charter (~2.5 KB), injected at every session start — hard rules not covered by hooks, communication (work is estimated by size, never in time), principles, the gates in one line, which agent to use for what. This is the plugin's replacement for a shared `CLAUDE.md`. |
 | `hooks/git-guard.py` | Blocks the shell-shaped non-negotiables: `sudo`, git-hook bypass (`--no-verify`), plain `--force` push, and commit/push from `main` / `master` / `develop`. |
 | `hooks/secrets-guard.py` | Programmatic backstop over secret files and exfiltration-shaped commands; deliberately overlaps a project's `permissions.deny`. |
 | `hooks/path-rules.py` + `rules/` | Delivers path-scoped rules (the `.claude/rules/*.md` mechanism plugins otherwise cannot use). Core ships none; the language layers do. |

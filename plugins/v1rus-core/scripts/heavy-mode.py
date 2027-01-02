@@ -48,7 +48,7 @@ JOB_OPTIONS = {"cargo": "-j --jobs --build-jobs --test-threads", "cargo-nextest"
 NUMBER = re.compile(r"(['\"]?)(?:(\d+)(?:[C%]|\.\dC)?|auto|logical|\$\(nproc\)|`nproc`)\1$")
 RUNS_ON = re.compile(r"(?:run[A-Z]?\w*|\w*Run(?:[A-Z]\w*)?)$")
 LONGEST_MS = 600000                # the longest time limit of a Bash call in the foreground
-ASKS = {"--version", "-V", "--help", "-h"}
+ASKS = {"--version", "--help", "-h"}
 
 
 class Unclear(Exception):
@@ -316,15 +316,9 @@ def timed(found, offset, words, front, i):
     return "heavy" in kinds and "limited" not in kinds
 
 
-def lower(pairs, jobs):
-    """The job variables that already ask for no more than the mode allows: `RUST_TEST_THREADS=1` is there for a reason."""
-    return {k: v for k, v in pairs if k in JOB_VARS and re.fullmatch(r"\d{1,4}", v) and 0 < int(v) <= jobs}
-
-
-def rewrite(command, jobs, narrow, lock=True, call="agents-load", env=()):
+def rewrite(command, jobs, narrow, lock=True, call="agents-load"):
     """-> (the command as the mode wants it, whether it may wait for the lock). `jobs`: what the mode allows, `narrow`: that is not
-    all the processors, `env`: the variables it will run with."""
-    kept = lower(dict(env).items(), jobs)         # `agents-load heavy` would raise them
+    all the processors."""
     edits, waits = [], False
 
     def set_jobs(start, end, number):             # `number` None: `auto`, `$(nproc)`, a share
@@ -341,12 +335,12 @@ def rewrite(command, jobs, narrow, lock=True, call="agents-load", env=()):
         found = [(offset, words, program(words)) for offset, words in everything(command)]
         locks = [own_lock(words, i) for _, words, (_, i) in found if i < len(words) and base(words[i].text) == "flock"]
         queue = lock and None not in locks        # beside another lock the order of the two is not ours to choose
+        for _, words, (_, i) in found:            # agents-load would look for itself or its state in another place
+            own = words if i < len(words) and words[i].text in ("export", "declare") else words[:i]
+            if any(re.match(r"HOME=|PATH=(?!.*\$\{?PATH\b)", w.text) for w in own):
+                queue = False
         for offset, words, (front, i) in found:
-            settings = words if i < len(words) and words[i].text in ("export", "declare") else words[:i]
-            mine = dict(kept, **lower([w.text.partition("=")[::2] for w in settings], jobs))
-            if settings is words or i >= len(words) or base(words[i].text) in SHELLS:
-                kept = mine                       # for the commands after it, or inside it
-            set_variables(offset, settings)
+            set_variables(offset, words if i < len(words) and words[i].text in ("export", "declare") else words[:i])
             if i >= len(words):
                 continue
             inside = any(base(w.text) == "agents-load" for w in words[front:i])
@@ -361,7 +355,6 @@ def rewrite(command, jobs, narrow, lock=True, call="agents-load", env=()):
                 words = words[after:]
                 front, i = program(words)
                 set_variables(offset, words[:i])
-                mine.update(lower([w.text.partition("=")[::2] for w in words[:i]], jobs))
                 if i >= len(words):
                     continue
             name, at = tool_of(words, i)
@@ -371,8 +364,6 @@ def rewrite(command, jobs, narrow, lock=True, call="agents-load", env=()):
             prefix = ""
             if (locked or (what == "heavy" or timed(found, offset, words, front, i)) and queue) and not inside:
                 prefix = call + " heavy -- "
-                if narrow and mine:
-                    prefix += "env %s " % " ".join("%s=%s" % x for x in sorted(mine.items()))
             waits = waits or inside or bool(prefix)
             if prefix:
                 edits.append((offset + words[front].start, offset + words[front].start, prefix))
@@ -411,7 +402,7 @@ NOTICE = (
     "This computer has the developer's switch for agents' heavy work, `agents-load` (Normal: one heavy job at a time, few processors; Max: all "
     "processors). Builds, test runs and linters in your shell commands are put under it by a hook, with the right number of jobs: write them "
     "plainly, without `-j N`, job variables or `flock`. In a script you write, start each heavy command as `agents-load heavy -- CMD`, also "
-    "without `-j`, and never inside a `flock` of the same lock. In Normal a heavy command may first wait in a queue without output: run a long "
+    "without `-j`, and never inside a `flock` of the same lock. In Normal a heavy command may first wait in a queue: run a long "
     "one in the background.")
 
 
@@ -427,7 +418,7 @@ def main():
         elif name == "PreToolUse":
             data = event.get("tool_input") or {}
             old = data.get("command") or ""
-            new, waits = rewrite(old, now[1], now[2], call=now[0], env=os.environ)
+            new, waits = rewrite(old, now[1], now[2], call=now[0])
             changed = dict(data, command=new)
             if waits and now[2] and event.get("tool_name") == "Bash" and not data.get("run_in_background"):
                 changed["timeout"] = max(int(data.get("timeout") or 0), LONGEST_MS)

@@ -34,12 +34,14 @@ CASES = [
     ("python3 -m pytest -n auto", H + "python3 -m pytest -n 6", H + "python3 -m pytest -n 16"),
     ("dotnet test -c Release", H + "dotnet test -c Release", H + "dotnet test -c Release"),
     ("flock /tmp/x-heavy.lock env CARGO_BUILD_JOBS=8 cargo build", H + "env CARGO_BUILD_JOBS=6 cargo build", H + "env CARGO_BUILD_JOBS=16 cargo build"),
-    ("RUST_TEST_THREADS=1 cargo test", "RUST_TEST_THREADS=1 " + H + "env RUST_TEST_THREADS=1 cargo test", "RUST_TEST_THREADS=1 " + H + "cargo test"),
-    ("export RUST_TEST_THREADS=1; cargo test", "export RUST_TEST_THREADS=1; " + H + "env RUST_TEST_THREADS=1 cargo test",
+    ("RUST_TEST_THREADS=1 cargo test", "RUST_TEST_THREADS=1 " + H + "cargo test", "RUST_TEST_THREADS=1 " + H + "cargo test"),
+    ("export RUST_TEST_THREADS=1; cargo test", "export RUST_TEST_THREADS=1; " + H + "cargo test",
      "export RUST_TEST_THREADS=1; " + H + "cargo test"),
     ("timeout 300 bash -c 'cargo test'", H + "timeout 300 bash -c '" + H + "cargo test'", "@same"),
     ("cargo nextest list | xargs -n 1 cargo test", H + "cargo nextest list | xargs -n 1 " + H + "cargo test", "@same"),
     ("go -C back test ./...", H + "go -C back test ./...", H + "go -C back test ./..."),
+    ("ctest -V -j 8", H + "ctest -V -j 6", H + "ctest -V -j 16"),
+    ('export PATH="$HOME/bin:$PATH"; cargo build', 'export PATH="$HOME/bin:$PATH"; ' + H + "cargo build", "@same"),
     ("yarn jest -w 8", H + "yarn jest -w 6", H + "yarn jest -w 16"),
     (H + "cargo build -j 6", None, H + "cargo build -j 16"),
 ]
@@ -76,6 +78,8 @@ class Rewrite(unittest.TestCase):
                 with self.subTest(line, jobs=jobs):
                     self.assertEqual(hm.rewrite(line, jobs, jobs == 6), (line, False))
         self.assertEqual(hm.rewrite("flock 9; cargo test -j 6", 16, False), ("flock 9; cargo test -j 16", False))
+        for front in ("HOME=/tmp/h ", "export PATH=/usr/bin:/bin; "):      # agents-load would not find itself or its state
+            self.assertEqual(hm.rewrite(front + "cargo test -j 6", 16, False), (front + "cargo test -j 16", False))
         self.assertEqual(hm.rewrite("make -j$(nproc)", 6, True), ("make -j6", False))
 
     def test_checks_of_the_harness_do_not_queue(self):

@@ -287,7 +287,7 @@ code is written: start it (stage 4) in the same message as the `implementer` of 
 ### 3. Confirmation gate
 Read the complexity score from `architecture-plan.md`. The gate pauses only when a stop condition from
 *When to stop and ask* holds (one-way door, goal ambiguity, anomaly); then `AskUserQuestion`:
-- **Approve** (complexity N) · **Approve with a different complexity** · **Revise the plan** (re-spawn
+- **Approve** (the size and its facts, as in the charter; complexity N) · **Approve with a different complexity** · **Revise the plan** (re-spawn
   `planner` with the notes, return here) · **Revise requirements** (update `requirements.md`, re-plan).
 
 Otherwise it approves itself: log `Confirmation: auto (T<n>, complexity N) — <why it is safe>` in Notes.
@@ -371,8 +371,8 @@ sessions, not here.
    `requirements.md` / `design-spec.md`. Ordering a screen in OpenDesign does not need it.
 
    Steps: each one verifiable unit that leaves the build green, ordered by `after`. Size: one coherent
-   piece of work, typically one plan section — a few hundred changed lines in about 5–20 files, under
-   an hour of work. Never a step per function or file; merge similar small changes into one step. Every
+   piece of work, typically one plan section — a few hundred changed lines in about 5–20
+   files. Never a step per function or file; merge similar small changes into one step. Every
    session first spends a good share of its tokens re-reading the task (live missions: 20–50% of the
    input), so a step much smaller than this mostly pays for orientation; one much larger lets the
    context grow past what a session handles well. A step that turns out too big splits itself. No step for reviews: the
