@@ -1913,8 +1913,9 @@ def record_final(task, contract, data):
     def words_for_people():
         need(str(data.get("headline") or "").strip() and len(one_line(data["headline"])) <= 200, "headline is one sentence, up to 200 characters")
         s = data.get("summary")
-        need(not promise(task) or isinstance(data.get("left"), list) and all(isinstance(x, str) and x.strip() for x in data["left"]),
-             "left is a list of sentences: what the request or the line `promise` names and is not there; [] when nothing is")
+        need(not promise(task) or isinstance(data.get("left"), list) and all(
+            isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k].strip() for k in ("what", "why")) for x in data["left"]),
+             'left is a list of {"what", "why"}: what the request or the line `promise` names and is not there, and the reason; [] when nothing is')
         need(isinstance(s, list) and 1 <= len(s) <= 3 and all(isinstance(x, str) and x.strip() for x in s), "summary is one to three sentences")
         for k in ("try_it", "differences"):
             need(isinstance(data.get(k, []), list) and all(isinstance(x, str) for x in data.get(k, [])), "%s is a list of sentences" % k)
@@ -2170,7 +2171,7 @@ L = {
            "small": "неочевидные поломки отдельно не искали, изменение маленькое (строк: %d) и не задевает рискованных мест",
            "wish": "Есть в просьбе, но не вошло в критерии: %s",
            "refused_before": "%s: другой приёмщик сначала отказал на этом же коде: %s", "untracked": "Не добавлены в git: %s", "tracked": "Записано в трекер", "summary": "Коротко", "state": "Состояние", "for_tester": "Для тестировщика", "build": "Сборка", "where": "Где смотреть", "data": "Данные",
-           "steps": "Шаги", "promise": "Беру в работу", "left": "Не сделано из взятого", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
+           "steps": "Шаги", "promise": "Беру в работу", "left": "Не сделано из взятого", "what": "Что", "why_left": "Почему", "all_done": "Сделано всё.", "do": "Действие", "expect": "Должно получиться", "checked": "Уже проверено", "not_checked": "Не проверено", "risks_near": "Что проверено рядом",
            "too_big": "Не вошло снимков: %d, файл вышел бы слишком большим.",
            "by_author": "от автора", "by_you": "ваше решение", "red": "без исправления падает", "log": "лог", "look": "посмотрите и скажите, верно ли",
            "risks": "Принятые риски", "criterion": "Критерий", "method": "Проверка", "result": "Результат", "scenario": "Сценарий", "reason": "Почему"},
@@ -2195,7 +2196,7 @@ L = {
            "small": "nobody searched for non-obvious breakage, the change is small (lines: %d) and touches no risky place",
            "wish": "Asked for, but no criterion covers it: %s",
            "refused_before": "%s: another acceptor refused it first, on the same code: %s", "untracked": "Not added to git: %s", "tracked": "Recorded in the tracker", "summary": "In short", "state": "State", "for_tester": "For the tester", "build": "Build", "where": "Where to look", "data": "Data",
-           "steps": "Steps", "promise": "Taking on", "left": "Not done of what was taken on", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
+           "steps": "Steps", "promise": "Taking on", "left": "Not done of what was taken on", "what": "What", "why_left": "Why", "all_done": "Everything taken on is done.", "do": "Do", "expect": "Expect", "checked": "Already checked", "not_checked": "Not checked", "risks_near": "Checked nearby",
            "too_big": "Pictures left out: %d, the file would be too big.",
            "by_author": "from the author", "by_you": "your decision", "red": "fails without the fix", "log": "log", "look": "look and say whether it is right",
            "risks": "Accepted risks", "criterion": "Criterion", "method": "Check", "result": "Result", "scenario": "Scenario", "reason": "Why"},
@@ -2267,7 +2268,9 @@ def facts(task, contract, blocked=None):
     for row in e["test_changes"]:
         row["what"] = "; ".join(say(x) for x in row["what"].split("; "))
     line = promise(task)
-    return {"promise": line, "left": [one_line(x) for x in final.get("left") or []] if line else [],
+    return {"promise": line, "left": [(one_line(x["what"]), one_line(x["why"])) if isinstance(x, dict) else (one_line(x), "—")      # a record of an older version has no reason
+                                      for x in final.get("left") or []] if line else [],
+            "all_done": bool(line and not blocked and e["exit"] == PASS and final.get("left") == []),
             "t": t, "e": e, "slug": task.slug, "blocked": blocked, "headline": one_line(final.get("headline")) or title(task),
             "summary": final.get("summary", []), "verdict": OVERALL[e["exit"]], "count": t["of"] % (done, len(e["criteria"])) + (t["of_wait"] % waits if waits else ""),
             "try_it": final.get("try_it", []), "tester": final.get("tester", {}), "differences": final.get("differences", []),
@@ -2320,7 +2323,9 @@ def render_md(f):
     t, e = f["t"], f["e"]
     out = ["# " + md(f["headline"]), ""]
     if f["left"]:
-        out += ["**%s:**" % t["left"], ""] + ["- " + md(x) for x in f["left"]] + [""]
+        out += ["**%s:**" % t["left"], "", "| %s | %s |" % (t["what"], t["why_left"]), "|---|---|"] + ["| %s | %s |" % (md(a), md(b)) for a, b in f["left"]] + [""]
+    if f["all_done"]:
+        out += ["**%s**" % t["all_done"], ""]
     if f["promise"]:
         out += ["%s: %s" % (t["promise"], md(f["promise"])), ""]
     if f["blocked"]:

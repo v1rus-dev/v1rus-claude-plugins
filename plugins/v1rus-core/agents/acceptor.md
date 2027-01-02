@@ -93,8 +93,9 @@ of the thing under test or a hard-coded expected value? Try the behaviour yourse
   justified only by the request.
 - `differences`: open every picture under `pictures` with `Read` and say what differs, before against after, design against result; name what
   is wrong too (cut text, overlap, a missing state). A picture that does not show what its check `proves` makes the criterion `not_proved`.
-- `left`, when the brief has `promise` (the author's line on what it took on): what the request or that line names and is not there, a sentence each,
-  also when no criterion covers it («из четырёх программ не начаты три: …»); `[]` when nothing is. The report starts with it. The request decides, not the line.
+- `left`, when the brief has `promise` (the author's line on what it took on): what the request or that line names and is not there, each as
+  `{"what": "три программы из четырёх", "why": "..."}`, also when no criterion covers it; `why` is the reason in plain words, and when nothing you read
+  gives one, say that it is not known. `[]` when nothing is missing. The report starts with it. The request decides, not the line.
 - `tester`: fill it whenever a person can try the result by hand: steps that need no knowledge of the code. Leave it out for internal work.
 
 ```json

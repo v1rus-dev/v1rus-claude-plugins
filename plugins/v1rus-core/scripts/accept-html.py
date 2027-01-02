@@ -239,7 +239,10 @@ def open_items(f, t, unproved):
 
 def header(f, t, mine=True):
     over = " · ".join(x for x in (f["slug"], f["branch"], f["at"][:10]) if x)
-    left = '<div class="card need"><h2>%s</h2>%s</div>' % (e(t["left"]), bullets(f["left"])) if mine and f["left"] else ""
+    left = '<div class="card need"><h2>%s</h2>%s</div>' % (e(t["left"]), "<table><tr><th>%s</th><th>%s</th></tr>%s</table>" % (
+        e(t["what"]), e(t["why_left"]), "".join("<tr><td>%s</td><td>%s</td></tr>" % (e(a), e(b)) for a, b in f["left"]))) if mine and f["left"] else ""
+    if mine and f["all_done"]:
+        left = '<p class="lead"><strong>%s</strong></p>' % e(t["all_done"])
     line = '<p class="hint">%s: %s</p>' % (e(t["promise"]), e(f["promise"])) if mine and f["promise"] else ""
     return '<p class="over">%s</p><h1>%s</h1>%s%s%s' % (e(over), e(f["headline"]), left, line, "".join('<p class="lead">%s</p>' % e(s) for s in f["summary"]))
 

@@ -68,7 +68,7 @@ one independent look, about a minute, no contract and no pages:
    > Mode: `look`. LOOK: `python3 "<plugin root>/scripts/v1rus-look" --project "<absolute path>" --session "<$CLAUDE_CODE_SESSION_ID>"`.
    > Follow your instructions for this mode. Your answer to me is at most five lines.
 2. Fix what it found. A fix up to 20 lines (a tenth of a big change, at most 100) needs no second look; a bigger one gets one more, never a third.
-3. Close with the short report, opened by «Не сделано из взятого: …» (what of your line «Беру в работу» is missing), and one line in it: what the independent check tried, what it found, what nobody checked.
+3. Close with the short report, opened by «Сделано всё.», or by «Не сделано из взятого:» with the table «Что | Почему» (what of your line «Беру в работу» is missing and why), and one line in it: what the independent check tried, what it found, what nobody checked.
 
 In delegated work a hook refuses the completion report (`worker_done`) of a medium change without a fitting look, in every repository the session
 worked in. A `v1rus-core:reviewer` counts as a look too, and several add up: no more than that many changed lines may be left that none of them opened or that changed since. A hook notes the
@@ -114,4 +114,4 @@ gave tester steps (one file to send to a tester; the developer sends it), and `R
 A task with a `- Promise:` line in `STATE.md` (one line, what you took on) opens its report with what the acceptor found missing against it.
 `"promise": false` in `.claude/acceptance.config.json` or `V1RUS_PROMISE=0` turns the line off everywhere.
 
-The final message is at most six lines: what is left of the request (if anything), headline, verdict, what is needed from the developer, the full path of `REPORT.html`.
+The final message is at most six lines: «Сделано всё.» or what is not done and why (that table does not count as lines), headline, verdict, what is needed from the developer, the full path of `REPORT.html`.

@@ -57,8 +57,8 @@ NO_LOOK_RX = re.compile("|".join((              # the ways to say honestly that 
     r"\bбез\s+" + CHECK + END, r"\bбез\s+(?:код-?)?ревью" + OBJ + END,
     r"\b(?:код-?)?ревью" + OBJ + r"\s+" + NOT_MADE + END,
     r"\bне\s+сделан\w*\s*:[^.\n]{0,80}" + CHECK + r"(?=\s*(?:[.,;(\n'\"]|$))",
-    r"(?:(?m:^)|['\"])[\s#*_]*(?:не\s+(?:провер|сделан|выполнен)\w*|осталось|not\s+(?:verified|checked|done))\b(?![^\n]*ничего)[^\n]*\n+(?:[ \t]*(?:[-*•]|\d+[.)])[^\n]*\n)*?"
-    r"[ \t]*(?:[-*•]|\d+[.)])[^\n]{0,80}(?:" + CHECK + r"|\bindependent\s+(?:code\s+)?(?:check|look|review))(?![^\n]{0,40}(?:пройден|прошл|нашл|passed|found))",     # in a list of what is left
+    r"(?:(?m:^)|['\"])[\s#*_]*(?:не\s+(?:провер|сделан|выполнен)\w*|осталось|not\s+(?:verified|checked|done))\b(?![^\n]*ничего)[^\n]*\n+(?:[ \t]*(?:[-*•|]|\d+[.)])[^\n]*\n)*?"
+    r"[ \t]*(?:(?:[-*•]|\d+[.)])[^\n]{0,80}|\|[^\n|]{0,80})(?:" + CHECK + r"|\bindependent\s+(?:code\s+)?(?:check|look|review))(?![^\n]{0,40}(?:пройден|прошл|нашл|passed|found))",     # in a list or a table of what is left
     CODE + r"[^.;\n]{0,40}\bникто\b[^.;\n]{0,40}\bне\s+" + READ + OBJ + END, r"\bникто\b[^.;\n]{0,40}\bне\s+" + READ + r"\s+" + CODE + END,
     r"\bнезависим\w*\s+(?:агент|рецензент|человек|при[её]мщик)\w*(?:[^.;\n]{0,30}\bне\s+" + READ + r"|\s+не\s+было)" + OBJ + END, r"\bnot\s+(?:been\s+)?(?:checked|reviewed)\s+by\s+any(?:one|body)(?:\s+else)?\b",
     r"(?:исправлени|правк|замечани)\w*[^.;\n]{0,120}\b(?:повторно\s+(?:никто\s+)?не\s+(?:провер|смотр|просматр)\w*|никто\s+не\s+(?:провер|смотр|просматр)\w*)" + END,
