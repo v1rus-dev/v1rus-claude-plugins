@@ -858,7 +858,7 @@ def call_adapter(task, capability, command, payload, seconds=ADAPTER_SECONDS, cw
             p = subprocess.Popen([shutil.which("bash") or "bash", "-c", command + ' "$@"', "v1rus", capability], cwd=cwd or task.project,
                                  stdin=inp, stdout=out, stderr=err, env=GIT_ENV, **runner.detached_kwargs(console=True))
             try:
-                code = p.wait(timeout=seconds)
+                code = runner.wait_awake(p, seconds)
             except subprocess.TimeoutExpired:
                 return None, "no answer in %g s" % seconds
             out.seek(0)
@@ -1029,6 +1029,10 @@ def overlay(task, names, project):
 
 def shell(task, command, cwd, env, minutes, log=None):
     """Run a command with bash. -> (exit code or None on a timeout, output with whatever it says, seconds)"""
+    return runner.past_pauses(lambda: shell_once(task, command, cwd, env, minutes, log))
+
+
+def shell_once(task, command, cwd, env, minutes, log):
     bash = shutil.which("bash")
     if not bash:
         raise Invalid("bash is needed to run checks (on Windows: Git Bash)")
@@ -1038,7 +1042,7 @@ def shell(task, command, cwd, env, minutes, log=None):
         try:
             p = subprocess.Popen([bash, "-o", "pipefail", "-c", command], cwd=cwd, env=env, stdout=out,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **runner.detached_kwargs(console=True))
-            code = p.wait(timeout=minutes * 60)
+            code = runner.wait_awake(p, minutes * 60)
             runner.kill_group(p.pid)              # what the command left running would outlive its copy
         except subprocess.TimeoutExpired:
             code = None

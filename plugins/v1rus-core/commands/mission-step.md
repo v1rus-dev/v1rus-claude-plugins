@@ -83,7 +83,8 @@ Confirm you are on the mission branch.
 7. **Mark** the outcome and end the session with one line:
    - green and committed → `"$V1RUS_MISSION_BIN" mark <slug> <step> done`, adding found work (below) if any
    - not green after real attempts → `"$V1RUS_MISSION_BIN" mark <slug> <step> retry --note "<what you tried, the
-     failing output in brief, your best guess at the cause>"` (commit what is worth keeping first)
+     failing output in brief, your best guess at the cause>"` (commit what is worth keeping first). A command that only ran
+     out of time proves nothing yet: the computer may have been paused in the middle of it. Run it once more before you judge
    - the plan is wrong for this step → `replan` (below)
    - blocked → `"$V1RUS_MISSION_BIN" mark <slug> <step> blocked --note "<what you tried, what you saw, the exact
      input or decision needed>"`; add `--halt` only when the blocker stops every other step too
