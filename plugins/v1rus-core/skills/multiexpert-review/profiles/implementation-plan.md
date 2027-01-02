@@ -54,7 +54,7 @@ Reject — as **critical** (blocks implementation) or **major** — any of these
   well"). Demand a build/lint target, a grep, or the test of critical behaviour.
 - **Missing failure modes** — happy-path only. Demand the error / edge / empty / concurrent cases
   the change can actually hit.
-- **Invisible scope** — a one-line task hiding a subsystem or days of work. Demand it be split or
+- **Invisible scope** — a one-line task hiding a subsystem or a large piece of work. Demand it be split or
   sized honestly.
 - **Untraced requirements** — a spec `AC-N` with no task that satisfies it, or a task that satisfies
   nothing. Demand the mapping be complete.

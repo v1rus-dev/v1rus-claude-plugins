@@ -101,7 +101,7 @@ Checkpoint, tick `debug`, commit `[<slug>] debug: root cause + repro`.
 
 ## Phase 3 — Confirmation gate
 
-Summarise the root cause and fix and give a complexity score (1–10, `v1rus-workflow` bands). Pause with
+Summarise the root cause and fix, name the size (charter) and give a complexity score (1–10, `v1rus-workflow` bands). Pause with
 `AskUserQuestion` — **Approve** (record `Complexity: N`) or **Revise** (rework `debug.md`, return here) —
 only when a stop condition from the `feature-pipeline` skill holds (one-way door, goal ambiguity, anomaly).
 Otherwise record `Complexity: N` and log `Confirmation: auto (complexity N) — <why it is safe>` in Notes.

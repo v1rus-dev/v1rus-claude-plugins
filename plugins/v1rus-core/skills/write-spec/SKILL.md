@@ -223,7 +223,7 @@ Skipping a profile-triggered reviewer because «that domain was already covered 
 earlier review of the underlying research» is false economy: each multiexpert cycle
 reviews a different artifact (spec vs research are different texts even when they
 overlap in topic), and the reviewer's perspective on the spec-level contract is what
-matters here. Cost of including: ~2-5 minutes per extra agent. Cost of omission: gaps
+matters here. Cost of including: one extra agent. Cost of omission: gaps
 that surface only after approval (visual-interaction details, perf budgets, a11y flows
 are typical victims).
 
@@ -258,7 +258,7 @@ For each item the agent surfaces:
 - **Requires design decision** → surface to user as a question (same format as Phase 2).
 - **Already specified, agent missed it** → no action, mention in the discussion.
 
-Cost: ~3-5 minutes of one agent. Avoided cost: post-approval fix-up commits when pilot
+Cost: one agent run. Avoided cost: post-approval fix-up commits when pilot
 devs hit the gap weeks later.
 
 Skip only if the spec is for a small, well-bounded change with no complex interactions.

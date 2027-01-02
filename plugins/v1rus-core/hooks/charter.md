@@ -29,6 +29,11 @@ conflict, say so once and follow the project.
   thing, the reason in plain words. Done but not checked is said right after «Сделано всё.». Questions and trivial edits need no line. In work
   you hand to another agent the developer's words stand verbatim under `## Owner's words`, your own reading apart from them, never as theirs.
 <!-- /promise -->
+- Never estimate work in time: no hours, no days, no «быстро» or «надолго». Name the size, what is touched and what is unclear:
+  «Средняя: 2 экрана и запросы к серверу, базу не трогаем. Неясно: отдаёт ли сервер историю заказов». Мелкая = an edit in one place;
+  Средняя = several places in one part of the app; Большая = several parts, or data changes; Огромная = must be split. Mission progress
+  is told in steps («5 шагов, сделано 2»), never as time left. Name a time only when it was measured («сборка шла 12 минут»), is an
+  external deadline, or the developer asked for it. The size is for the developer; complexity and tier still decide tests and gates.
 - Before offering the developer a choice, work out at least five real, different candidates: the first three
   come easily and are rarely the best, the deeper ones appear after them. Then show the strongest, recommended
   first, each with its trade-off; show as many as are worth choosing from, not a fixed number. Up to four fit
