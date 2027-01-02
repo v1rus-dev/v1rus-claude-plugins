@@ -858,7 +858,7 @@ def call_adapter(task, capability, command, payload, seconds=ADAPTER_SECONDS, cw
             p = subprocess.Popen([shutil.which("bash") or "bash", "-c", command + ' "$@"', "v1rus", capability], cwd=cwd or task.project,
                                  stdin=inp, stdout=out, stderr=err, env=GIT_ENV, **runner.detached_kwargs(console=True))
             try:
-                code = p.wait(timeout=seconds)
+                code = runner.wait_awake(p, seconds)
             except subprocess.TimeoutExpired:
                 return None, "no answer in %g s" % seconds
             out.seek(0)
@@ -1029,6 +1029,10 @@ def overlay(task, names, project):
 
 def shell(task, command, cwd, env, minutes, log=None):
     """Run a command with bash. -> (exit code or None on a timeout, output with whatever it says, seconds)"""
+    return runner.past_pauses(lambda: shell_once(task, command, cwd, env, minutes, log))
+
+
+def shell_once(task, command, cwd, env, minutes, log):
     bash = shutil.which("bash")
     if not bash:
         raise Invalid("bash is needed to run checks (on Windows: Git Bash)")
@@ -1038,7 +1042,7 @@ def shell(task, command, cwd, env, minutes, log=None):
         try:
             p = subprocess.Popen([bash, "-o", "pipefail", "-c", command], cwd=cwd, env=env, stdout=out,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **runner.detached_kwargs(console=True))
-            code = p.wait(timeout=minutes * 60)
+            code = runner.wait_awake(p, minutes * 60)
             runner.kill_group(p.pid)              # what the command left running would outlive its copy
         except subprocess.TimeoutExpired:
             code = None
@@ -1109,12 +1113,19 @@ def junit(project, pattern, since=0):
 
 def execute(task, x, project, env, minutes, log):
     """Run one command check. -> {verdict: pass|fail|error, reason, exit, seconds, tests?, output}"""
+    def once():
+        res = execute_once(task, x, project, env, minutes, log)
+        return res["verdict"] != "pass", res
+    return runner.past_pauses(once)[1]            # by the verdict: a test report may be red although the exit code is 0
+
+
+def execute_once(task, x, project, env, minutes, log):
     tests = x["expect"].get("tests")
     if tests:
         for path in test_reports(project, tests["report"]) if os.path.realpath(project) != task.project else []:
             os.remove(path)                       # a report of an earlier run must not count; in place its age tells
     start = time.time()
-    code, out, seconds = shell(task, x["run"], project, env, minutes, log)
+    code, out, seconds = shell_once(task, x["run"], project, env, minutes, log)
     res = {"exit": code, "seconds": seconds, "output": out}
     count = junit(project, tests["report"], start) if tests else None
     if count:
@@ -1243,9 +1254,10 @@ def cmd_run(task, args):
     if dirty:
         raise Invalid("uncommitted product files: %s. Only what is committed is accepted." % ", ".join(dirty[:10]))
     if args.nearby:
-        until = time.time() + 300
-        while args.wait and time.time() < until and searches_due(task, contract):
-            time.sleep(3)
+        clock = runner.Clock()
+        until = clock.awake() + 300
+        while args.wait and clock.awake() < until and searches_due(task, contract):
+            clock.sleep(3)
         return run_nearby(task, contract)
     order = milestones_of(task) or []
     if args.milestone and args.milestone not in order:
@@ -1419,8 +1431,11 @@ def capture_by_adapter(task, command, x, state, side, project, minutes):
     """As capture(), through an outside tool. It may have to build and install first, so it gets the time of a check."""
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "shot.png")
-        _, why = call_adapter(task, "capture", command, {"screen": x["screen"], "state": state, "side": side, "workdir": project, "out": out},
-                              minutes * 60, project)
+        def once():
+            why = call_adapter(task, "capture", command, {"screen": x["screen"], "state": state, "side": side, "workdir": project, "out": out},
+                               minutes * 60, project)[1]
+            return bool(why), why
+        why = runner.past_pauses(once)[1]
         if why or not os.path.isfile(out):
             return None, "the capture adapter: %s" % (why or "no picture")
         with open(out, "rb") as f:
