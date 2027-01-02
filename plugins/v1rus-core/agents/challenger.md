@@ -48,7 +48,7 @@ record:
 > I'd have to guess X because the <spec|plan> doesn't specify Y (section/task).
 
 Also flag: acceptance criteria that cannot actually be checked; "handle / wire / update
-appropriately" hand-waving; missing failure modes; a task that hides days of work.
+appropriately" hand-waving; missing failure modes; a task that hides a large piece of work.
 
 Missing tests are a gap only for critical behaviour (*Which tests are worth writing*, `v1rus-workflow` skill); never ask for tests of simple code, tests
 after every step or a separate test task.

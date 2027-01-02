@@ -139,7 +139,7 @@ in `runtime/`, so nothing is reported twice or missed between runs.
   every step (then only problems, waits and the end).
 - On each wake, by `WATCH <kind>`:
   - `step` — one line: what happened (a step done or split, found work, a milestone started, planned,
-    closed or done, the plan revised), progress, cost so far. Mention permission denials only when the
+    closed or done, the plan revised), steps done of total, cost so far. Mention permission denials only when the
     count grew, with the denied commands from `failed.md`.
   - `wait` — one line: what it waits for and when it retries; no action.
   - `problem` — read `blocker.md` (blocked) or the last `failed.md` entry, say exactly what is needed;
