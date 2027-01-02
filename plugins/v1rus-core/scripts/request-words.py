@@ -16,10 +16,13 @@ CONFIG = ".claude/acceptance.config.json"
 NOTE_RX = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 LINE_RX = re.compile(r"^[\s>*_#-]*(?:Бер(?:у|[её]м)\s+в\s+работу|Taking\s+on)[*_]*\s*:[*_]*\s*(\S.*)$", re.M | re.I)
 LEFT = (r"(?:Не\s+сделано\s+из\s+взятого|Not\s+done\s+of\s+what\s+was\s+taken\s+on)[*_]*\s*:[*_]*[ \t]*"
-        r"([^\s][^\n]*|(?:\n+[ \t]*(?:[-*•]|\d+[.)])[^\n]*)+|)")         # the report opens with it: on the line or as a list
+        r"([^\s][^\n]*|(?:\n+[ \t]*(?:[-*•|]|\d+[.)])[^\n]*)+|)")        # the report opens with it: as a table; in older reports on the line or as a list
 LEFT_RX, SENT_LEFT_RX = re.compile(r"^[\s>*_#-]*" + LEFT, re.M | re.I), re.compile(LEFT, re.I)      # said in the chat; written into a report by a command
+DONE = r"[\s>*_]*(?:Сделано\s+вс[её]|Everything\s+taken\s+on\s+is\s+done)[*_]*\s*(?:[.!]|['\"]|$)"       # "all but one is done" is not it
+DONE_RX = re.compile(r"\A\s*(?:#[^\n]*\n)?" + DONE, re.I)                  # only as the opening: further down it may be about a part of the work
+SENT_DONE_RX = re.compile(r"(?:\A|--body[ =]+['\"]|<<-?[ \t]*['\"]?\w+['\"]?[^\n]*\n)\s*(?:#[^\n]*\n)?" + DONE, re.I)
 NOTHING_RX = re.compile(r"[\s*_«\"'-]*(?:(?:ничего|вс[её]\s+сделано|nothing|everything\s+is\s+done)\b|(?:нет|none)\s*(?:[.,;)»\"']|$))", re.I)
-MARKS = [form for text in ("еру в", "ерём в", "ерем в", "зятого", "worker_done", "aking on", "taken on") for form in (text.encode(), json.dumps(text)[1:-1].encode())]
+MARKS = [form for text in ("еру в", "ерём в", "ерем в", "зятого", "делано вс", "worker_done", "aking on", "taken on") for form in (text.encode(), json.dumps(text)[1:-1].encode())]
 TASK = r"(?:задани|задач|работ[аыуе]\b|task\b|work\b|assignment\b)\w*"
 PAUSE_RX = re.compile(r"^\W*(?:(?:пауза|на\s+паузе|приостановлен[аоы]?|заблокирован[аоы]?|не\s+(?:закончено|завершено)|paused|blocked|unfinished|not\s+finished)(?:\s*(?:[:.,;—–]|$)|\s+-)|blocked\s+(?:by|on)\b)"
                       r"|\b" + TASK + r"(?:(?!\b(?:не|ни|нет|ничего|никто|no|not|nothing|none)\b)[^.\n;:]){0,30}\b(?:не\s+(?:закончен|окончен|заверш[её]н|доделан)[аоы]?|приостановлен[аоы]?|заблокирован[аоы]?|(?:is|are)\s+(?:paused|blocked|unfinished)|"
@@ -88,7 +91,7 @@ def read(path):
                 continue
             if e.get("type") == "assistant":
                 text = text_of(e)
-                for m in sorted([*LINE_RX.finditer(text), *LEFT_RX.finditer(text)], key=lambda m: m.start()):
+                for m in sorted([*LINE_RX.finditer(text), *LEFT_RX.finditer(text), *DONE_RX.finditer(text)], key=lambda m: m.start()):
                     if m.re is LINE_RX:
                         out["promised"].append(m.group(1).strip())
                         out["answers"].append(len(out["own"]) - 1)       # which of `own` the line answers
@@ -98,7 +101,7 @@ def read(path):
                 for b in blocks(e, "tool_use"):
                     data = b.get("input") or {}
                     text = str(data.get("command") or data.get("content") or data.get("new_string") or "")
-                    left = ([not_done(m) for m in SENT_LEFT_RX.finditer(text)] or [left])[-1]
+                    left = ([not_done(m) for m in sorted([*SENT_LEFT_RX.finditer(text), *SENT_DONE_RX.finditer(text)], key=lambda m: m.start())] or [left])[-1]
                     if "worker_done" in text and "orchestration send" in text:
                         sent[b.get("id")] = None if PAUSE_RX.search("\n".join("".join(m) for m in OPENING_RX.findall(text))) or "--outcome failed" in text else left or []
                         left = None
@@ -129,8 +132,25 @@ def blocks(entry, kind):
 
 def not_done(match):
     """[what a report names as not done], or [] when it says that nothing is left."""
-    text = re.split(r"['\"]\s+--\w", " ".join(match.group(1).split()))[0]
+    if match.re in (DONE_RX, SENT_DONE_RX):
+        return []
+    text = re.split(r"['\"]\s+--\w", match.group(1))[0]
+    if text.lstrip().startswith("|"):
+        text = "; ".join(rows(text))
+    text = " ".join(text.split())
     return [] if not text or NOTHING_RX.match(text) else ["Не сделано: " + text]
+
+
+def rows(table):
+    """The rows of a Markdown table as "what — why", without its head."""
+    out = []
+    for line in table.split("\n"):
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if all(re.fullmatch(r":?-+:?", c) for c in cells):
+            out = []                            # what stood above this line was the head
+        elif any(cells):
+            out.append(" — ".join(c for c in cells if c))
+    return out
 
 
 def kept(lines, room=2400):
@@ -172,7 +192,7 @@ def reminder(path):
     if not out or not (w["delegated"] or w["promised"] or w["open"]):
         return ""
     return "\n".join(["# The request (from the log of this session, not from a summary)"] + out + [
-        "The final report opens with what of it is not done: «Не сделано из взятого: ...»."])
+        "The final report opens with «Сделано всё.», or with «Не сделано из взятого:» and a table «Что | Почему» of what is not done."])
 
 
 def of_task(folder):

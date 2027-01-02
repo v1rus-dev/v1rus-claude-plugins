@@ -109,14 +109,26 @@ class TestWords(AcceptCase):
         self.assertEqual(w["open"], ["новое"])
         self.assertEqual(words.read(self.log(agent("Беру в работу: а"), agent("Не сделано из взятого: нет тестов на Windows")))["open"], ["Не сделано: нет тестов на Windows"])
 
+    def test_the_opening_of_a_report_settles_the_promises(self):
+        table = "Не сделано из взятого:\n\n| Что | Почему |\n|---|:---:|\n| два шаблона из четырёх | нет образцов файлов |\n| правка 5 | не успел |\n\nОстальное готово.\n\n| Файл | Строк |\n|---|---|\n| a | 1 |"
+        for said, want in ((table, ["Не сделано: два шаблона из четырёх — нет образцов файлов; правка 5 — не успел"]), (table.replace("взятого:\n\n", "взятого:\n"), ["Не сделано: два шаблона из четырёх — нет образцов файлов; правка 5 — не успел"]),
+                           ("Сделано всё. Не проверено: запуск на телефоне.", []), ("**Сделано все.**\n\nТекст", []), ("# Отчёт\n\nСделано всё.", []), ("Everything taken on is done.", []),
+                           ("Сделано всё, кроме двух шаблонов.", ["четыре шаблона"]), ("Первый шаблон.\nСделано всё.", ["четыре шаблона"])):
+            self.assertEqual(words.read(self.log(agent("Беру в работу: четыре шаблона"), agent(said)))["open"], want, said)
+
     def test_promises_of_a_worker_outlive_a_pause_but_not_a_report(self):
         def call(id_, body, **result):
             return [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id_, "name": "Bash", "input": {
                 "command": "orca-ide orchestration send --type worker_done --subject x --body '%s' --outcome succeeded" % body}}]}},
                     {"type": "user", "message": {"content": [dict({"type": "tool_result", "tool_use_id": id_, "content": ""}, **result)]}}]
+        def draft(text):
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "d", "name": "Write", "input": {"content": text}}]}}
         start = [user(PREAMBLE + "Один"), agent("Беру в работу: все четыре шаблона")]
         for rows, want in ((call("1", "Готово"), []), (call("1", "Готово", is_error=True), ["все четыре шаблона"]), (call("1", "Пауза, задание не закончено"), ["все четыре шаблона"]),
-                           (call("1", "Не сделано из взятого: три шаблона"), ["Не сделано: три шаблона"]), (call("1", "Не сделано из взятого: ничего. Готово"), [])):
+                           (call("1", "Не сделано из взятого: три шаблона"), ["Не сделано: три шаблона"]), (call("1", "Не сделано из взятого: ничего. Готово"), []),
+                           (call("1", "Не сделано из взятого:\n\n| Что | Почему |\n|---|---|\n| три шаблона | нет образцов |"), ["Не сделано: три шаблона — нет образцов"]),
+                           (call("0", "Не сделано из взятого: три шаблона", is_error=True) + call("1", "Сделано всё. Проверено."), []),
+                           ([draft("Не сделано из взятого: три шаблона")] + call("1", "Сделано всё. Проверено."), [])):
             w = words.read(self.log(*start, *rows, user(PREAMBLE + "Два")))
             self.assertEqual((w["open"], w["promised"]), (want, []))
 
@@ -166,12 +178,25 @@ class TestWords(AcceptCase):
         data = {"criteria": [{"id": "AC-1", "verdict": "confirmed", "evidence": "`./app.sh` printed fine"}], "nearby": [], "test_changes": [], "headline": "Первая программа читается", "summary": ["Работает."]}
         r = self.accept("record", "full", data=data, code=4)
         self.assertIn("left is a list", r.stdout + r.stderr)
-        self.accept("record", "full", data=dict(data, left=["Обещали четыре программы, три не начаты"]), code=0)
+        self.accept("record", "full", data=dict(data, left=["Обещали четыре программы, три не начаты"]), code=4)
+        self.accept("record", "full", data=dict(data, left=[{"what": "Три программы из четырёх", "why": "нет доступа | ключа"}]), code=0)
         self.accept("report", code=0)
-        top = self.report().split("\n")[:7]
-        self.assertEqual(top[2:7], ["**Не сделано из взятого:**", "", "- Обещали четыре программы, три не начаты", "", "Беру в работу: все четыре программы, начинаю с первой"])
+        top = self.report().split("\n")[:9]
+        self.assertEqual(top[2:9], ["**Не сделано из взятого:**", "", "| Что | Почему |", "|---|---|", "| Три программы из четырёх | нет доступа \\| ключа |", "", "Беру в работу: все четыре программы, начинаю с первой"])
         html = (self.home / "REPORT.html").read_text(encoding="utf-8")
-        self.assertLess(html.index("три не начаты"), html.index("Работает."))
+        self.assertLess(html.index("<td>Три программы из четырёх</td>"), html.index("Работает."))
+        self.assertNotIn("Сделано всё.", self.report() + html)
+        records = self.home / "reviews/full.json"          # written by an older version: sentences without a reason
+        old = json.loads(records.read_text(encoding="utf-8"))
+        old[-1]["left"] = ["Три программы не начаты"]
+        records.write_text(json.dumps(old), encoding="utf-8")
+        self.accept("report", code=0)
+        self.assertIn("| Три программы не начаты | — |", self.report())
+        self.accept("record", "full", data=dict(data, left=[]), code=0)
+        self.accept("report", code=0)
+        self.assertEqual(self.report().split("\n")[2:5], ["**Сделано всё.**", "", "Беру в работу: все четыре программы, начинаю с первой"])
+        self.assertNotIn("Не сделано из взятого", self.report())
+        self.assertIn("<strong>Сделано всё.</strong>", (self.home / "REPORT.html").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
