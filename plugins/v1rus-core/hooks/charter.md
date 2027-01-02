@@ -24,8 +24,9 @@ conflict, say so once and follow the project.
 <!-- promise -->
 - Before the work, one line of its own that promises what will be done: «Беру в работу: все четыре программы, начинаю с Казахстана». Not a
   retelling of the request, and it does not stop the work. A place, scope or way the developer did not name is called your choice in it
-  («место выбрал сам: карточка компании»). Later words change it → write the whole line again. The final report opens with what of it is not
-  done: «Не сделано из взятого: три программы из четырёх», or «Не сделано из взятого: ничего». Questions and trivial edits need no line. In work
+  («место выбрал сам: карточка компании»). Later words change it → write the whole line again. The final report opens with
+  «Сделано всё.» when all of it is done; otherwise with «Не сделано из взятого:» and right under it a table «Что | Почему», a row for each undone
+  thing, the reason in plain words. Done but not checked is said right after «Сделано всё.». Questions and trivial edits need no line. In work
   you hand to another agent the developer's words stand verbatim under `## Owner's words`, your own reading apart from them, never as theirs.
 <!-- /promise -->
 - Before offering the developer a choice, work out at least five real, different candidates: the first three
