@@ -16,7 +16,7 @@ PLUMBING = {"test", "[", "[[", "/bin/test", "/usr/bin/test", "/bin/[", "/usr/bin
             "declare", "readonly", "source", ".", "trap", "ulimit", "umask", "true", "false", ":", "echo", "printf", "sleep", "wait", "exit", "return",
             "command", "type", "which", "hash", "fi", "done", "esac", "}"}
 VIA = {("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("hatch", "run"), ("rye", "run"), ("bundle", "exec"), ("pnpm", "exec"),
-       ("pnpm", "dlx"), ("yarn", "dlx"), ("yarn", "exec"), ("npm", "exec"), ("bun", "x"), ("mise", "exec"), ("direnv", "exec")}
+       ("pnpm", "dlx"), ("yarn", "dlx"), ("yarn", "exec"), ("npm", "exec"), ("bun", "x"), ("mise", "exec"), ("direnv", "exec"), ("agents-load", "heavy")}
 SCRIPTED = {"npm", "pnpm", "yarn", "bun", "turbo", "nx", "lerna", "moon", "make", "gmake", "just", "task", "ninja", "rake", "melos",
             "composer", "xtask", "deno", "invoke", "inv", "mage", "meson", "bazel", "bazelisk", "buck2", "cabal", "stack", "lein", "zig",
             "mix", "swift", "dart", "flutter", "rails", "artisan", "manage.py"}

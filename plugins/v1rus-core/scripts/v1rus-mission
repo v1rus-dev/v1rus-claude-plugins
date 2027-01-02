@@ -88,6 +88,7 @@ def load_script(name):
     return module
 
 
+heavy_mode = load_script("heavy-mode.py")         # limited: a check keeps to the switch Normal / Max of this computer
 commands = load_script("test-commands.py")       # runs_tests, runs_whole, says_tests_ran
 
 WINDOWS = os.name == "nt"
@@ -1841,7 +1842,7 @@ def execute_once(m, cmd, minutes):
             signal.signal(signal.SIGHUP, hangup)
         p = None
         try:
-            p = subprocess.Popen(cmd, shell=True, cwd=m.project, env=env, stdout=out, stderr=err,
+            p = subprocess.Popen(heavy_mode.limited(cmd), shell=True, cwd=m.project, env=env, stdout=out, stderr=err,
                                  stdin=subprocess.DEVNULL, **detached_kwargs(console=True))
             code = wait_awake(p, minutes * 60)
         except subprocess.TimeoutExpired:

@@ -27,6 +27,11 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/v1rus-look\" hook",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/heavy-mode.py\"",
+            "timeout": 10
           }
         ]
       },
@@ -79,6 +84,16 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/accept-guard.py\"",
             "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/heavy-mode.py\"",
+            "timeout": 10
           }
         ]
       }

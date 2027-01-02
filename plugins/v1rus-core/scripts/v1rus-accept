@@ -1040,7 +1040,7 @@ def shell_once(task, command, cwd, env, minutes, log):
     with tempfile.TemporaryFile() as out:
         p = None
         try:
-            p = subprocess.Popen([bash, "-o", "pipefail", "-c", command], cwd=cwd, env=env, stdout=out,
+            p = subprocess.Popen([bash, "-o", "pipefail", "-c", runner.heavy_mode.limited(command)], cwd=cwd, env=env, stdout=out,
                                  stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **runner.detached_kwargs(console=True))
             code = runner.wait_awake(p, minutes * 60)
             runner.kill_group(p.pid)              # what the command left running would outlive its copy
